@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-const mocks = vi.hoisted(() => ({ advance: vi.fn(), kling: vi.fn(), after: vi.fn() }));
+const mocks = vi.hoisted(() => ({ advance: vi.fn(), kling: vi.fn(), after: vi.fn(), budgetStopped: false }));
 vi.mock('next/server', async importOriginal => ({ ...await importOriginal<typeof import('next/server')>(), after: mocks.after }));
 vi.mock('@/lib/api-auth', () => ({ authenticateRequest: async () => ({ auth: { userId: 'owner' } }) }));
 vi.mock('@/lib/video-retake', () => ({ advanceVideoRetake: mocks.advance }));
@@ -13,12 +13,12 @@ vi.mock('@/lib/billing/credits', () => ({ getBalance: vi.fn(async () => ({ balan
 vi.mock('@/lib/supabase/storage', () => ({ isPermanentUrl: (url: string) => url.startsWith('https://cdn.makaron.app/') }));
 vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: () => ({
   from(table: string) {
-    const data = table === 'agent_runs' ? { id: 'run', status: 'completed', user_id: 'owner', project_id: 'project', metadata: {}, started_at: new Date().toISOString() }
-      : table === 'snapshots' ? { id: 'snapshot', video_meta: { status: 'processing', taskId: 'video-retake-job' } }
+    const data = table === 'agent_runs' ? { id: 'run', status: mocks.budgetStopped ? 'failed' : 'completed', user_id: 'owner', project_id: 'project', metadata: mocks.budgetStopped ? { locale: 'zh', terminal: { code: 'execution_token_budget_exhausted', recoverable: true } } : {}, started_at: new Date().toISOString() }
+      : table === 'snapshots' ? { id: 'snapshot', video_meta: { status: mocks.budgetStopped ? 'completed' : 'processing', taskId: 'video-retake-job', videoUrl: 'https://cdn.makaron.app/saved.mp4' } }
       : [{ type: 'video_snapshot', seq: 1, data: { taskId: 'video-retake-job', snapshotId: 'snapshot' } }];
     const result = { data, error: null, count: 1 };
     const query: any = { then: (resolve: any) => Promise.resolve(result).then(resolve) };
-    for (const method of ['select','eq','in','order','limit','gte','single','maybeSingle','update']) query[method] = () => query;
+    for (const method of ['select','eq','in','order','limit','gte','gt','single','maybeSingle','update']) query[method] = () => query;
     return query;
   },
 }) }));
@@ -34,4 +34,19 @@ it('completes a CLI response through the owned Retake job without browser pollin
   expect(mocks.kling).not.toHaveBeenCalled();
   expect(mocks.after).not.toHaveBeenCalled();
   expect(body).toMatchObject({ status: 'completed', incomplete: false, output: [{ type: 'video', status: 'completed', url }] });
+});
+
+
+it.each(['', '?events=true&view=stream'])('explains a saved budget stop in the polling response %s', async query => {
+  mocks.budgetStopped = true;
+  try {
+    const response = await GET(new NextRequest('https://example.com/api/agent/run/run' + query), {
+      params: Promise.resolve({ id: 'run' }),
+    });
+    const body = await response.json();
+    expect(body).toMatchObject({ agent_status: 'failed', error: { message: expect.stringContaining('累计输入量上限') } });
+    if (!query) expect(body.output).toContainEqual(expect.objectContaining({ status: 'completed', url: 'https://cdn.makaron.app/saved.mp4' }));
+  } finally {
+    mocks.budgetStopped = false;
+  }
 });

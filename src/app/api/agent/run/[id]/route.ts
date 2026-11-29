@@ -262,9 +262,13 @@ export async function GET(
       }
     }
 
+    const metadata = (run.metadata as Record<string, unknown> | null) ?? {};
+    const terminal = metadata.terminal as { message?: string; code?: string } | undefined;
+    const terminalMessage = typeof terminal?.message === 'string' && terminal.message.trim() ? terminal.message : (
+      run.status === 'failed' && terminal?.code === 'execution_token_budget_exhausted'
+        ? translate(locale, 'agent.error.executionTokenBudget') : undefined
+    );
     if (streamView) {
-      const metadata = (run.metadata as Record<string, unknown> | null) ?? {};
-      const terminal = metadata.terminal as { message?: string; code?: string } | undefined;
       return NextResponse.json({
         id: run.id,
         status: run.status,
@@ -277,7 +281,7 @@ export async function GET(
         first_message_id: metadata.firstMessageId,
         events: streamEventsResult.data ?? [],
         ...(run.status === 'running' ? { next_poll_after_ms: 250 } : {}),
-        ...(terminal?.message ? { error: { code: 'agent_error', message: terminal.message } } : {}),
+        ...(terminalMessage ? { error: { code: 'agent_error', message: terminalMessage } } : {}),
       });
     }
 
@@ -397,10 +401,7 @@ export async function GET(
     // A terminal error is also stored on the run row. Use it when an event
     // insert was interrupted so reconnect never turns a failed run silent.
     if (!errorMsg && run.status === 'failed') {
-      const terminal = (run.metadata as Record<string, unknown> | null)?.terminal as Record<string, unknown> | undefined;
-      if (typeof terminal?.message === 'string' && terminal.message.trim()) {
-        errorMsg = terminal.message;
-      }
+      errorMsg = terminalMessage;
     }
 
     // Add text as first output item if present

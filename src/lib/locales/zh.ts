@@ -1108,6 +1108,7 @@ const zh = {
   'agent.status.resuming': '上一轮卡住了，正在从已保存草稿继续...',
   'agent.error.recoverable': '模型在完成刚才承诺的修改前中断了。草稿已经保存，发送“继续”会从这份草稿恢复。',
   'agent.error.compactionFailed': '会话压缩未能安全完成。原始历史和已保存的作品已保留。',
+  'agent.error.executionTokenBudget': '本次任务已达到累计输入量上限，Agent 已停止。请先在项目中查看已保存的结果，再决定是否继续。',
   'agent.error.contextLength': '项目上下文超过了当前模型能读取的长度，自动接续已停止。已有消息、素材和草稿仍保留。',
   'agent.error.referenceImageUnavailable': '模型无法读取本次请求中的一张参考图。请换成可正常打开的 JPEG 或 PNG 图片，或移除该图后再试。',
   'agent.error.fatal': '模型在完成本次请求前中断，且没有可恢复的草稿。请重新发送请求。',
