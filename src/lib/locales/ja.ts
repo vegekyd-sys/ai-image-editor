@@ -385,6 +385,8 @@ const ja = {
   'changelog.fasterMediaReplies.title': "素材を使うチャットがもっとスムーズに",
   'changelog.fasterMediaReplies.item1': "画像付きチャットで、標準の Agent がより早く返答を開始します。",
   'changelog.fasterMediaReplies.item2': "画像と動画を組み合わせた依頼でも、素材の分析や制作プランをより早く受け取れます。",
+  'changelog.seedream3k.title': 'Seedream 5.5 がネイティブ 3K に対応',
+  'changelog.seedream3k.item1': 'Seedream 5.5 を選び、3K と 16:9 を指定すると、3840×2160 の横長画像を生成・編集できます。背景を透明にすると、そのままデザインに使える PNG を作れます。',
   'changelog.magi2.title': 'MAGI-2で低コストの音声付き動画を生成',
   'changelog.magi2.item1': 'テキストから4〜30秒の1080p音声付き動画を生成できます。画像・動画・音声を組み合わせた参照にも対応しています。',
   'changelog.magi2.item2': '生成中はキャンバスに進行状況を表示します。保存を押してダウンロードが始まると、通知は自動的に消えます。',

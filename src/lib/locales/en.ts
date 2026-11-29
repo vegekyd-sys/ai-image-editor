@@ -351,6 +351,8 @@ const en = {
   'changelog.fasterMediaReplies.title': "Faster replies with your media",
   'changelog.fasterMediaReplies.item1': "The default Agent starts replying sooner in chats with images.",
   'changelog.fasterMediaReplies.item2': "Get media analysis and creative plans sooner when using images and videos together.",
+  'changelog.seedream3k.title': 'Native 3K images with Seedream 5.5',
+  'changelog.seedream3k.item1': 'Choose Seedream 5.5 and ask for 3K to generate or edit a wide 3840×2160 image at 16:9. Ask for a transparent background to get a PNG ready to place in a design.',
   'changelog.magi2.title': 'MAGI-2 for low-cost video with sound',
   'changelog.magi2.item1': 'Create 4–30 second 1080p videos with sound from text, or combine image, video, and audio references.',
   'changelog.magi2.item2': 'The canvas shows rendering status. The confirmation clears automatically after a download starts.',

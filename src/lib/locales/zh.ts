@@ -350,6 +350,8 @@ const zh = {
   'changelog.fasterMediaReplies.title': "带素材聊天，回复更快",
   'changelog.fasterMediaReplies.item1': "带图片聊天时，默认 Agent 更快开始回复，减少等待。",
   'changelog.fasterMediaReplies.item2': "同时使用图片和视频时，更快收到素材分析与创作方案。",
+  'changelog.seedream3k.title': 'Seedream 5.5 支持原生 3K',
+  'changelog.seedream3k.item1': '选择 Seedream 5.5，指定 3K 和 16:9，即可生成或编辑 3840×2160 宽幅图片。要求透明背景可得到能直接用于排版的 PNG。',
   'changelog.magi2.title': 'MAGI-2 低成本有声视频',
   'changelog.magi2.item1': '用文字生成 4–30 秒的 1080p 有声视频，也可同时使用图片、视频和音频作为参考。',
   'changelog.magi2.item2': '生成时画布会显示渲染状态。点击保存开始下载后，提示会自动消失。',
