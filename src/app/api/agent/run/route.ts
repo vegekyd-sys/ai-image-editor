@@ -235,6 +235,9 @@ export async function POST(req: NextRequest) {
     endRunCreate({ ok: !runCreateError, runId: run?.id ?? null });
 
     const runId = run?.id;
+    if (runCreateError?.code === '23503' && runCreateError.message.includes('"agent_runs_project_id_fkey"')) {
+      return NextResponse.json({ error: 'Project not found' }, { status: 404 });
+    }
     if (runCreateError || !runId) {
       return NextResponse.json({ error: runCreateError?.message || 'Failed to create run' }, { status: 500 });
     }
