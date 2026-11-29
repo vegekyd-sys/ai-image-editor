@@ -70,12 +70,12 @@ export function classifyModelTermination(
       if (/maximum context length is [\d,]+ tokens.*you requested [\d,]+ tokens/i.test(error.message)) {
         return { ok: false, retryable: false, code: 'context_length_exceeded', detail: describeModelStreamError(error) };
       }
-      if (/\bmessages\[\d+\]\.content\[\d+\]:\s*failed to download image\b/i.test(error.message)) {
+      if (/\bmessages\[\d+\]\.content\[\d+\]:\s*(?:failed to download image|you have uploaded an unsupported image)\b/i.test(error.message)) {
         return {
           ok: false,
           retryable: false,
           code: 'reference_image_unavailable',
-          detail: 'DeepSeek could not download a reference image in the request (HTTP 400).',
+          detail: 'DeepSeek could not read a reference image in the request (HTTP 400).',
         };
       }
     }

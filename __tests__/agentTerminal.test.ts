@@ -62,6 +62,24 @@ describe('agent terminal semantics', () => {
     if (!retryable) expect(assessment.detail).not.toContain('token=private');
   });
 
+  it.each([
+    ['deepseek', 400, 'reference_image_unavailable', false],
+    ['deepseek', 503, 'stream_error', true],
+    ['openrouter', 400, 'stream_error', true],
+  ])('handles %s unsupported reference image with status %i', (provider, statusCode, code, retryable) => {
+    const message = '.messages[2].content[2]: You have uploaded an unsupported image. Please make sure your image is valid and in a supported image format. (request_id: sample)';
+    const assessment = classifyModelTermination({
+      sawFinish: false,
+      finalStepTextChars: 0,
+      finalStepToolCalls: 0,
+      finalStepDeliveredArtifact: false,
+      provider,
+      streamError: Object.assign(new Error(message), { statusCode }),
+    });
+    expect(assessment).toMatchObject({ ok: false, retryable, code });
+    if (!retryable) expect(assessment.detail).not.toContain('request_id');
+  });
+
   it('accepts a clean model final reply without consulting workflow state', () => {
     expect(classifyModelTermination({
       sawFinish: true,
