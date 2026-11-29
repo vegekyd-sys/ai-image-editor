@@ -142,7 +142,8 @@ export const seedream55Backend: ModelBackend = {
       if (meta.format !== body.output_format || (meta.pages ?? 1) !== 1) throw new Error('format mismatch');
       if (body.quality === '3K') {
         const pixels = (meta.width ?? 0) * (meta.height ?? 0);
-        if (pixels <= SEEDREAM55_2K_MAX_PIXELS || pixels > SEEDREAM55_3K_MAX_PIXELS) {
+        const wrongWideSize = body.size === '16:9' && (meta.width !== 3840 || meta.height !== 2160);
+        if (wrongWideSize || pixels <= SEEDREAM55_2K_MAX_PIXELS || pixels > SEEDREAM55_3K_MAX_PIXELS) {
           throw new Seedream55RequestError(
             `Completed output ${meta.width}×${meta.height} does not satisfy the 3K tier. Query the existing result; do not regenerate.`,
             task.taskId,

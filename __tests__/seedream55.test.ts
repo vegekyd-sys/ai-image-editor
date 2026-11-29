@@ -68,6 +68,10 @@ describe('Seedream 5.5 explicit candidate', () => {
     expect(result.usage?.providerCostUsd).toBe(0.064);
     expect(fetcher).toHaveBeenCalledTimes(1);
     fetcher.mockClear();
+    state.read.mockResolvedValueOnce(await sharp({ create: { width: 2880, height: 2880, channels: 3, background: 'white' } }).png().toBuffer());
+    await expect(seedream55Backend.generate(request)).rejects.toThrow(/2880×2880.*receipt-55/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    fetcher.mockClear();
     await expect(seedream55Backend.generate(request)).rejects.toThrow(/does not satisfy the 3K tier.*receipt-55/);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });

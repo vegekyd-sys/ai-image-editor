@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ generate: vi.fn(), backend: vi.fn(), requireCredits: vi.fn(), debit: vi.fn(), tokenDebit: vi.fn() }));
+const state = vi.hoisted(() => ({ generate: vi.fn(), backend: vi.fn(), upload: vi.fn(), requireCredits: vi.fn(), debit: vi.fn(), tokenDebit: vi.fn() }));
+vi.mock('@/lib/supabase/storage', async original => ({ ...await original<typeof import('@/lib/supabase/storage')>(), uploadImage: state.upload }));
+vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: () => ({}) }));
 vi.mock('@/lib/billing/api-keys', () => ({ validateApiKey: async () => ({ userId: 'test-user', keyId: 'test-key' }) }));
 vi.mock('@/lib/billing/credits', () => ({
   isBillingEnabled: async () => true,
@@ -144,5 +146,26 @@ it('MCP does not fund the alternate from the first model balance check alone', a
   const { payload } = await callImage({ benignCharacterContent: true });
   expect(payload.result.isError).toBe(true);
   expect(state.generate).toHaveBeenCalledOnce();
+  expect(state.tokenDebit).not.toHaveBeenCalled();
+});
+
+it.each(['png', 'jpeg'])('returns a link for a large Seedream %s original before deducting credits', async format => {
+  const original = `data:image/${format};base64,${'A'.repeat(4_000_000)}`;
+  state.generate.mockResolvedValue({ image: original, taskId: 'accepted-55', provider: 'evolink',
+    usage: { modelId: 'seedream-5.5', inputTokens: 0, outputTokens: 0, providerCostUsd: 0.064 } });
+  state.upload.mockResolvedValueOnce('https://example.org/original');
+  const args = { model: 'seedream-5.5', imageResolution: '3K', outputFormat: format };
+  const { payload } = await callImage(args);
+  expect(payload.result.content).toHaveLength(2);
+  expect(payload.result.content[1]).toMatchObject({ type: 'resource_link', mimeType: `image/${format}`, uri: 'https://example.org/original' });
+  expect(payload.result.content[0].text).toContain('accepted-55');
+  expect(state.upload).toHaveBeenCalledWith({}, 'test-user', 'mcp-seedream55', 'accepted-55.png', original);
+  expect(state.upload.mock.invocationCallOrder[0]).toBeLessThan(state.tokenDebit.mock.invocationCallOrder[0]);
+
+  state.tokenDebit.mockClear();
+  state.upload.mockResolvedValueOnce(null);
+  const failed = await callImage(args);
+  expect(failed.payload.result.isError).toBe(true);
+  expect(failed.payload.result.content[0].text).toContain('accepted-55');
   expect(state.tokenDebit).not.toHaveBeenCalled();
 });

@@ -79,8 +79,8 @@ function formatResult(image: string, message: string, prefix: string, saveToDisk
 }
 
 export interface McpServerOptions {
-  /** Store large original PNGs before billing; HTTP returns a link instead of base64. */
-  publishKlingImage4Result?: (image: string, taskId: string) => Promise<string>;
+  /** Store hosted originals before billing, keeping large base64 payloads out of JSON responses. */
+  publishImageOriginal?: (image: string, taskId: string, model: 'kling-image-4.0' | 'seedream-5.5') => Promise<string>;
   /** HTTP user workspace receipt; saved before polling an accepted Seedream task. */
   onSeedream55Receipt?: import('../lib/models/types').GenerateImageRequest['onSeedream55Receipt'];
   /** HTTP clients receive original media bytes; stdio may save to disk. */
@@ -181,7 +181,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
           const check = await options.onToolStart('makaron_edit_image', plan.model, imagePricing);
           if (!check.allowed) return { isError: true, content: [{ type: 'text' as const, text: check.message || 'Insufficient credits' }] };
         }
-        if (plan.model === 'kling-image-4.0' && (!options?.userId || !params.imageRequestId || !options.publishKlingImage4Result)) return { isError: true, content: [{ type: 'text' as const, text: 'Kling Image 4.0 requires an authenticated hosted user and a stable imageRequestId UUID. Nothing was submitted.' }] };
+        if (plan.model === 'kling-image-4.0' && (!options?.userId || !params.imageRequestId || !options.publishImageOriginal)) return { isError: true, content: [{ type: 'text' as const, text: 'Kling Image 4.0 requires an authenticated hosted user and a stable imageRequestId UUID. Nothing was submitted.' }] };
         const klingJournal = plan.model === 'kling-image-4.0'
           ? createKlingImage4Journal(options!.userId!, params.imageRequestId!) : undefined;
         const t0 = Date.now();
@@ -217,9 +217,13 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         if (!result.success || !result.image) {
           return { isError: true, content: [{ type: 'text' as const, text: result.message }] };
         }
-        const publishedKlingUrl = result.usedModel === 'kling-image-4.0'
-          ? await options!.publishKlingImage4Result!(result.image, result.taskId!) : undefined;
-        // Bill after successful original-byte persistence for Kling Image 4.0.
+        // Leave headroom for the MCP envelope under the 4.5 MB hosted response limit.
+        const originalModel = result.usedModel;
+        const publishOriginal = originalModel === 'kling-image-4.0'
+          || (originalModel === 'seedream-5.5' && result.image.length > 4_000_000);
+        const originalUrl = publishOriginal && options?.publishImageOriginal && result.taskId
+          ? await options.publishImageOriginal(result.image, result.taskId, originalModel)
+          : undefined;
         await options?.onToolComplete?.('makaron_edit_image', result.usedModel, Date.now() - t0, result.usage, { imagePricing });
         const receiptInfo = result.usedModel === 'z-image-turbo' && result.taskId
           ? ` Provider: fal; provider model: ${zImageTurboEndpoint(imageInputCount)}; request: ${result.taskId}.`
@@ -227,10 +231,14 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         const msg = (result.usedModel
           ? `${result.message} (model: ${result.usedModel})`
           : result.message) + receiptInfo;
-        if (publishedKlingUrl) return { content: [
-          { type: 'text' as const, text: msg },
-          { type: 'resource_link' as const, name: `kling-image4-${result.taskId}.png`, uri: publishedKlingUrl, mimeType: 'image/png' },
-        ] };
+        if (originalUrl) {
+          const jpeg = result.image.startsWith('data:image/jpeg;');
+          const prefix = result.usedModel === 'kling-image-4.0' ? 'kling-image4' : 'seedream55';
+          return { content: [
+            { type: 'text' as const, text: msg },
+            { type: 'resource_link' as const, name: `${prefix}-${result.taskId}.${jpeg ? 'jpg' : 'png'}`, uri: originalUrl, mimeType: jpeg ? 'image/jpeg' : 'image/png' },
+          ] };
+        }
         const images = result.images ?? [result.image];
         if (images.length === 1) return formatResult(result.image, msg, 'edit', !options?.returnImageContent);
         // Preserve every candidate; one onToolComplete call bills the whole batch once.
