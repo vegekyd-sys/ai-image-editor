@@ -882,7 +882,7 @@ const zh = {
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K–8K 图片与参考编辑，最多 10 张输入图',
   'model.seedream55.name': 'Seedream 5.5',
-  'model.seedream55.desc': '原生透明 PNG、局部编辑，最多 10 张输入图',
+  'model.seedream55.desc': '3K · 透明 PNG · 局部编辑 · 最多 10 张图',
   'model.image26Flare.name': 'GPT Image 2.6 Flare',
   'model.image26Flare.desc': '默认图片模型，支持 GIF 动画',
   'model.image26Sunburst.name': 'GPT Image 2.6 Sunburst',

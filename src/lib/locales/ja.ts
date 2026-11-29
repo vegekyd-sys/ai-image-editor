@@ -1110,7 +1110,7 @@ const ja = {
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K〜8K の画像生成・参照編集、入力は最大 10 枚',
   'model.seedream55.name': 'Seedream 5.5',
-  'model.seedream55.desc': '透過 PNG・部分編集、入力画像は最大 10 枚',
+  'model.seedream55.desc': '3K・透過 PNG・部分編集・最大 10 枚',
   'model.image26Flare.name': 'GPT Image 2.6 Flare',
   'model.image26Flare.desc': '既定の画像モデル。GIF アニメ対応',
   'model.image26Sunburst.name': 'GPT Image 2.6 Sunburst',

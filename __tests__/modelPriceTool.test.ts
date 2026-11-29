@@ -44,6 +44,8 @@ describe('read-only Agent price awareness', () => {
     expect(audio).toMatchObject({ status: 'estimated', credits: 4 });
     const image = await estimateModelPrice(request({ kind: 'image', model: 'seedream-5.5', resolution: '2K', image_count: 3 }));
     expect(image).toMatchObject({ status: 'estimated', credits: 10, details: { billableInputImages: 3, outputResolutionAffectsCredits: true } });
+    const image3k = await estimateModelPrice(request({ kind: 'image', model: 'seedream-5.5', resolution: '3K', image_count: 3 }));
+    expect(image3k).toMatchObject({ status: 'estimated', resolution: '3K', credits: 17, details: { billableInputImages: 3 } });
     expect([...new Set(db.reads)].sort()).toEqual(['media_pricing', 'token_rates']);
   });
   it('preserves public Seedance Eco versus explicit native routing', async () => {

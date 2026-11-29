@@ -883,7 +883,7 @@ const en = {
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K–8K generation and reference editing, up to 10 inputs',
   'model.seedream55.name': 'Seedream 5.5',
-  'model.seedream55.desc': 'Native transparent PNG, local editing, up to 10 inputs',
+  'model.seedream55.desc': '3K · Transparent PNG · Edits · 10 inputs',
   'model.image26Flare.name': 'GPT Image 2.6 Flare',
   'model.image26Flare.desc': 'Default image model with animated GIF',
   'model.image26Sunburst.name': 'GPT Image 2.6 Sunburst',

@@ -39,7 +39,8 @@ describe('Seedream 5.5 explicit candidate', () => {
   it('prices every native tier plus every input; credit rounding matches final tariff', () => {
     expect(['1K', '1.5K', '2K'].map(tier => seedream55CostUsd(tier))).toEqual([0.016, 0.016, 0.028]);
     expect(seedream55CostUsd('2K', 10)).toBe(0.092);
-    expect(() => seedream55CostUsd('3K')).toThrow();
+    expect(seedream55CostUsd('3K')).toBe(0.064);
+    expect(seedream55CostUsd('3K', 10)).toBe(0.128);
     expect(estimateSeedream55Credits({ imageResolution: '2K', imageInputCount: 2 }, 2)).toBe(9);
     expect(() => seedream55CostUsd('4K')).toThrow();
     expect(() => estimateSeedream55Credits({}, 0)).toThrow();
@@ -47,6 +48,28 @@ describe('Seedream 5.5 explicit candidate', () => {
     expect(estimateSeedream55Credits({ imageInputCount: 1 }, 2)).toBe(5);
     expect(estimateSeedream55Credits({ imageInputCount: 10 }, 2)).toBe(16);
     expect(estimateSeedream55Credits({ imageInputCount: 10, imageResolution: '2K' }, 2)).toBe(19);
+  });
+  it('sends native 3K on the existing route and preserves an explicitly requested wide edit', () => {
+    const input = 'https://example.com/base.png';
+    const req = buildSeedream55Request({ prompt: 'scene', aspectRatio: '16:9', imageResolution: '3K', image: input });
+    expect(req.body).toMatchObject({ model, size: '16:9', quality: '3K', image_urls: [input] });
+    expect(req.costUsd).toBe(0.0704);
+    expect(buildSeedream55Request({ prompt: 'edit', image: input, imageResolution: '3K' }).body)
+      .toMatchObject({ size: 'auto', quality: '3K' });
+  });
+  it('preserves a valid 3K output and rejects a smaller result without another paid submission', async () => {
+    const bytes = await sharp({ create: { width: 3840, height: 2160, channels: 3, background: 'white' } }).png().toBuffer();
+    state.read.mockResolvedValueOnce(bytes);
+    const fetcher = vi.fn().mockImplementation(async () => Response.json(task()));
+    vi.stubGlobal('fetch', fetcher);
+    const request = { prompt: 'scene', aspectRatio: '16:9', imageResolution: '3K' };
+    const result = await seedream55Backend.generate(request);
+    expect(result.image).toBe(`data:image/png;base64,${bytes.toString('base64')}`);
+    expect(result.usage?.providerCostUsd).toBe(0.064);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    fetcher.mockClear();
+    await expect(seedream55Backend.generate(request)).rejects.toThrow(/does not satisfy the 3K tier.*receipt-55/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it('rejects undocumented ratio presets before a provider request', () => {
     expect(() => buildSeedream55Request({ prompt: 'scene', aspectRatio: '1:2' })).toThrow('aspectRatio');

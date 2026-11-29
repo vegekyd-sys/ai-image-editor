@@ -54,6 +54,7 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     [{}, 'gpt-image-2.6-flare', 6],
     [{ model: 'seedream-5.5', outputFormat: 'png', background: 'transparent' }, 'seedream-5.5', 4],
     [{ model: 'seedream-5.5', imageResolution: '2K' }, 'seedream-5.5', 6],
+    [{ model: 'seedream-5.5', imageResolution: '3K', aspectRatio: '16:9' }, 'seedream-5.5', 13],
     [{ model: 'gpt-image-2.6-flare' }, 'gpt-image-2.6-flare', 6],
     [{ model: 'gpt-image-2.6-sunburst', background: 'transparent' }, 'gpt-image-2.6-sunburst', 6],
     [{ aspectRatio: '8:1' }, 'gemini-2.1', 7],
