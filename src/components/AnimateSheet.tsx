@@ -5,6 +5,7 @@ import { Snapshot, ProjectAnimation, type VideoResolution } from '@/types';
 import type { AnimationState } from '@/components/Editor';
 import { useLocale } from '@/lib/i18n';
 import MediaRefText from '@/components/MediaRefText';
+import { resolveRetakeDetailPrompt } from '@/lib/video-retake-references';
 import { getThumbnailUrl } from '@/lib/supabase/storage';
 import { getModelInfo, getVideoModels } from '@/lib/model-registry';
 import { getDefaultVideoModelId, getVideoModelCapability, normalizeVideoResolution } from '@/lib/video-model-capabilities';
@@ -35,7 +36,8 @@ export default function AnimateSheet({
   const detailAnimation = initialDetailAnimation && liveMeta
     ? { ...initialDetailAnimation, status: liveMeta.status, duration: liveMeta.duration,
         retake: liveMeta.retake, videoModel: liveMeta.model, videoResolution: liveMeta.resolution,
-        prompt: liveMeta.prompt, error: liveMeta.error, videoUrl: liveMeta.videoUrl }
+        prompt: liveMeta.prompt, snapshotUrls: liveMeta.sourceUrls ?? initialDetailAnimation.snapshotUrls,
+        error: liveMeta.error, videoUrl: liveMeta.videoUrl }
     : initialDetailAnimation;
   const isDetail = mode === 'detail' && !!detailAnimation;
   const { prompt, userHint, status, error, duration, videoModel = getDefaultVideoModelId(), videoResolution = 'auto' } = animationState;
@@ -68,6 +70,9 @@ export default function AnimateSheet({
   const activeSnapshots = allSnapshots.filter((_, i) => !excludedIndices.has(i));
   const activeUrls = activeSnapshots.map(s => s.imageUrl!);
   const imageCount = activeUrls.length;
+  const isMagi2 = videoModel === 'magi-2';
+  const tooManyImages = isMagi2 && imageCount > (videoCapability.maxImageReferences ?? 10);
+  const validImageCount = !tooManyImages && (isMagi2 || imageCount > 0);
   const [quote, setQuote] = useState<{ key: string; credits: number } | null>(null);
   const quoteKey = JSON.stringify({ model: videoModel, resolution: videoResolution, durationSec: duration, imageCount, ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
   useEffect(() => {
@@ -129,18 +134,18 @@ export default function AnimateSheet({
   }, [prompt]);
 
   const handleGenerateScript = useCallback(() => {
-    if (activeUrls.length < 1) return;
-    const urls = activeUrls.length <= 7
+    if (!validImageCount || activeUrls.length < 1) return;
+    const urls = isMagi2 || activeUrls.length <= 7
       ? activeUrls
       : [0, 1, 2, Math.floor(activeUrls.length / 2), activeUrls.length - 3, activeUrls.length - 2, activeUrls.length - 1]
         .map(i => activeUrls[Math.min(i, activeUrls.length - 1)]);
     onStateChange({ imageUrls: urls, error: null, prompt: '' });
     onGeneratePrompt?.(urls);
-  }, [activeUrls, onStateChange, onGeneratePrompt]);
+  }, [activeUrls, isMagi2, validImageCount, onStateChange, onGeneratePrompt]);
 
   const handleGenerate = useCallback(async () => {
-    if (!prompt.trim() || activeUrls.length < 1) return;
-    const urls = activeUrls.length <= 7
+    if (!prompt.trim() || !validImageCount) return;
+    const urls = isMagi2 || activeUrls.length <= 7
       ? activeUrls
       : [0, 1, 2, Math.floor(activeUrls.length / 2), activeUrls.length - 3, activeUrls.length - 2, activeUrls.length - 1]
         .map(i => activeUrls[Math.min(i, activeUrls.length - 1)]);
@@ -161,16 +166,18 @@ export default function AnimateSheet({
         : raw.replace(/Error:\s*/g, '').replace(/<[^>]+>/g, '').slice(0, 100);
       onStateChange({ error: friendly, status: 'error' });
     }
-  }, [prompt, projectId, activeUrls, duration, videoModel, videoResolution, onStateChange, t]);
+  }, [prompt, projectId, activeUrls, duration, videoModel, videoResolution, isMagi2, validImageCount, onStateChange, t]);
 
-  const canGenerate = prompt.trim().length > 0 && status === 'ready' && activeUrls.length >= 1;
-  const canGenerateScript = activeUrls.length >= 1 && (status === 'idle' || status === 'error' || status === 'ready');
+  const canGenerate = prompt.trim().length > 0 && status === 'ready' && validImageCount;
+  const canGenerateScript = validImageCount && imageCount > 0 && (status === 'idle' || status === 'error' || status === 'ready');
 
   // Detail filmstrip: use ALL snapshots (unfiltered) so @N matches Agent's Media Index
   const detailUrls = snapshots.length > 0
     ? snapshots.map(s => s.imageUrl || s.image || '')
     : (detailAnimation?.snapshotUrls ?? []);
-  const detailPrompt = detailAnimation?.prompt ?? '';
+  const detailPrompt = detailAnimation?.retake
+    ? resolveRetakeDetailPrompt(detailAnimation, snapshots, t('chat.referenceImage'))
+    : detailAnimation?.prompt ?? '';
   const detailDuration = detailAnimation?.duration;
   const editRange = detailAnimation?.retake;
   const seconds = (value: number) => Number(value.toFixed(2));
@@ -658,6 +665,10 @@ export default function AnimateSheet({
                 </div>
               )}
 
+              {status !== 'submitting' && tooManyImages && (
+                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t('animate.magi2.referenceLimit')}</p>
+              )}
+
               {/* Resolution selector */}
               {status !== 'submitting' && resolutionOptions.length > 0 && (
                 <div style={{ marginBottom: 10 }}>
@@ -813,7 +824,7 @@ export default function AnimateSheet({
           </div>
         )}
 
-        {inlineImagePreview && (() => {
+        {inlineImagePreview && detailUrls[inlineImagePreview.snapIdx - 1] === inlineImagePreview.src && (() => {
           const previewUrl = inlineImagePreview.src.startsWith('http')
             ? getThumbnailUrl(inlineImagePreview.src, 400, 90, 400, 'cover')
             : inlineImagePreview.src;

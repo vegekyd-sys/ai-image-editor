@@ -79,8 +79,8 @@ function formatResult(image: string, message: string, prefix: string, saveToDisk
 }
 
 export interface McpServerOptions {
-  /** Store large original PNGs before billing; HTTP returns a link instead of base64. */
-  publishKlingImage4Result?: (image: string, taskId: string) => Promise<string>;
+  /** Store hosted originals before billing, keeping large base64 payloads out of JSON responses. */
+  publishImageOriginal?: (image: string, taskId: string, model: 'kling-image-4.0' | 'seedream-5.5') => Promise<string>;
   /** HTTP user workspace receipt; saved before polling an accepted Seedream task. */
   onSeedream55Receipt?: import('../lib/models/types').GenerateImageRequest['onSeedream55Receipt'];
   /** HTTP clients receive original media bytes; stdio may save to disk. */
@@ -160,7 +160,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
       frameCount: z.number().int().min(2).max(16).nullish().describe('GIF frames 2–16, default 9. Square frames are 960px up to 9 frames, 816px for 10–12, 720px for 13–16.'),
       frameDurationMs: z.number().int().min(20).max(2000).multipleOf(10).nullish().describe('GIF milliseconds per frame, default 200, in steps of 10.'),
       gifFrameSize: z.enum(['sticker', 'full']).nullish().describe('GIF frame canvas: sticker ~512px frames (about half cost, for chat stickers/memes), full largest frames (default).'),
-      imageResolution: z.string().nullish().describe('Output resolution preference; Kling Image 4.0 uses exact 2K/4K/8K (default 2K), or Seedream 5.5 1K/1.5K/2K; other models commonly use 1K/2K/4K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Unsupported preferences relax before submission, including NSFW Spicy requests.'),
+      imageResolution: z.string().nullish().describe('Output resolution preference; Kling Image 4.0 uses exact 2K/4K/8K (default 2K), or Seedream 5.5 1K/1.5K/2K/3K; other models commonly use 1K/2K/4K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Unsupported preferences relax before submission, including NSFW Spicy requests.'),
       midjourney: z.object({
         speed: z.enum(['fast', 'draft']).optional(), quality: z.enum(['standard', 'hd']).optional(),
         styleReferences: z.array(z.string()).max(20).optional(), styleWeight: z.number().int().min(0).max(1000).optional(),
@@ -181,7 +181,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
           const check = await options.onToolStart('makaron_edit_image', plan.model, imagePricing);
           if (!check.allowed) return { isError: true, content: [{ type: 'text' as const, text: check.message || 'Insufficient credits' }] };
         }
-        if (plan.model === 'kling-image-4.0' && (!options?.userId || !params.imageRequestId || !options.publishKlingImage4Result)) return { isError: true, content: [{ type: 'text' as const, text: 'Kling Image 4.0 requires an authenticated hosted user and a stable imageRequestId UUID. Nothing was submitted.' }] };
+        if (plan.model === 'kling-image-4.0' && (!options?.userId || !params.imageRequestId || !options.publishImageOriginal)) return { isError: true, content: [{ type: 'text' as const, text: 'Kling Image 4.0 requires an authenticated hosted user and a stable imageRequestId UUID. Nothing was submitted.' }] };
         const klingJournal = plan.model === 'kling-image-4.0'
           ? createKlingImage4Journal(options!.userId!, params.imageRequestId!) : undefined;
         const t0 = Date.now();
@@ -217,9 +217,13 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         if (!result.success || !result.image) {
           return { isError: true, content: [{ type: 'text' as const, text: result.message }] };
         }
-        const publishedKlingUrl = result.usedModel === 'kling-image-4.0'
-          ? await options!.publishKlingImage4Result!(result.image, result.taskId!) : undefined;
-        // Bill after successful original-byte persistence for Kling Image 4.0.
+        // Leave headroom for the MCP envelope under the 4.5 MB hosted response limit.
+        const originalModel = result.usedModel;
+        const publishOriginal = originalModel === 'kling-image-4.0'
+          || (originalModel === 'seedream-5.5' && result.image.length > 4_000_000);
+        const originalUrl = publishOriginal && options?.publishImageOriginal && result.taskId
+          ? await options.publishImageOriginal(result.image, result.taskId, originalModel)
+          : undefined;
         await options?.onToolComplete?.('makaron_edit_image', result.usedModel, Date.now() - t0, result.usage, { imagePricing });
         const receiptInfo = result.usedModel === 'z-image-turbo' && result.taskId
           ? ` Provider: fal; provider model: ${zImageTurboEndpoint(imageInputCount)}; request: ${result.taskId}.`
@@ -227,10 +231,14 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         const msg = (result.usedModel
           ? `${result.message} (model: ${result.usedModel})`
           : result.message) + receiptInfo;
-        if (publishedKlingUrl) return { content: [
-          { type: 'text' as const, text: msg },
-          { type: 'resource_link' as const, name: `kling-image4-${result.taskId}.png`, uri: publishedKlingUrl, mimeType: 'image/png' },
-        ] };
+        if (originalUrl) {
+          const jpeg = result.image.startsWith('data:image/jpeg;');
+          const prefix = result.usedModel === 'kling-image-4.0' ? 'kling-image4' : 'seedream55';
+          return { content: [
+            { type: 'text' as const, text: msg },
+            { type: 'resource_link' as const, name: `${prefix}-${result.taskId}.${jpeg ? 'jpg' : 'png'}`, uri: originalUrl, mimeType: jpeg ? 'image/jpeg' : 'image/png' },
+          ] };
+        }
         const images = result.images ?? [result.image];
         if (images.length === 1) return formatResult(result.image, msg, 'edit', !options?.returnImageContent);
         // Preserve every candidate; one onToolComplete call bills the whole batch once.
@@ -366,6 +374,7 @@ Tips:
 IMPORTANT:
 - SeeDance, Wan 3.0, Gemini Omni 1.2, MiniMax H3, and MiniMax H3 Max support native text-to-video with no images. fal H3 Turbo (minimax-h3-max) accepts at most one start image for image-to-video. fal H3 Max (fal-h3-max) uses reference-to-video for any image/video/audio input: up to 9 images + 3 videos + 3 audios, 12 total; audio-only input is not supported.
 - EvoLink Seedance reference images must be JPEG/PNG/WebP, width and height each 300-6000px, aspect ratio 0.4-2.5, and <=30MB each. Input errors distinguish too_small, too_large, invalid_aspect_ratio, unsupported_format, and unreadable. NON_RETRYABLE means the same URL must not be resubmitted; prepare a new compliant URL or replace the source first.
+- Explicit magi-2 uses Sand AI via EvoLink at 1080p, integer 4–30s (default 5s). Omit media for text-to-video, or combine up to 10 images, 5 videos and 5 audio clips as feature references. Videos and WAV/MP3 audio are 2–30s each and ≤30s combined per media kind. Use <<<audio_N>>> to assign audio references. Use generate and always provide a non-blank script of at most 15,000 characters.
 - When images are provided, script should use <<<media_N>>> format (from makaron_write_video_script output). Text-to-video scripts should not invent media markers.
 - Default model is kling-4-flash (Kling 4.0 Flash, 720p, integer 3-20s). Kling 4.0 / Flash scripts must be 2500 characters or fewer, markers included; reference videos may be written as <<<video_N>>>. Without an explicit model, use seedance-2.5 for 21-30s and kling-4 for 1080p.
 - Video timing depends on the selected model: Kling 4.0 Flash usually finishes in about 1-2 minutes; fal H3 Turbo and fal H3 Max usually finish in tens of seconds; Max with video references may take around 1-2 minutes. Queue and saving time can vary; other providers may take 3-5 minutes; Grok is optimized for substantially faster generation; Gemini Omni is usually around 30-70 seconds plus Storage handoff. Use makaron_get_video_status to poll and measure the actual elapsed time.
@@ -396,7 +405,7 @@ Shot 1 (2s): Wide shot, <<<media_1>>> ...
 Shot 2 (3s): Close-up, <<<media_2>>> ...
 Style: Cinematic, warm golden light.`,
     {
-      script: z.string().describe('Video script with <<<media_N>>> references'),
+      script: z.string().describe('Video script using <<<media_N>>> markers. Required and non-blank on every MAGI-2 route.'),
       maxCredits: z.number().int().positive().optional().describe('Native 4K only: omit first for a no-charge total quote. Disclose the total Makaron credits before setting this ceiling. Only explicit native 4K or explicit Native + 4K selection qualifies, never ordinary/HD requests or automatic failure recovery.'),
       billingRequestId: z.string().uuid().optional().describe('Optional stable request UUID. Reuse when retrying the same billed submission to avoid duplicate charges/jobs.'),
       images: z.array(z.string().url()).max(30).default([]).describe('Optional public image URLs. Seedance 2.5 accepts up to 30; older routes may accept fewer.'),
@@ -406,10 +415,10 @@ Style: Cinematic, warm golden light.`,
       referenceVideoDuration: z.number().positive().optional().describe('Known source-video duration in seconds. Pass this for Grok edit/extend so duration validation and input-video billing match the actual source.'),
       duration: z.number().optional().describe('Duration in seconds. fal H3 Max accepts integer 5-15s; fal H3 Turbo accepts exactly 5/10/15s. Both default to 5s. Seedance 2.5 accepts 4-30s; Wan 3.0 accepts 2-30s; SeeDance 2.0 and MiniMax H3 accept 4-15s; Kling 4.0 accepts integer 3-30s; Kling 4.0 Flash accepts integer 3-20s.'),
       aspectRatio: z.enum(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '3:2', '2:3']).optional().describe('Aspect ratio. Use auto/adaptive or a provider-supported ratio. Seedance supports 21:9. Grok reference-to-video supports fixed provider ratios.'),
-      videoModel: z.enum(['seedance-fast', 'seedance-mini', 'seedance', 'seedance-2.5', 'seedance-2.5-flash', 'seedance-2.5-eco', 'seedance-2.5-native', 'wan-3.0', 'wan-3.0-prime', 'kling-4', 'kling-4-flash', 'grok', 'google-omni', 'minimax-h3', 'minimax-h3-max', 'fal-h3-max', 'sync-lipsync-v3']).optional().describe('Video model. Default fal-h3-max supports image/video/audio reference-to-video at 768p. Wan exposes wan-3.0 and wan-3.0-prime; minimax-h3-max is the near-real-time T2V/single-image I2V route and does not accept reference video or audio.'),
+      videoModel: z.enum(['seedance-fast', 'seedance-mini', 'seedance', 'seedance-2.5', 'seedance-2.5-flash', 'seedance-2.5-eco', 'seedance-2.5-native', 'wan-3.0', 'wan-3.0-prime', 'kling-4', 'kling-4-flash', 'magi-2', 'grok', 'google-omni', 'minimax-h3', 'minimax-h3-max', 'fal-h3-max', 'sync-lipsync-v3']).optional().describe('Video model. Default fal-h3-max supports image/video/audio reference-to-video at 768p. Wan exposes wan-3.0 and wan-3.0-prime; minimax-h3-max is the near-real-time T2V/single-image I2V route and does not accept reference video or audio.'),
       videoResolution: z.enum(['auto', '360p', '480p', '720p', '768p', '1080p', '2k', '4k']).optional().describe('Shared output-resolution control for every video model. Seedance2.5-native supports480p/720p/1080p/4k without enhancement; native1080p/4k MP4 requires HEVC playback. fal H3 Turbo supports 480p/768p and defaults to native 768p; MiniMax H3 supports 768p/2k; other capabilities follow the selected model.'),
       operation: z.enum(['generate', 'edit', 'extend']).optional().describe('Typed operation. Grok, Gemini Omni, and Seedance 2.5 support edit/extend; both require videoUrls. Grok and Omni extend forward only.'),
-      imageWorkflow: z.enum(['reference-to-video', 'image-to-video']).optional().describe('Flash images default to feature references; explicitly select image-to-video for1–2 first/last frames. Edit follows source duration/canvas.'),
+      imageWorkflow: z.enum(['reference-to-video', 'image-to-video']).optional().describe('Seedance 2.5 Flash only: images default to feature references. Select image-to-video for 1–2 first/last frames. For MAGI-2, omit this field and pass media references directly.'),
       extendDirection: z.enum(['forward', 'backward']).optional().describe('Seedance 2.5 extension direction. Omit or use forward for Gemini Omni.'),
       generateAudio: z.boolean().optional().describe('Generate synchronized model-native audio. Supported providers default to true. Set false only when the user explicitly requests a silent video; otherwise describe the desired sound naturally in the script.'),
       contentFilter: z.boolean().optional().describe('Seedance 2.5-only output content filter. Omit it for every other model. Seedance 2.5 defaults to true; false enables Mature Mode and costs 10% more, so use it only after explicit user confirmation, including the recovery action.'),
