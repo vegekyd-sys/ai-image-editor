@@ -7,7 +7,9 @@ import type { GenerateImageRequest, ModelBackend } from './types';
 export const SEEDREAM55_MODEL = 'seedream-5.5';
 export const SEEDREAM55_PROVIDER_MODEL = 'doubao-seedream-5.5';
 const API = 'https://api.evolink.ai/v1';
-const OUTPUT_PRICES: Record<string, number> = { '1K': 0.016, '1.5K': 0.016, '2K': 0.028 };
+const OUTPUT_PRICES: Record<string, number> = { '1K': 0.016, '1.5K': 0.016, '2K': 0.028, '3K': 0.064 };
+const SEEDREAM55_2K_MAX_PIXELS = 4_624_220;
+const SEEDREAM55_3K_MAX_PIXELS = 8_294_400;
 export interface Seedream55Receipt {
   taskId: string;
   provider: 'evolink';
@@ -138,10 +140,23 @@ export const seedream55Backend: ModelBackend = {
       const input = sharp(bytes, { failOn: 'error', limitInputPixels: 16_777_216 });
       const meta = await input.metadata();
       if (meta.format !== body.output_format || (meta.pages ?? 1) !== 1) throw new Error('format mismatch');
+      if (body.quality === '3K') {
+        const pixels = (meta.width ?? 0) * (meta.height ?? 0);
+        const wrongWideSize = body.size === '16:9' && (meta.width !== 3840 || meta.height !== 2160);
+        if (wrongWideSize || pixels <= SEEDREAM55_2K_MAX_PIXELS || pixels > SEEDREAM55_3K_MAX_PIXELS) {
+          throw new Seedream55RequestError(
+            `Completed output ${meta.width}×${meta.height} does not satisfy the 3K tier. Query the existing result; do not regenerate.`,
+            task.taskId,
+          );
+        }
+      }
       await input.clone().raw().toBuffer();
       if (body.background === 'transparent' && (!meta.hasAlpha || (await input.clone().stats()).channels.at(-1)!.min === 255)) throw new Error('opaque result');
       console.log(`[seedream-5.5] provider=evolink model=${model} task=${task.taskId} totalMs=${Date.now() - started} tariffUsd=${costUsd} size=${meta.width}x${meta.height}`);
       return { image: `data:image/${body.output_format};base64,${bytes.toString('base64')}`, taskId: task.taskId, provider: 'evolink', usage: { modelId: SEEDREAM55_MODEL, inputTokens: 0, outputTokens: 0, provider: 'evolink', providerCostUsd: costUsd } };
-    } catch { throw new Seedream55RequestError('Completed output could not be downloaded/decoded or did not satisfy format/alpha. Query the existing result; do not regenerate.', task.taskId); }
+    } catch (error) {
+      if (error instanceof Seedream55RequestError) throw error;
+      throw new Seedream55RequestError('Completed output could not be downloaded/decoded or did not satisfy format/alpha. Query the existing result; do not regenerate.', task.taskId);
+    }
   },
 };

@@ -88,9 +88,9 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
   'seedream-5.5': {
     id: 'seedream-5.5', label: 'Seedream 5.5', maxInputImages: 10,
     aspectRatio: { kind: 'enum', values: [...STANDARD_RATIOS, '9:21'] },
-    resolutions: ['1K', '1.5K', '2K'], supportsTransparency: true, supportsNsfw: false,
+    resolutions: ['1K', '1.5K', '2K', '3K'], supportsTransparency: true, supportsNsfw: false,
     promptMode: 'context', provider: 'evolink',
-    notes: 'Explicit candidate only; never Auto. EvoLink doubao-seedream-5.5 for text-to-image and editing; up to 10 ordered HTTPS inputs including the base. PNG (default) or JPEG, native transparent PNG; no quality/reasoning/GIF/SVG controls. 1K/1.5K/2K; square outputs 1024/1536/2048 respectively, default 1K. No 3K. One paid submission only; save the accepted receipt and query the same task on failure/timeout. No provider/model fallback. Output resolution and each input image affect the Makaron credit estimate. prompt_priority=standard only.',
+    notes: 'Explicit candidate only; never Auto. EvoLink doubao-seedream-5.5 for text-to-image and editing; up to 10 ordered HTTPS inputs including the base. PNG (default) or JPEG, native transparent PNG; no quality/reasoning/GIF/SVG controls. 1K/1.5K/2K/3K, default 1K. Request 3K explicitly; use an explicit aspect ratio for 3K edits that must preserve a non-square canvas. Auto at 3K is 2880×2880; 16:9 is 3840×2160. One paid submission only; save the accepted receipt and query the same task on failure/timeout. No provider/model fallback. Output resolution and each input image affect the Makaron credit estimate. prompt_priority=standard only.',
   },
   'z-image-turbo': {
     id: 'z-image-turbo', label: 'Z-Image Turbo', maxInputImages: 1,

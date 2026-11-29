@@ -1290,6 +1290,11 @@ try {
     assert.equal(request.body.params.arguments.imageResolution, '1.5K');
     assert.equal(request.body.params.arguments.background, 'transparent');
     assert.equal(request.body.params.arguments.outputFormat, 'png');
+    await expectSuccess(['edit', '--image-model', 'seedream-5.5', '--image-resolution', '3K', '--aspect', '16:9', '--out', path.join(tmpHome, 'seedream55-3k.png'), 'native 3K fixture']);
+    const wide = requests.filter(r => r.pathname === '/api/mcp').at(-1);
+    assert.equal(wide.body.params.arguments.model, 'seedream-5.5');
+    assert.equal(wide.body.params.arguments.imageResolution, '3K');
+    assert.equal(wide.body.params.arguments.aspectRatio, '16:9');
   }
   {
     const before = requests.filter(r => r.pathname === '/api/storage/upload-url').length;
