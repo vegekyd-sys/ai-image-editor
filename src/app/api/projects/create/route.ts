@@ -1,4 +1,5 @@
 import { convertHeicToJpeg, isHeicImage } from '@/lib/external-image';
+import { convertIcoToPng, isIcoImage, normalizeInlineIcon } from '@/lib/ico-image';
 import { after, NextRequest, NextResponse } from 'next/server';
 import { authenticateRequest } from '@/lib/api-auth';
 import { uploadImage, uploadVideo, isPermanentUrl } from '@/lib/supabase/storage';
@@ -53,11 +54,12 @@ async function resolveImageUrl(
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to fetch image: ${res.status}`);
   const input = Buffer.from(await res.arrayBuffer());
-  const buffer = isHeicImage(input) ? await convertHeicToJpeg(input) : input;
+  const icon = isIcoImage(input);
+  const buffer = icon ? await convertIcoToPng(input) : isHeicImage(input) ? await convertHeicToJpeg(input) : input;
   const pipeline = sharp(buffer, { failOn: 'error' })
     .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true });
   const metadata = await sharp(buffer, { failOn: 'error' }).metadata();
-  const preserveAlpha = Boolean(metadata.hasAlpha);
+  const preserveAlpha = icon || Boolean(metadata.hasAlpha);
   const normalized = preserveAlpha
     ? await pipeline.png({ compressionLevel: 9 }).toBuffer()
     : await pipeline.jpeg({ quality: 92 }).toBuffer();
@@ -202,7 +204,7 @@ export async function POST(req: NextRequest) {
         if (!finalUrl && base64s[i]) {
           const snapId = crypto.randomUUID();
           const filename = `snapshot-${snapId}.jpg`;
-          finalUrl = await uploadImage(supabase, userId, existingProjectId, filename, base64s[i]!) || undefined;
+          finalUrl = await uploadImage(supabase, userId, existingProjectId, filename, await normalizeInlineIcon(base64s[i]!)) || undefined;
           if (!finalUrl) continue;
         }
         if (!finalUrl) continue;
@@ -353,7 +355,7 @@ export async function POST(req: NextRequest) {
       if (!finalUrl && base64s[i]) {
         const snapId = crypto.randomUUID();
         const filename = `snapshot-${snapId}.jpg`;
-        finalUrl = await uploadImage(supabase, userId, projectId, filename, base64s[i]!) || undefined;
+        finalUrl = await uploadImage(supabase, userId, projectId, filename, await normalizeInlineIcon(base64s[i]!)) || undefined;
         if (!finalUrl) continue;
       }
       if (!finalUrl) continue;

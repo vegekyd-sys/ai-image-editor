@@ -463,7 +463,7 @@ export async function buildPromptContext(
     supabase, userId, options.supportsImageInput === true,
   ));
   const imageTransportPromise = snapshotsPromise.then(result => {
-    if (options.agentModelId !== 'deepseek-flash' || !options.supportsImageInput || options.hasAnnotation || options.isDraft) return [];
+    if (!options.supportsImageInput || options.hasAnnotation || options.isDraft) return [];
     const items = result.data ?? [];
     return prepareAgentImageTransport(selectNativeVisionImages(items, {
       supportsImageInput: true,
@@ -474,7 +474,7 @@ export async function buildPromptContext(
         turnMediaCount: options.turnMediaCount, referenceImageCount, uploadedVideoCount,
       }),
       turnMediaCount: options.turnMediaCount, turnMediaSnapshotIds: options.turnMediaSnapshotIds,
-    }));
+    }), undefined, options.agentModelId === 'deepseek-flash');
   });
   void imageTransportPromise.catch(() => {});
   // Another context query may reject before this concurrent read completes.
