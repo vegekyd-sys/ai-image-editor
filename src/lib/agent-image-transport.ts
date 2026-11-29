@@ -1,10 +1,13 @@
 import type { NativeVisionImageInput } from './agent-image-analysis';
 
+import { convertIcoToPng, isIcoImage, isIcoMime, MAX_ICO_BYTES, normalizeInlineIcon } from './ico-image';
+import { readProviderImage } from './provider-image-preflight';
+
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_BATCH_BYTES = 16 * 1024 * 1024;
 const MAX_IMAGES = 8;
 
-/** Only inline our storage objects; arbitrary provider URLs keep their existing transport. */
+/** Only owned storage gets the general-purpose CDN prefetch. */
 function isOwnedImage(source: string): boolean {
   try {
     const url = new URL(source);
@@ -17,30 +20,47 @@ function isOwnedImage(source: string): boolean {
 }
 
 /**
- * Supply original bytes instead of making DeepSeek fetch the CDN on its critical
- * path. No resize/re-encode/detail change. Scoped to one Agent request, bounded,
- * and best effort: oversized, slow or unavailable objects retain their URL.
+ * Inline owned originals for DeepSeek. Normalize legacy ICO snapshots in memory,
+ * scoped to this turn, without reimporting or updating the user's timeline.
  */
 export async function prepareAgentImageTransport(
   images: NativeVisionImageInput[],
   abortSignal?: AbortSignal,
+  inlineOwnedOriginals = true,
 ): Promise<NativeVisionImageInput[]> {
   const pending = new Map<string, Promise<string>>();
   let batchBytes = 0;
   return Promise.all(images.map(async (image) => {
-    if (image.transportPrepared || !isOwnedImage(image.source)) return image;
+    if (image.transportPrepared) return image;
+    const inlineIcon = /^data:image\/[\w.+-]+;base64,AAABA/.test(image.source);
+    const owned = isOwnedImage(image.source);
+    let icoUrl = false;
+    if (!inlineIcon) {
+      try { icoUrl = /\.ico$/i.test(new URL(image.source).pathname); } catch { /* not a URL */ }
+    }
+    if (!inlineIcon && !icoUrl && !(owned && inlineOwnedOriginals)) return image;
     let prepared = pending.get(image.source);
     if (!prepared && pending.size < MAX_IMAGES) {
       prepared = (async () => {
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         try {
+          if (inlineIcon || (icoUrl && !owned)) {
+            if (batchBytes + MAX_ICO_BYTES > MAX_BATCH_BYTES) return image.source;
+            batchBytes += MAX_ICO_BYTES;
+            if (inlineIcon) return await normalizeInlineIcon(image.source);
+            // Use the DNS-checked, redirect-free reader for caller-selected hosts.
+            const icon = await readProviderImage(image.source, MAX_ICO_BYTES, { signal: abortSignal });
+            const png = await convertIcoToPng(icon);
+            return `data:image/png;base64,${png.toString('base64')}`;
+          }
           const timeout = AbortSignal.timeout(2_000);
           const response = await fetch(image.source, {
             signal: abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout,
             redirect: 'error',
           });
           const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-          if (!response.ok || !mime || !/^image\/(jpeg|png|webp|gif)$/.test(mime)
+          const compatibleMime = mime && /^image\/(jpeg|png|webp|gif)$/.test(mime);
+          if (!response.ok || (!compatibleMime && !isIcoMime(mime) && !icoUrl && mime !== 'application/octet-stream')
             || Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES || !response.body) {
             await response.body?.cancel();
             return image.source;
@@ -57,7 +77,12 @@ export async function prepareAgentImageTransport(
             chunks.push(value);
           }
           if (!size) return image.source;
-          return `data:${mime};base64,${Buffer.concat(chunks).toString('base64')}`;
+          const bytes = Buffer.concat(chunks);
+          if (isIcoImage(bytes)) {
+            const png = await convertIcoToPng(bytes);
+            return `data:image/png;base64,${png.toString('base64')}`;
+          }
+          return compatibleMime ? `data:${mime};base64,${bytes.toString('base64')}` : image.source;
         } catch {
           return image.source;
         } finally {
