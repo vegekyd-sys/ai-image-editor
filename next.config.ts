@@ -1,5 +1,12 @@
 import type { NextConfig } from "next";
 
+// Routes whose server bundles can run the Layerize font worker, including export recovery.
+const fontWorkerRoutes = [
+  'layerize', 'projects/*/snapshots/*/fonts', 'agent', 'agent/run', 'agent/execution/*',
+  'remotion/export', 'remotion/export/*', 'media/materialize', 'video-snapshot/*',
+  'cron/remotion-export', 'cron/agent-executions', 'cron/video-poll', 'internal/sandbox-acceptance',
+];
+
 const nextConfig: NextConfig = {
   devIndicators: false,
   // Inline a build-time constant so both bundlers can remove the local-only
@@ -85,6 +92,16 @@ const nextConfig: NextConfig = {
     ],
   },
   outputFileTracingIncludes: {
+    // Webpack emits a native import("fontkit") but omits its ESM dependency graph
+    // from the function trace. Include the locked Node entry, shapers and Unicode data.
+    [`/api/{${fontWorkerRoutes.join(',')}}`]: [
+      './node_modules/fontkit/package.json',
+      './node_modules/fontkit/dist/node/**',
+      './node_modules/dfa/{package.json,dist/index.js}',
+      './node_modules/restructure/{package.json,index.js,src/**,dist/main.cjs}',
+      './node_modules/unicode-properties/{package.json,index.js,data.js,binaryTrie.node.js,data.trie}',
+      './node_modules/unicode-trie/{package.json,index.js,swap.js,lib/zlib/node.js}',
+    ],
     // Durable video delivery probes and muxes with the deployment OS binary.
     ...Object.fromEntries([
       '/api/agent', '/api/agent/**', '/api/animate', '/api/animate/**',
