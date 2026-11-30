@@ -295,7 +295,7 @@ export async function GET(
       .from('agent_events')
       .select('type, data, seq, created_at')
       .eq('run_id', runId)
-      .in('type', ['image', 'render', 'animation_task', 'video_snapshot', 'music_task', 'studio_run', 'content', 'error'])
+      .in('type', ['image', 'render', 'animation_task', 'video_snapshot', 'music_task', 'audio_tracks', 'studio_run', 'content', 'error'])
       .order('seq');
 
     // Build output[] — unified typed artifact array
@@ -310,7 +310,7 @@ export async function GET(
     const legacyImages: { snapshotId: string; imageUrl: string }[] = [];
     const legacyDesigns: Record<string, unknown>[] = [];
     const legacyVideos: { taskId: string; prompt?: string; status?: string; videoUrl?: string; completionActions?: unknown }[] = [];
-    const legacyMusic: { taskId: string; status?: string; audioUrl?: string }[] = [];
+    const legacyMusic: { taskId: string; status?: string; audioUrl?: string; trackIndex?: number }[] = [];
 
     for (const e of rawEvents ?? []) {
       if (e.type === 'content') {
@@ -358,6 +358,7 @@ export async function GET(
         });
         legacyVideos.push({ taskId: e.data.taskId, prompt: e.data.prompt });
       } else if (e.type === 'video_snapshot') {
+        if (output.some(o => o.type === 'video' && o.snapshot_id === e.data.snapshotId)) continue;
         output.push({
           id: `out_${++outputSeq}`,
           type: 'video',
@@ -368,6 +369,13 @@ export async function GET(
           created_at: e.created_at,
         });
         legacyVideos.push({ taskId: e.data.taskId, prompt: e.data.videoMeta?.prompt });
+      } else if (e.type === 'audio_tracks' && Array.isArray(e.data.tracks)) {
+        for (const track of e.data.tracks) {
+          if (legacyMusic.some(m => m.taskId === e.data.taskId && m.trackIndex === track.trackIndex)) continue;
+          output.push({id:`out_${++outputSeq}`, type:'music', status:'completed', task_id:e.data.taskId,
+            track_index:track.trackIndex, url:track.url, duration:track.duration, title:track.title, created_at:e.created_at});
+          legacyMusic.push({taskId:e.data.taskId, trackIndex:track.trackIndex, status:'completed', audioUrl:track.url});
+        }
       } else if (e.type === 'music_task') {
         output.push({
           id: `out_${++outputSeq}`,
@@ -754,6 +762,7 @@ export async function GET(
     }
 
     for (const m of musicItems) {
+      if (m.status === 'completed' && m.url) continue;
       enrichPromises.push((async () => {
         try {
           const { data: track } = await admin
@@ -785,7 +794,7 @@ export async function GET(
       }
     }
     for (const m of musicItems) {
-      const lm = legacyMusic.find(x => x.taskId === m.task_id);
+      const lm = legacyMusic.find(x => x.taskId === m.task_id && x.trackIndex === m.track_index);
       if (lm) {
         if (m.status) lm.status = m.status as string;
         if (m.url) lm.audioUrl = m.url as string;

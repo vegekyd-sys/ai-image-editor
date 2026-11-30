@@ -1,6 +1,6 @@
 .studio {
-  min-height: 100dvh;
-  background: #101114;
+  min-height: 0;
+  background: #16151b;
   color: #f1f0f4;
   font:
     14px/1.5 var(--font-geist-sans),
@@ -12,16 +12,6 @@
 .studio * {
   box-sizing: border-box;
 }
-.head {
-  height: 56px;
-  padding: 0 clamp(16px, 5vw, 80px);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  background: #15161b;
-  border-bottom: 1px solid #303037;
-}
-.head a,
 .studio button {
   display: inline-flex;
   align-items: center;
@@ -31,45 +21,10 @@
   text-decoration: none;
   cursor: pointer;
 }
-.head b {
-  font-size: 17px;
-  letter-spacing: -0.6px;
-}
-.head span {
-  color: #a7a5b0;
-  font-size: 12px;
-}
-.shell {
-  max-width: 1310px;
-  margin: 0 auto;
-  padding: 30px clamp(14px, 4vw, 54px) 50px;
-}
-.heading {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  margin-bottom: 22px;
-}
-.logo {
-  display: grid;
-  place-items: center;
-  background: #32283c;
-  color: #deacfc;
-  border: 1px solid #574365;
-  border-radius: 12px;
-  width: 47px;
-  height: 47px;
-}
-.studio h1,
 .studio h2,
 .studio h3,
 .studio p {
   margin: 0;
-}
-.studio h1 {
-  font-size: 29px;
-  font-weight: 650;
-  letter-spacing: -1px;
 }
 .studio h2 {
   font-size: 16px;
@@ -86,13 +41,6 @@
   font-size: 12px;
   color: #a5a4af;
 }
-.tabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid #32333b;
-  margin-bottom: 20px;
-  overflow: auto;
-}
 .studio button {
   font: inherit;
   border: 1px solid #3c3d47;
@@ -106,19 +54,6 @@
 .studio button:disabled {
   opacity: 0.48;
   cursor: default;
-}
-.tabs button {
-  flex-shrink: 0;
-  background: transparent;
-  color: #a7a6ae;
-  padding: 10px 18px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-}
-.tabs button[aria-pressed='true'] {
-  color: #ebc5ff;
-  border-color: #d997ff;
 }
 .grid {
   display: grid;
@@ -333,53 +268,113 @@
   color: #ffb9ab;
   margin-top: 10px;
 }
-.video {
-  width: 100%;
-  max-height: 390px;
-  display: block;
-  background: #0d0e10;
-  border-radius: 7px;
-  margin: 14px 0;
-}
 .audio {
   width: 100%;
   margin-top: 15px;
 }
-.filmstrip {
-  height: 58px;
-  position: relative;
-  margin: 10px 0;
+/* The editor canvas and the conversation own navigation and the main player. */
+.studio {
+  min-height: 0;
+  max-height: min(42dvh, 430px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 4px 10px;
+  padding: 10px 12px;
+  background: #16151b;
+  border: 1px solid #ffffff24;
+  border-radius: 13px;
+  container-type: inline-size;
+  font-size: 12px;
 }
-.boundaries {
+.studio > .panelhead {
+  position: sticky;
+  top: -10px;
+  z-index: 2;
+  margin: -10px -12px 7px;
+  padding: 8px 12px;
+  background: #1b1921;
+  border-bottom: 1px solid #ffffff15;
+}
+.studio > .panelhead h2,
+.studio > .panelhead > div {
   display: flex;
-  gap: 16px;
+  gap: 8px;
+  align-items: center;
 }
-.boundaries label {
-  flex: 1;
+.studio > .panelhead code {
+  font-size: 11px;
+  color: #dcafea;
 }
-@media (max-width: 760px) {
+.grid {
+  grid-template-columns: minmax(0, 1.4fr) minmax(148px, 1fr);
+  gap: 10px;
+}
+.panel {
+  padding: 9px;
+  border-radius: 8px;
+}
+.studio .panelhead {
+  margin-bottom: 8px;
+}
+.studio .panelhead h2,
+.studio h2 {
+  font-size: 13px;
+}
+.trackhead {
+  padding: 4px 7px;
+  gap: 3px;
+}
+.wave svg {
+  height: 28px;
+}
+.track {
+  margin-bottom: 5px;
+}
+.studio input,
+.studio textarea,
+.studio select {
+  max-width: 100%;
+}
+.studio .ruler {
+  margin-top: 6px;
+}
+.studio .primary {
+  margin-top: 5px;
+}
+.studio label {
+  margin: 6px 0;
+}
+.studio textarea {
+  max-height: 84px;
+}
+.studio .add {
+  margin-top: 6px;
+}
+.studio .panel > strong {
+  display: block;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.studio input[type='file'] {
+  font-size: 11px;
+}
+@container (max-width:450px) {
   .grid {
     grid-template-columns: 1fr;
   }
-  .shell {
-    padding-top: 18px;
+  .studio .panel {
+    padding: 7px;
   }
-  .panel {
-    padding: 14px;
+  .tracktitle strong {
+    font-size: 12px;
   }
-  .tabs button {
-    padding: 8px 10px;
+  .studio > .panelhead {
+    position: static;
   }
-  .trackhead {
-    gap: 4px;
-  }
-  .head {
-    height: 44px;
-  }
-  .heading {
-    margin-bottom: 12px;
-  }
-  .studio h1 {
-    font-size: 24px;
-  }
+}
+
+.studio summary {
+  cursor: pointer;
+  color: #c8c5d1;
+  font-size: 12px;
 }

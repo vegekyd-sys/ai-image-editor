@@ -459,7 +459,6 @@ describe('iOS App Store readiness guardrails', () => {
       'src/app/moveable-test/page.tsx',
       'src/app/privacy/page.tsx',
       'src/app/profile/page.tsx',
-      'src/app/projects/[id]/audio/page.tsx',
       'src/app/releases/video-in-timeline/page.tsx',
       'src/app/s/[code]/page.tsx',
       'src/app/skills/page.tsx',

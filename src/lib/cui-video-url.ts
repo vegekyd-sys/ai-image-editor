@@ -30,7 +30,8 @@ export function extractRenderableInlineVideoUrl(text: string): string | null {
 }
 
 export function removeRenderableInlineVideoUrls(text: string): string {
-  return text.replace(VIDEO_URL_RE, (raw) => {
+  return text.replace(VIDEO_URL_RE, (raw, offset: number) => {
+    if (text.slice(Math.max(0, offset - 2), offset) === '](') return raw;
     const url = stripTrailingPunctuation(raw);
     if (!isProviderIntermediateVideoUrl(url)) {
       return raw.slice(url.length);
@@ -40,7 +41,8 @@ export function removeRenderableInlineVideoUrls(text: string): string {
 }
 
 export function removeAllInlineVideoUrls(text: string): string {
-  return text.replace(VIDEO_URL_RE, (raw) => {
+  return text.replace(VIDEO_URL_RE, (raw, offset: number) => {
+    if (text.slice(Math.max(0, offset - 2), offset) === '](') return raw;
     const url = stripTrailingPunctuation(raw);
     return raw.slice(url.length);
   });
@@ -69,5 +71,6 @@ export function resolveInlineVideoCandidate<T extends InlineVideoSnapshot>(
 
   const textVideoUrl = extractRenderableInlineVideoUrl(content);
   if (!textVideoUrl) return null;
-  return { url: textVideoUrl, navId, videoSnap, source: 'text' };
+  const matched = videoSnap || snapshots.find(s => s.videoMeta?.videoUrl === textVideoUrl);
+  return { url: textVideoUrl, navId: navId ?? matched?.id, videoSnap: matched, source: 'text' };
 }

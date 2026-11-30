@@ -123,6 +123,17 @@ describe('Retake playback timeline', () => {
     expect(screen.queryByTestId('video-retake-timeline')).toBeNull();
     expect(screen.getByTestId('video-frame-edit-pill')).toBeTruthy();
   });
+  it('uses the same pill structure for sound and passes the current video and playhead to chat', () => {
+    const anim = { id:'clip', prompt:'', status:'completed', videoUrl:'https://example.com/clip.mp4',duration:12 } as ProjectAnimation;
+    const sound = vi.fn();
+    render(<LocaleProvider><VideoResultCard animations={[anim]} selectedVideoId="clip" onSelectVideo={vi.fn()} onCreateNew={vi.fn()} onAbandon={vi.fn()} onViewDetail={vi.fn()} onRetake={vi.fn()} onSound={sound} currentTime={4} currentDuration={12} /></LocaleProvider>);
+    const pill = screen.getByTestId('video-audio-pill-sound');
+    expect(pill.className).toBe(screen.getByTestId('video-frame-edit-pill').className);
+    for (const button of pill.querySelectorAll('button')) fireEvent.click(button);
+    expect(sound).toHaveBeenCalledTimes(2);
+    expect(sound).toHaveBeenCalledWith(anim,4);
+    expect(screen.queryByRole('button', {name:/视频翻配|Video dubbing/i})).toBeNull();
+  });
   it('uses the Statusbar Edit action to navigate with the selection', () => {
     const open=vi.fn();
     render(<LocaleProvider><AgentStatusBar statusText="" isActive={false} onOpenChat={open} chatActionLabel="Edit" selectionText="重做 10–14 秒，其余保持不变" /></LocaleProvider>);

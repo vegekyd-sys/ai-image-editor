@@ -120,8 +120,7 @@ export async function proxy(request: NextRequest) {
   // Not logged in — /login, /landingpage, / are accessible; others → landing page
   if (!user) {
     // Allow /projects/[uuid] through for public project viewing (page-level checks visibility)
-    // The audio shell loads all private media from an owner-authenticated API.
-    const isProjectView = /^\/projects\/[0-9a-f-]{36}(?:\/audio)?$/.test(pathname)
+    const isProjectView = /^\/projects\/[0-9a-f-]{36}$/.test(pathname)
     if (isProjectView) return supabaseResponse
 
     if (pathname !== '/login' && !isPublicRoute) {

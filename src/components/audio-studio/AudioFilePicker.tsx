@@ -6,13 +6,11 @@ export default function AudioFilePicker({
   projectId,
   onFile,
   onError,
-  subtitle = false,
   disabled = false,
 }: {
   projectId: string
   onFile: (url: string, title: string, duration: number) => void
   onError: (message: string) => void
-  subtitle?: boolean
   disabled?: boolean
 }) {
   const { t } = useLocale()
@@ -20,9 +18,9 @@ export default function AudioFilePicker({
   async function upload(file: File) {
     setUploading(true)
     try {
-      if (file.size > (subtitle ? 8 : 90) * 1_000_000) throw Error(t('audioStudio.fileLimit'))
+      if (file.size > 90_000_000) throw Error(t('audioStudio.fileLimit'))
       let seconds = 0
-      if (!subtitle) {
+      {
         const local = URL.createObjectURL(file)
         try {
           seconds = await new Promise<number>((resolve, reject) => {
@@ -47,11 +45,7 @@ export default function AudioFilePicker({
         if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 360)
           throw Error(t('audioStudio.fileLimit'))
       }
-      const contentType = subtitle
-        ? 'text/plain'
-        : file.name.toLowerCase().endsWith('.wav')
-          ? 'audio/wav'
-          : 'audio/mpeg'
+      const contentType = file.name.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'audio/mpeg'
       const signed = await fetch('/api/storage/upload-url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -74,11 +68,11 @@ export default function AudioFilePicker({
   }
   return (
     <label>
-      {t(uploading ? 'audioStudio.working' : subtitle ? 'audioStudio.uploadSrt' : 'audioStudio.uploadAudio')}
+      {t(uploading ? 'audioStudio.working' : 'audioStudio.uploadAudio')}
       <input
         type="file"
         disabled={uploading || disabled}
-        accept={subtitle ? '.srt' : '.wav,.mp3'}
+        accept=".wav,.mp3"
         onChange={(e) => {
           const f = e.target.files?.[0]
           e.target.value = ''

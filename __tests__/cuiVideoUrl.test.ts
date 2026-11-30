@@ -61,6 +61,13 @@ describe('CUI inline video URL filtering', () => {
     expect(removeAllInlineVideoUrls(text)).toBe('done\n\nsnap:11111111-1111-1111-1111-111111111111');
   });
 
+  it('keeps a playable markdown delivery link and associates the inline player with its saved snapshot', () => {
+    const url = 'https://storage.example.com/sound.mp4';
+    const content = `[配音成片](${url})`;
+    expect(removeAllInlineVideoUrls(content)).toBe(content);
+    expect(resolveInlineVideoCandidate(content, [{id:'saved', videoMeta:{videoUrl:url}}])?.navId).toBe('saved');
+  });
+
   it('allows provider URLs only when they come from a known video snapshot', () => {
     const providerUrl = 'https://api.evolink.ai/v1/files/output.mp4?token=abc';
 

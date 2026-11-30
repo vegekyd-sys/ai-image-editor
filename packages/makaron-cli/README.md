@@ -815,6 +815,13 @@ Narration, dialogue, speech-led mixes, sung lyrics and same-speaker audio transl
 
 ### Project audio editing
 
+In an existing project, the same chat used by the editor accepts these requests:
+
+```sh
+makaron chat --project <uuid> 'Add sound to @1 from 4 to 10 seconds. Say exactly “Ready.” Keep the picture and the original audio outside the range.'
+makaron chat --project <uuid> 'Translate @1 into Mandarin and return the dubbed video and English and Chinese subtitles.'
+```
+
 For a local file, use `makaron video sound --project <uuid> --video clip.mp4 --start 4 --end 10 --prompt 'Say exactly "Ready."' --wait` or `makaron audio separate --project <uuid> --audio mix.wav --prompt "Separate dialogue and ambience" --wait`. Both commands print a request UUID for recovery.
 
 Use the same project and request UUID in the browser, CLI or MCP. Start a job with

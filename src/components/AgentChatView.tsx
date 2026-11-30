@@ -1,4 +1,7 @@
 'use client';
+import dynamic from 'next/dynamic';
+import type { AudioEditSaved } from './audio-studio/ProjectAudioPanel';
+import VideoRetakeTimeline from './VideoRetakeTimeline';
 import DecodedImage from '@/components/DecodedImage';
 
 import { DropOverlay, dropProximityStyle, dropState } from '@/components/DropAffordance';
@@ -139,12 +142,16 @@ function CompletionActionCard({ actions, disabled, onAction }: {
 /**
  * Fix CommonMark strict closing-delimiter rules that break **text:**
 /** Playable music track card for CUI */
-function MusicCard({ track, onSelect, projectId }: {
+const ProjectAudioPanel = dynamic(() => import('./audio-studio/ProjectAudioPanel'), { ssr: false });
+
+function MusicCard({ track, onSelect, projectId, onAudioSaved }: {
+  onAudioSaved?: AudioEditSaved;
   projectId?: string;
   track: { playUrl: string; finalUrl: string; duration: number; title: string; tags: string; trackIndex: number };
   onSelect: () => void;
 }) {
   const { t } = useLocale();
+  const [audioMode, setAudioMode] = useState<'edit' | 'separate' | null>(null);
   const [download, setDownload] = useState<{ url: string; text: string } | null>(null);
   const downloadInFlight = useRef(false);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -238,8 +245,7 @@ function MusicCard({ track, onSelect, projectId }: {
   const formatTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
   return (
-    <div className="mt-2 rounded-xl overflow-hidden" style={{ maxWidth: 308, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)' }}>
-      {projectId && track.finalUrl && <a className="float-right px-2 py-1 text-xs text-fuchsia-200" href={`/projects/${projectId}/audio?mode=edit&track=${track.trackIndex}`}>{t('audioStudio.edit')}</a>}
+    <div data-audio-track={track.trackIndex} className="mt-2 w-full min-w-0 rounded-xl overflow-hidden" style={{ maxWidth: audioMode ? 590 : 360, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)' }}>
       <audio ref={audioRef} src={track.playUrl} preload="metadata"
         onEnded={() => { setPlaying(false); setProgress(0); }} />
 
@@ -318,6 +324,18 @@ function MusicCard({ track, onSelect, projectId }: {
           style={{ touchAction: 'none', height: 40, top: -19 }}
         />
       </div>
+      {projectId && track.finalUrl && <>
+        <div className="mt-4 flex flex-wrap gap-2 px-3 pb-2">
+          {(['separate', 'edit'] as const).map(mode => <button type="button" key={mode}
+            className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
+            aria-expanded={audioMode === mode}
+            onClick={() => {audioRef.current?.pause();setPlaying(false);setAudioMode(active => active === mode ? null : mode)}}>
+            {t(`audioStudio.${mode}` as const)}
+          </button>)}
+        </div>
+        {audioMode && <ProjectAudioPanel key={audioMode} projectId={projectId}
+          target={{mode:audioMode, trackId:String(track.trackIndex), trackUrl:track.finalUrl}} onSaved={onAudioSaved} onClose={()=>setAudioMode(null)}/>}
+      </>}
     </div>
   );
 }
@@ -611,6 +629,7 @@ interface AgentChatViewProps {
   onDesignPoster?: (messageId: string, posterDataUrl: string) => void;
   /** User selected a music track from MusicCard */
   onMusicSelect?: (track: { audioUrl: string; duration: number; title: string; tags: string; trackIndex: number }) => void;
+  onAudioSaved?: AudioEditSaved;
   /** User selected a next-step action from an artifact card */
   onArtifactAction?: (action: CompletionAction) => void;
   /** Background task running (music generation, video rendering) — show status even when agent is idle */
@@ -623,7 +642,8 @@ interface AgentChatViewProps {
   skills?: SkillItem[];
   selectedSkill?: string | null;
   draftText?: string;
-  retakeContext?: { mediaIndex: number; start: number; end: number };
+  onChangeRetake?: (range: {start:number;end:number}) => void;
+  retakeContext?: { sound?: boolean; sourceUrl?:string; sourceOffset?:number; duration?:number; mediaIndex: number; start: number; end: number };
   onClearRetake?: () => void;
   draftAttachments?: ComposerDraftAttachment[];
   onSkillChange?: (skill: string | null) => void;
@@ -667,6 +687,7 @@ export default function AgentChatView({
   onNavigateToSnapshot,
   onVideoTap,
   onMusicSelect,
+  onAudioSaved,
   onArtifactAction,
   hasBackgroundTask = false,
   onOpenCreditPopup,
@@ -676,6 +697,7 @@ export default function AgentChatView({
   draftText,
   retakeContext,
   onClearRetake,
+  onChangeRetake,
   draftAttachments,
   onSkillChange,
   onDeleteSkill,
@@ -1167,7 +1189,7 @@ export default function AgentChatView({
     if (!hasContent || isAgentActive) return;
 
     const retakeText = retakeContext && text
-      ? `${t('video.retakeDraftPrompt', retakeContext.mediaIndex, retakeContext.start.toFixed(2), retakeContext.end.toFixed(2))} ${text}`
+      ? `${t(retakeContext.sound ? 'video.soundDraftPrompt' : 'video.retakeDraftPrompt', retakeContext.mediaIndex, retakeContext.start.toFixed(2), retakeContext.end.toFixed(2))} ${retakeContext.mediaIndex === 0 && retakeContext.sourceUrl ? retakeContext.sourceUrl + ' ' : ''}${text}`
       : text;
     const finalText = selectedSkill && retakeText ? `[Active skill: ${selectedSkill}]\n${retakeText}` : retakeText;
     const imageData = attachments.filter(a => a.type === 'image' && a.data).map(a => a.data!);
@@ -1283,6 +1305,10 @@ export default function AgentChatView({
   }, [onVideoTap, snapshots]);
 
 
+  const selectedSound = retakeContext?.sound;
+  useEffect(() => {
+    if (selectedSound) inputRef.current?.focus({preventScroll:true});
+  }, [selectedSound, retakeContext?.mediaIndex]);
   const isPanel = mode === 'panel';
 
   return (
@@ -1683,7 +1709,7 @@ export default function AgentChatView({
                         const finalUrl = parts.length >= 6 ? parts.slice(5).join('|') : playUrl;
                         const track = { trackIndex: parseInt(parts[0]), title: parts[1], duration: parseFloat(parts[2]), tags: parts[3], playUrl, finalUrl };
                         return (
-                          <MusicCard key={track.trackIndex} track={track} projectId={projectId}
+                          <MusicCard key={track.trackIndex} track={track} projectId={readOnly ? undefined : projectId} onAudioSaved={onAudioSaved}
                             onSelect={() => onMusicSelect?.({ audioUrl: finalUrl || playUrl, duration: track.duration, title: track.title, tags: track.tags, trackIndex: track.trackIndex })} />
                         );
                       });
@@ -1847,11 +1873,17 @@ export default function AgentChatView({
           <UploadProgressEdge items={uploadItems} inset={20} />
           {retakeContext && <div data-testid="chat-retake-context" className="flex items-center gap-2 px-3 pt-2.5">
             <span className="min-w-0 truncate rounded-full border border-fuchsia-300/20 bg-fuchsia-300/[0.08] px-2.5 py-1 text-[11px] font-medium text-fuchsia-200/85">
-              {t('video.retakeChatContext', retakeContext.mediaIndex, retakeContext.start.toFixed(2), retakeContext.end.toFixed(2))}
+              {t(retakeContext.sound ? 'video.soundChatContext' : 'video.retakeChatContext', retakeContext.mediaIndex, retakeContext.start.toFixed(2), retakeContext.end.toFixed(2))}
             </span>
             {onClearRetake && <button type="button" onClick={onClearRetake} aria-label={t('video.retakeClearSelection')} className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-white/35 transition-colors hover:bg-white/5 hover:text-white/70">
               <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 6 12 12M6 18 18 6" /></svg>
             </button>}
+          </div>}
+          {!isPanel && retakeContext?.sound && retakeContext.sourceUrl && !!retakeContext.duration && <div className="relative mx-3 my-2 h-12">
+            <VideoRetakeTimeline url={retakeContext.sourceUrl} duration={retakeContext.duration}
+              sourceOffset={retakeContext.sourceOffset} minRange={4} maxRange={360}
+              range={{start:retakeContext.start-(retakeContext.sourceOffset ?? 0), end:retakeContext.end-(retakeContext.sourceOffset ?? 0)}}
+              onChange={onChangeRetake} onSeek={() => {}} />
           </div>}
           {selectedElement && <div data-testid="chat-selected-element" className="flex items-center gap-2 px-3 pt-2.5 text-xs text-pink-200">
             <span className="min-w-0 truncate rounded-full bg-pink-300/10 px-3 py-1">{t('design.editingElement', selectedElement.label)}</span>
@@ -1884,7 +1916,7 @@ export default function AgentChatView({
                 handleSubmit();
               }
             }}
-            placeholder={t(retakeContext ? 'video.retakeChatPlaceholder' : 'chat.placeholder')}
+            placeholder={t(retakeContext?.sound ? 'video.soundChatPlaceholder' : retakeContext ? 'video.retakeChatPlaceholder' : snapshots[(currentSnapshotIndex ?? 0) - 1]?.videoMeta ? 'video.chatPlaceholder' : 'chat.placeholder')}
             className={`w-full bg-transparent outline-none border-none leading-relaxed disabled:opacity-40 resize-none overflow-y-auto block ${isPanel ? 'text-[17px]' : 'text-[21px]'}`}
             style={{ color: 'rgba(255,255,255,0.88)', caretColor: '#d946ef', maxHeight: '8rem', padding: isPanel ? '10px 14px 4px' : '12px 16px 6px' }}
           />

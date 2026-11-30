@@ -420,6 +420,7 @@ export class AgentDualWriter {
         return;
       }
 
+      case 'audio_tracks':
       case 'animation_task':
       case 'video_snapshot':
       case 'focus_snapshot':
@@ -427,7 +428,7 @@ export class AgentDualWriter {
       case 'nsfw_detected': {
         await this.flushContent();
 
-        if (event.type === 'animation_task' || event.type === 'video_snapshot') {
+        if (event.type === 'animation_task' || event.type === 'video_snapshot' || event.type === 'audio_tracks') {
           this.currentTurnHasDelivery = true;
         }
 
