@@ -44,7 +44,7 @@ const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
     estimatedLatencySeconds: [20, 45],
     recommendedConcurrency: 1,
     notes: [
-      'Legacy model for direct speech translation, sung vocals, sound effects and ambience; retained for version-pinned workflows.',
+      'Default for isolated sound effects and ambience. Version-pinned 1.0 workflows retain legacy speech translation.',
       'The 2026-07-20 capability position includes fine-grained timeline direction, long-form voice consistency, reference conditioning, and natural generation across 20+ languages.',
       'Current EvoLink gateway accepts up to 3 audio references or 1 image reference, but not both, with a 1,500-character prompt limit.',
       'Use WAV at 48 kHz as the production-master default; request a delivery codec only when needed.',
@@ -54,8 +54,8 @@ const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
   [SEED_AUDIO_15_MODEL_ID]: {
     id: SEED_AUDIO_15_MODEL_ID, label: 'Seed Audio 1.5', provider: 'evolink', providerModel: 'seed-audio-1.5',
     maxDurationSeconds: 360, defaultFormat: 'wav', defaultSampleRate: 48000, maxAudioReferences: 6,
-    maxImageReferences: 1, takesPerGeneration: 1, kinds: ['voiceover', 'dialogue', 'mixed'],
-    notes: ['Default for spoken narration, dialogue, or a speech-led mix. Up to six ordered voices or one still image. Duration is a target; billing uses provider-metered whole seconds.'],
+    maxImageReferences: 1, takesPerGeneration: 1, kinds: ['voiceover', 'dialogue', 'mixed', 'music', 'translation'],
+    notes: ['Default for speech, audio translation, sung lyrics and speech-led mixes. Up to six ordered voices or one still image. Duration is a target; billing uses provider-metered whole seconds.'],
   },
   [SUNO_MUSIC_MODEL_ID]: {
     id: SUNO_MUSIC_MODEL_ID,
@@ -175,17 +175,19 @@ export function resolveAudioRoute(input: AudioRouteInput): AudioRoute | { error:
     }
     return { modelId: SUNO_MUSIC_MODEL_ID, fallbackModelId: SEED_AUDIO_MODEL_ID, reason: 'explicit Suno V6 request' }
   }
-  const spoken = !input.kind || input.kind === 'voiceover' || input.kind === 'dialogue' || input.kind === 'mixed'
-  if (explicit === SEED_AUDIO_15_MODEL_ID && !spoken) {
-    return { error: 'Seed Audio 1.5 standard generation requires spoken narration, dialogue or a speech-led mix.' }
+  const instrumental = input.kind === 'music' && input.instrumental !== false
+  const effectsOnly = input.kind === 'sound_design'
+  if (explicit === SEED_AUDIO_15_MODEL_ID && (instrumental || effectsOnly)) {
+    return { error: 'Seed Audio 1.5 needs spoken lines or sung lyrics. Choose 1.0 for standalone effects or ambience.' }
   }
   if (explicit && !Object.hasOwn(AUDIO_MODEL_CAPABILITIES, explicit)) return { error: 'Unknown audio model.' }
   if (explicit) return { modelId: explicit, reason: 'explicit model request' }
   if (bgm && isSunoBgmEnabled()) {
     return { modelId: SUNO_MUSIC_MODEL_ID, fallbackModelId: SEED_AUDIO_MODEL_ID, reason: 'instrumental background music' }
   }
-  return spoken ? { modelId: DEFAULT_AUDIO_MODEL_ID, reason: 'standard speech generation' }
-    : { modelId: SEED_AUDIO_MODEL_ID, reason: 'legacy non-speech or translation capability' }
+  return instrumental || effectsOnly
+    ? { modelId: SEED_AUDIO_MODEL_ID, reason: 'instrumental or standalone effects' }
+    : { modelId: DEFAULT_AUDIO_MODEL_ID, reason: 'standard Seed Audio generation' }
 }
 
 export function validateAudioRequest(options: {

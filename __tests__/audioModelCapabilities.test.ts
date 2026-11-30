@@ -28,7 +28,7 @@ describe('audio model capabilities', () => {
   it('keeps audio capability notes prompt-first instead of hard category flags', () => {
     const capability = getAudioModelCapability('evolink-seed-audio')
     expect(Object.keys(capability).some(key => key.startsWith('supports'))).toBe(false)
-    expect(capability.notes.join(' ')).toContain('Legacy model for direct speech translation')
+    expect(capability.notes.join(' ')).toContain('Default for isolated sound effects')
     expect(capability.notes.join(' ')).toContain('20+ languages')
   })
 

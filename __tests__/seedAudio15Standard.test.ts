@@ -17,6 +17,19 @@ describe('standard Seed Audio 1.5 through createAudio', () => {
       expect(resolveAudioRoute({ model: model + '-' + name })).toHaveProperty('error')
     expect(resolveAudioRoute({ kind: 'sound_design', model })).toHaveProperty('error')
   })
+  it('routes sung lyrics and audio translation to 1.5, keeping translation preparation out of supplier fields', async () => {
+    const source = 'https://example.com/reference.wav'
+    for (const translatedScript of [undefined, 'First light falls on the bench.']) {
+      mocks.wait.mockResolvedValueOnce({ status: 'processing', model, taskId: 'task' })
+      await createAudio({ kind: 'translation', userId: 'owner', targetLanguage: 'English', audioReferences: [source], translatedScript })
+      const request = seed15Request.parse(mocks.start.mock.calls.at(-1)![2])
+      expect(request.translate_to).toBe(translatedScript ? undefined : 'English')
+      expect(seed15Payload(request)).not.toHaveProperty('translate_to')
+      if (translatedScript) expect(request.prompt).toContain(translatedScript)
+    }
+    expect(resolveAudioRoute({ kind: 'music', instrumental: false })).toMatchObject({ modelId: model })
+    expect(resolveAudioRoute({ kind: 'sound_design' })).toMatchObject({ modelId: 'evolink-seed-audio' })
+  })
   it('passes ordered voices and converts existing controls, keeps the Audio Index contract and settles only once', async () => {
     const refs = Array.from({ length: 6 }, (_, i) => 'https://example.com/voice-' + i + '.wav')
     refs[0] = 'zh_female_vv_uranus_bigtts'

@@ -36,7 +36,8 @@ export const seed15Request = z
   .object({
     model: z.literal(SEED15),
     title: z.string().optional(),
-    kind: z.enum(['voiceover', 'dialogue', 'mixed']).optional(),
+    translate_to: z.string().trim().min(1).optional(),
+    kind: z.enum(['voiceover', 'dialogue', 'mixed', 'music', 'translation']).optional(),
     ...audioOutput,
     ...speech,
     image_urls: z.array(httpsUrl).max(1).optional(),
@@ -49,6 +50,8 @@ export const seed15Request = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.translate_to && (v.kind !== 'translation' || v.audio_urls?.length !== 1 || !v.audio_urls[0].startsWith('https://')))
+      ctx.addIssue({ code: 'custom', message: 'Translation requires one source recording.' })
     if (v.format === 'ogg_opus' && v.sample_rate && v.sample_rate !== 48000)
       ctx.addIssue({ code: 'custom', message: 'Ogg Opus requires 48000 Hz.' })
     if (v.image_urls?.length && v.audio_urls?.length)
@@ -56,7 +59,7 @@ export const seed15Request = z
   })
 export type Seed15Request = z.infer<typeof seed15Request>
 export function seed15Payload(request: Seed15Request) {
-  const { duration_seconds, prompt, model, title: _title, kind: _kind, ...params } = request
+  const { duration_seconds, prompt, model, title: _title, kind: _kind, translate_to: _translation, ...params } = request
   return {
     ...params,
     model: model.slice(8),

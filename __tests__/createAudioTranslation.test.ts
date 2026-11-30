@@ -27,6 +27,7 @@ describe('createAudio same-speaker translation', () => {
 
   it('builds direct translation from one MP3 reference', async () => {
     const result = await createAudio({
+      model: 'evolink-seed-audio',
       kind: 'translation',
       targetLanguage: 'English',
       audioReferences: ['https://example.com/source.mp3'],
@@ -49,6 +50,7 @@ describe('createAudio same-speaker translation', () => {
 
   it('locks exact translated wording when supplied', async () => {
     await createAudio({
+      model: 'evolink-seed-audio',
       kind: 'translation',
       targetLanguage: 'English',
       translatedScript: 'Of course. That is our core strength.',

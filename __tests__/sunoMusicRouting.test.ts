@@ -84,7 +84,7 @@ describe('audio routing: only instrumental BGM leaves Seed Audio', () => {
     ['music', { imageReferenceCount: 1 }],
     [undefined, {}],
   ] as const)('keeps %s %o on the Seed Audio default', (kind, extra) => {
-    const spoken = !kind || ['voiceover', 'dialogue', 'mixed'].includes(kind)
+    const spoken = kind !== 'sound_design' && (kind !== 'music' || ('instrumental' in extra && !extra.instrumental))
     expect(resolveAudioRoute({ kind, ...extra })).toMatchObject({ modelId: spoken ? 'evolink-seed-audio-1.5' : 'evolink-seed-audio' })
   })
 
@@ -208,7 +208,7 @@ describe('createAudio provider dispatch and takes', () => {
   it.each([
     [{ kind: 'mixed' as const, model: 'evolink-seed-audio', prompt: '[VOICE] hello [MUSIC] bed' }],
     [{ kind: 'voiceover' as const, model: 'evolink-seed-audio', prompt: 'Narrate the intro.' }],
-    [{ kind: 'music' as const, prompt: 'pop song with lyrics', instrumental: false }],
+    [{ kind: 'music' as const, model: 'evolink-seed-audio', prompt: 'pop song with lyrics', instrumental: false }],
     [{ kind: 'music' as const, prompt: 'continue @audio1', audioReferences: ['https://x/ref.mp3'] }],
   ])('keeps %o on Seed Audio', async (input) => {
     const result = await createAudio(input)

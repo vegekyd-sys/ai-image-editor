@@ -343,7 +343,8 @@ export async function createAudio(input: CreateAudioInput): Promise<CreateAudioR
         return Math.round((rate - 1) * 100)
       }
       const request = {
-        model: route.modelId, kind, title, prompt: seedPrompt, duration_seconds: input.durationSeconds,
+        model: route.modelId, kind, title, prompt: seedPrompt,
+        translate_to: kind === 'translation' && !translatedScript ? targetLanguage : undefined, duration_seconds: input.durationSeconds,
         audio_urls: input.audioReferences?.map(ref => /^[a-z0-9_]+$/i.test(ref) ? `speaker://${ref}` : ref), image_urls: input.imageUrls, speech_rate: percent(input.speechRate),
         loudness_rate: percent(input.loudnessRate), pitch_rate: input.pitchRate,
         format: input.format ?? capability.defaultFormat, sample_rate: input.sampleRate ?? capability.defaultSampleRate,

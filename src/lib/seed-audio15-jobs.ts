@@ -119,6 +119,16 @@ export async function startSeed15(owner: AudioJobOwner, id: string, raw: unknown
     return view(claimed)
   }
   if (insert.error) throw new Error('Could not claim audio request.')
+  let prepared = request
+  if (request.translate_to) {
+    try {
+      const { prepareSeedTranslation } = await import('./seed-audio15-translation')
+      prepared = await prepareSeedTranslation(request, owner.userId)
+      await update(owner, id, { request: prepared })
+    } catch {
+      return update(owner, id, { status: 'failed', message: 'Could not prepare the target script. Check the source recording or supply translated_script.' })
+    }
+  }
   // A lost POST response is ambiguous. Leave the claim intact and never issue another POST.
   const uncertain = () =>
     update(owner, id, {
@@ -131,7 +141,7 @@ export async function startSeed15(owner: AudioJobOwner, id: string, raw: unknown
     r = await fetch(base + '/audios/generations', {
       method: 'POST',
       headers: auth,
-      body: JSON.stringify(seed15Payload(request)),
+      body: JSON.stringify(seed15Payload(prepared)),
       signal: AbortSignal.timeout(60_000),
     })
     body = await r.json()
