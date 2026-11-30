@@ -5,6 +5,8 @@ import { dedupeEditorMessages, videoCompletionMessageId } from '@/lib/editor/mes
 import { useState, useRef, useCallback, useMemo, useEffect, type CSSProperties, type TouchEvent as ReactTouchEvent } from 'react';
 import { flushSync } from 'react-dom';
 import dynamic from 'next/dynamic';
+import {Music2} from 'lucide-react';
+import type {AudioPanelTarget,AudioEditSaved} from './audio-studio/ProjectAudioPanel';
 import { useRouter } from 'next/navigation';
 import { Message, Tip, Snapshot, PhotoMetadata, AnnotationEntry, ProjectAnimation, DesignPayload, type VideoMeta, type VideoModel, type VideoResolution, type ArtifactCompletionAction } from '@/types';
 import ImageCanvas from '@/components/ImageCanvas';
@@ -86,6 +88,8 @@ function isPreviewGenerationStatus(status: string): boolean {
   return PREVIEW_STATUS_PREFIXES.some((prefix) => status.startsWith(prefix));
 }
 
+
+const ProjectAudioPanel=dynamic(()=>import('./audio-studio/ProjectAudioPanel'),{ssr:false});
 
 interface EditorProps {
   projectId?: string;
@@ -410,7 +414,9 @@ export default function Editor({
   const isNsfwRef = useRef(false); // Main Agent NSFW assessment, retained for subsequent turns
   const agentRunIdRef = useRef<string | null>(null); // current run ID from server
   const isAgentActiveRef = useRef(false);
-  const [videoRetakeSelection, setVideoRetakeSelection] = useState<{ anim: ProjectAnimation; start: number; end: number } | null>(null);
+  const [audioPanel, setAudioPanel] = useState<AudioPanelTarget | null>(null);
+  const openedAudioBookmark = useRef(false);
+  const [videoRetakeSelection, setVideoRetakeSelection] = useState<{ sound?: boolean; anim: ProjectAnimation; start: number; end: number } | null>(null);
   useEffect(() => {
     setVideoRetakeSelection(null);
     setVideoGuiTime(0);
@@ -3699,6 +3705,39 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
   // to avoid desktop/mobile divergence bugs (e.g. missing onMusicSelect).
   const retakeSnapshotIndex = videoRetakeSelection ? snapshots.findIndex(s => s.id === videoRetakeSelection.anim.id) : -1;
   const retakeSourceOffset = snapshots[retakeSnapshotIndex]?.videoMeta?.sourceRange?.start_sec ?? 0;
+  const selectedSourceRange = snapshots[retakeSnapshotIndex]?.videoMeta?.sourceRange;
+  const soundSelected = Boolean(videoRetakeSelection?.sound);
+  const openSoundChat = (anim: ProjectAnimation, time: number) => {
+    const sourceRange = snapshots.find(s => s.id === anim.id)?.videoMeta?.sourceRange;
+    const duration = sourceRange ? sourceRange.end_sec - sourceRange.start_sec : videoGuiDuration || anim.duration || 0;
+    if (duration < 4 || !anim.videoUrl || gateInteraction()) return;
+    const start = Math.max(0, Math.min(time, duration - 4));
+    const keep = videoRetakeSelection?.anim.id === anim.id && videoRetakeSelection.end - videoRetakeSelection.start >= 4;
+    const range = keep ? {start: videoRetakeSelection.start, end: videoRetakeSelection.end} : {start, end: Math.min(duration, start + 6)};
+    setAudioPanel(null);
+    setVideoRetakeSelection({anim, ...range, sound:true});
+    setVideoSeekRequest(previous => ({time:range.start, token:(previous?.token ?? 0)+1}));
+    setViewMode('cui');
+  };
+  useEffect(() => {
+    if (openedAudioBookmark.current || !projectId) return;
+    const query = new URLSearchParams(location.search);
+    const mode = query.get('audioEdit');
+    if (mode === 'edit' || mode === 'separate') {
+      openedAudioBookmark.current = true;
+      setAudioPanel({mode, trackId:query.get('audioTrack') ?? undefined, version:query.get('audioVersion') ?? undefined});
+    }
+  }, [projectId]);
+  const changeSelectedRange = (range: {start: number; end: number}) => {
+    setVideoRetakeSelection(previous => previous ? {...previous, ...range} : null);
+  };
+  const audioSaved: AudioEditSaved = ({tracks, firstTrackIndex}) => {
+    if (!tracks?.length || firstTrackIndex == null || messages.some(m => m.content.includes(tracks[0].audioUrl))) return;
+    const lines = tracks.map((track, index) =>
+      `music:${firstTrackIndex + index}|${track.title.replace(/[|\r\n]/g, ' ')}|${track.duration}|audio|${track.audioUrl}|${track.audioUrl}`
+    );
+    addMessage('assistant', [t('agent.audio.generated'), ...lines].join('\n'));
+  };
   const cuiSharedProps = {
     messages,
     messagesLoading: messages.length === 0 && !isAgentActive && (initialSnapshots?.length ?? 0) > 0,
@@ -3751,12 +3790,18 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
     },
     onDesignPoster: handleDesignPoster,
     onMusicSelect: handleMusicSelect,
+    onAudioSaved: audioSaved,
     onArtifactAction: handleArtifactAction,
-    retakeContext: videoRetakeSelection && retakeSnapshotIndex >= 0 ? {
+    retakeContext: videoRetakeSelection && (retakeSnapshotIndex >= 0 || videoRetakeSelection.sound) ? {
+      sound: videoRetakeSelection.sound,
       mediaIndex: retakeSnapshotIndex + 1,
+      sourceUrl: videoRetakeSelection.anim.videoUrl || undefined,
+      sourceOffset: retakeSourceOffset,
+      duration: selectedSourceRange ? selectedSourceRange.end_sec - retakeSourceOffset : videoGuiDuration || videoRetakeSelection.anim.duration || 0,
       start: videoRetakeSelection.start + retakeSourceOffset,
       end: videoRetakeSelection.end + retakeSourceOffset,
     } : undefined,
+    onChangeRetake: changeSelectedRange,
     onClearRetake: () => setVideoRetakeSelection(null),
     hasBackgroundTask: animationState?.status === 'polling' || snapshots.some(s => s.type === 'video' && s.videoMeta?.status === 'processing'),
     skills: availableSkills,
@@ -3981,8 +4026,9 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                 }}
                 videoSeekRequest={videoSeekRequest}
                 videoRetakeRange={videoRetakeSelection}
+                videoSoundRange={soundSelected}
                 videoDurationHint={(isViewingVideoV2 ? currentSnap?.videoMeta?.duration : currentVideo?.duration) ?? undefined}
-                onVideoRetakeChange={range => setVideoRetakeSelection(previous => previous ? { ...previous, ...range } : null)}
+                onVideoRetakeChange={changeSelectedRange}
                 pullDownActive={pullProgress !== null}
                 onPullDown={handlePullDown}
                 onPullDownEnd={handlePullDownEnd}
@@ -4079,6 +4125,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {!readOnly && projectId && <button type="button" data-testid="gui-project-audio" className="mkr-liquid-pill flex items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs text-white/80" aria-pressed={audioPanel?.mode==='edit'} onClick={()=>{setVideoRetakeSelection(null);setAudioPanel(v=>v?.mode==='edit'?null:{mode:'edit'})}}><Music2 size={14}/>{t('audioStudio.edit')}</button>}
                   {/* Babel CDN loading indicator */}
                   {babelStatus === 'loading' && (
                     <span className="flex items-center gap-1 text-[10px] text-white/30" title="Loading design engine...">
@@ -4255,16 +4302,18 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
             </div>
           )}
 
+          {!readOnly && projectId && audioPanel && <ProjectAudioPanel key={JSON.stringify(audioPanel)} projectId={projectId}
+            target={audioPanel} onClose={() => setAudioPanel(null)} onSaved={audioSaved} />}
           {/* Bottom bar: tips or video results */}
           {snapshots.length > 0 && (
               <div className="makaron-editor-bottom-bar flex-shrink-0 bg-gradient-to-t from-black from-70% via-black/95 to-transparent">
                 <AgentStatusBar
-                  statusText={agentStatus}
+                  statusText={isViewingVideo && agentStatus === t('editor.greeting') ? t('video.chatPlaceholder') : agentStatus}
                   isActive={isAgentActive}
                   onAutoLayerize={!readOnly && !isViewingDesign && !isDesignLoading && !isViewingVideo && !isViewingDraft && !annotationMode ? handleAutoLayerize : undefined}
-                  onOpenChat={videoRetakeSelection ? () => handleVideoRetake(videoRetakeSelection.anim, videoRetakeSelection.start, videoRetakeSelection.end) : openCUI}
-                  chatActionLabel={videoRetakeSelection ? t('video.retakeEdit') : undefined}
-                  selectionText={videoRetakeSelection ? t('video.retakeStatusHint', String(Number(videoRetakeSelection.start.toFixed(1))), String(Number(videoRetakeSelection.end.toFixed(1)))) : !isDesktop && selectedEditableFieldId && !isAgentActive ? t('design.touchHint') : undefined}
+                  onOpenChat={soundSelected ? () => setViewMode('cui') : videoRetakeSelection ? () => handleVideoRetake(videoRetakeSelection.anim, videoRetakeSelection.start, videoRetakeSelection.end) : openCUI}
+                  chatActionLabel={soundSelected ? t('audioStudio.sound') : videoRetakeSelection ? t('video.retakeEdit') : undefined}
+                  selectionText={videoRetakeSelection?.sound ? t('video.soundChatContext', retakeSnapshotIndex + 1, String(Number((videoRetakeSelection.start+retakeSourceOffset).toFixed(2))), String(Number((videoRetakeSelection.end+retakeSourceOffset).toFixed(2)))) : videoRetakeSelection ? t('video.retakeStatusHint', String(Number(videoRetakeSelection.start.toFixed(1))), String(Number(videoRetakeSelection.end.toFixed(1)))) : !isDesktop && selectedEditableFieldId && !isAgentActive ? t('design.touchHint') : undefined}
                   isViewingDraft={isViewingDraft}
                   hideChat={isDesktop}
                   snapshotCount={snapshots.length}
@@ -4349,9 +4398,12 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                         videoResolution: anim.videoResolution || 'auto',
                       });
                     }}
-                    retakeActive={Boolean(videoRetakeSelection)}
+                    soundActive={soundSelected}
+                    onSound={openSoundChat}
+                    retakeActive={Boolean(videoRetakeSelection && !soundSelected)}
                     onRetake={(anim, time) => {
-                      if (videoRetakeSelection) { setVideoRetakeSelection(null); return; }
+                      setAudioPanel(null);
+                      if (videoRetakeSelection && !soundSelected) { setVideoRetakeSelection(null); return; }
                       const sourceRange = snapshotsRef.current.find(s => s.id === anim.id)?.videoMeta?.sourceRange;
                       const duration = videoGuiDuration || (sourceRange ? sourceRange.end_sec - sourceRange.start_sec : anim.duration) || 0;
                       if (!Number.isFinite(duration) || duration < .1) return;

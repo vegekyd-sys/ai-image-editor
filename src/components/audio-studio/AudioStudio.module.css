@@ -1,0 +1,380 @@
+.studio {
+  min-height: 0;
+  background: #16151b;
+  color: #f1f0f4;
+  font:
+    14px/1.5 var(--font-geist-sans),
+    Inter,
+    system-ui,
+    sans-serif;
+  color-scheme: dark;
+}
+.studio * {
+  box-sizing: border-box;
+}
+.studio button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.studio h2,
+.studio h3,
+.studio p {
+  margin: 0;
+}
+.studio h2 {
+  font-size: 16px;
+  font-weight: 620;
+}
+.studio h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.studio p,
+.panelhead span,
+.ruler,
+.transport code {
+  font-size: 12px;
+  color: #a5a4af;
+}
+.studio button {
+  font: inherit;
+  border: 1px solid #3c3d47;
+  background: #24252c;
+  border-radius: 7px;
+  padding: 7px 11px;
+}
+.studio button:hover:enabled {
+  background: #393941;
+}
+.studio button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  gap: 18px;
+  align-items: start;
+}
+.panel {
+  min-width: 0;
+  padding: 20px;
+  background: #1a1b21;
+  border: 1px solid #33343f;
+  border-radius: 13px;
+}
+.grid aside {
+  display: grid;
+  gap: 16px;
+}
+.panelhead,
+.transport,
+.trackhead,
+.results h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.panelhead {
+  justify-content: space-between;
+  margin-bottom: 17px;
+}
+.panelhead span,
+.transport code,
+.ruler {
+  font-family: ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.ruler {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 7px 6px;
+  font-size: 10px;
+}
+.track {
+  --tone: #86d7c1;
+  --tint: #233935;
+  border: 1px solid #383b42;
+  border-radius: 9px;
+  background: #202228;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.track[data-tone='1'] {
+  --tone: #90aaf0;
+  --tint: #2b3042;
+}
+.track[data-tone='2'] {
+  --tone: #d4a2f1;
+  --tint: #392d40;
+}
+.track[data-tone='3'] {
+  --tone: #e8b986;
+  --tint: #40382d;
+}
+.trackhead {
+  padding: 8px 11px 7px;
+}
+.badge {
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--tone);
+  padding: 7px;
+}
+.tracktitle {
+  flex: 1;
+  min-width: 0;
+}
+.tracktitle strong,
+.tracktitle small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tracktitle strong {
+  font-weight: 590;
+  font-size: 13px;
+}
+.tracktitle small {
+  color: #a7a6b0;
+  font-size: 10px;
+}
+.trackhead button {
+  padding: 5px;
+  border-color: transparent;
+  color: #b7b6c2;
+  background: transparent;
+}
+.trackhead button[aria-pressed='true'] {
+  color: var(--tone);
+  background: var(--tint);
+}
+.wave {
+  margin: 0 11px;
+  position: relative;
+  color: var(--tone);
+  border-radius: 4px;
+  overflow: hidden;
+  background-color: var(--tint);
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent calc(20% - 1px),
+    #ffffff16 20%
+  );
+}
+.wave svg {
+  width: 100%;
+  height: 48px;
+  display: block;
+}
+.wave i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: white;
+}
+.track[data-muted='true'] .wave {
+  opacity: 0.43;
+}
+.studio .track .level {
+  height: 9px;
+  accent-color: var(--tone);
+  margin: 4px 12px 7px;
+  width: calc(100% - 24px);
+  display: block;
+  padding: 0;
+}
+.studio label {
+  font-size: 12px;
+  color: #c3c2ce;
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.studio select,
+.studio input:not([type='range']),
+.studio textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #42424f;
+  border-radius: 7px;
+  color: #efeff4;
+  background: #121319;
+  font: inherit;
+}
+.studio textarea {
+  resize: vertical;
+}
+.studio input[type='range'] {
+  width: 100%;
+  accent-color: #c593df;
+}
+.studio .add {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-top: 13px;
+}
+.transport {
+  justify-content: space-between;
+  padding-top: 11px;
+  border-top: 1px solid #34353d;
+}
+.studio .primary {
+  width: 100%;
+  margin-top: 13px;
+  background: #ddaaf6;
+  color: #24192b;
+  font-weight: 650;
+  border-color: transparent;
+}
+.studio .primary:hover:enabled {
+  background: #e8c6f9;
+}
+.results {
+  border-top: 1px solid #34353d;
+  margin-top: 15px;
+  padding-top: 13px;
+}
+.results h3 {
+  color: #a6dcbd;
+}
+.results a,
+.studio .version {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin-top: 8px;
+  color: #e1caed;
+  text-decoration: none;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.studio .version {
+  width: 100%;
+  justify-content: flex-start;
+  background: #28272f;
+  text-align: left;
+}
+.studio .error {
+  color: #ffb9ab;
+  margin-top: 10px;
+}
+.audio {
+  width: 100%;
+  margin-top: 15px;
+}
+/* The editor canvas and the conversation own navigation and the main player. */
+.studio {
+  min-height: 0;
+  max-height: min(42dvh, 430px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 4px 10px;
+  padding: 10px 12px;
+  background: #16151b;
+  border: 1px solid #ffffff24;
+  border-radius: 13px;
+  container-type: inline-size;
+  font-size: 12px;
+}
+.studio > .panelhead {
+  position: sticky;
+  top: -10px;
+  z-index: 2;
+  margin: -10px -12px 7px;
+  padding: 8px 12px;
+  background: #1b1921;
+  border-bottom: 1px solid #ffffff15;
+}
+.studio > .panelhead h2,
+.studio > .panelhead > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.studio > .panelhead code {
+  font-size: 11px;
+  color: #dcafea;
+}
+.grid {
+  grid-template-columns: minmax(0, 1.4fr) minmax(148px, 1fr);
+  gap: 10px;
+}
+.panel {
+  padding: 9px;
+  border-radius: 8px;
+}
+.studio .panelhead {
+  margin-bottom: 8px;
+}
+.studio .panelhead h2,
+.studio h2 {
+  font-size: 13px;
+}
+.trackhead {
+  padding: 4px 7px;
+  gap: 3px;
+}
+.wave svg {
+  height: 28px;
+}
+.track {
+  margin-bottom: 5px;
+}
+.studio input,
+.studio textarea,
+.studio select {
+  max-width: 100%;
+}
+.studio .ruler {
+  margin-top: 6px;
+}
+.studio .primary {
+  margin-top: 5px;
+}
+.studio label {
+  margin: 6px 0;
+}
+.studio textarea {
+  max-height: 84px;
+}
+.studio .add {
+  margin-top: 6px;
+}
+.studio .panel > strong {
+  display: block;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.studio input[type='file'] {
+  font-size: 11px;
+}
+@container (max-width:450px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+  .studio .panel {
+    padding: 7px;
+  }
+  .tracktitle strong {
+    font-size: 12px;
+  }
+  .studio > .panelhead {
+    position: static;
+  }
+}
+
+.studio summary {
+  cursor: pointer;
+  color: #c8c5d1;
+  font-size: 12px;
+}

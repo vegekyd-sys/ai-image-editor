@@ -1,3 +1,4 @@
+import { seed15Request } from '../lib/seed-audio15-contract';
 import { zImageTurboEndpoint } from '../lib/models/fal-z-image-turbo';
 import { imagePricingInput, type ImagePricingInput } from '../lib/billing/image-pricing-policy';
 import { createKlingImage4Journal } from '../lib/models/kling-image4-journal';
@@ -79,6 +80,7 @@ function formatResult(image: string, message: string, prefix: string, saveToDisk
 }
 
 export interface McpServerOptions {
+  authenticateStdioAudio?: () => Promise<{ userId: string; keyId: string }>;
   /** Store hosted originals before billing, keeping large base64 payloads out of JSON responses. */
   publishImageOriginal?: (image: string, taskId: string, model: 'kling-image-4.0' | 'seedream-5.5') => Promise<string>;
   /** HTTP user workspace receipt; saved before polling an accepted Seedream task. */
@@ -679,6 +681,7 @@ Poll every 10-15 seconds. Do NOT poll in a tight loop.`,
       ...lines,
       `Model: ${result.model || 'n/a'}`,
       `Task ID: ${result.taskId || 'n/a'}`,
+      ...(result.requestId ? [`Request ID: ${result.requestId}`, `Task credits: ${result.chargedCredits ?? 0}`] : []),
       `Format: ${result.format || 'n/a'}${result.sampleRate ? ` / ${result.sampleRate} Hz` : ''}`,
     ].join('\n');
   };
@@ -698,7 +701,11 @@ Poll every 10-15 seconds. Do NOT poll in a tight loop.`,
         if (!check.allowed) return { content: [{ type: 'text' as const, text: check.message || 'Insufficient credits' }] };
       }
       const t0 = Date.now();
-      const result = await createAudio(input);
+      const localOwner = route.modelId === 'evolink-seed-audio-1.5' ? await options?.authenticateStdioAudio?.() : undefined;
+      const result = localOwner
+        ? await (await import('../lib/billing/attribution')).runWithBillingAttribution(
+          { source: 'mcp', apiKeyId: localOwner.keyId }, () => createAudio({ ...input, userId: localOwner.userId }))
+        : await createAudio(input);
       if (result.success && result.billing) {
         await options?.onToolComplete?.('makaron_create_audio', result.model, Date.now() - t0, undefined, {
           audioUsage: result.billing,
@@ -712,34 +719,50 @@ Poll every 10-15 seconds. Do NOT poll in a tight loop.`,
     }
   };
 
+  server.tool('makaron_seed_audio_task', 'Start one explicit Seed Audio 1.5 project task. Use the same project_id and request_id without request to poll and publish every track, video and subtitle. No fallback.',
+    {project_id:z.string().uuid(),request_id:z.string().uuid(),request:seed15Request.optional()},
+    async ({project_id,request_id,request}) => {
+      const local = options?.userId ? undefined : await options?.authenticateStdioAudio?.();
+      const userId = options?.userId ?? local?.userId;
+      if (!userId) return {isError:true,content:[{type:'text',text:'An authenticated project is required.'}]};
+      const { resolveBillingAttribution } = await import('../lib/billing/attribution');
+      const owner = {userId,projectId:project_id,attribution:resolveBillingAttribution(local ? {source:'mcp',apiKeyId:local.keyId} : undefined)};
+      const {startSeed15,getSeed15} = await import('../lib/seed-audio15-jobs');
+      const result = request ? await startSeed15(owner,request_id,request) : await getSeed15(owner,request_id);
+      return {content:[{type:'text',text:JSON.stringify(result)}]};
+    });
+
   server.tool(
     'makaron_create_audio',
     `Generate one complete standalone soundtrack.
 
 Mixing: when one deliverable needs speech together with music, one call with kind=mixed (Seed Audio) that directs the music inside it is paid once and keeps voice and music balanced together.
 
-Routing is automatic. kind=music instrumental background music (no audio or image references) uses Suno V6: 10-360 seconds, one generation returns 2 takes (the first is the default). Everything else uses Seed Audio 1.0: narration, dialogue, multilingual speech, songs with vocals (instrumental=false), ambience, sound effects, and mixed soundtracks, up to 120 seconds.
+Routing is automatic. kind=music instrumental background music (no audio or image references) uses Suno V6: 10-360 seconds, one generation returns 2 takes (the first is the default). Narration, dialogue and speech-led mixes default to Seed Audio 1.5, up to 360 seconds. Audio translation and songs with sung lyrics also use 1.5. Standalone effects and ambience use 1.0, up to 120 seconds.
 
-For Seed Audio, use a compact playback-order timeline. Use kind=translation with exactly one MP3/WAV audio reference and target_language to translate speech while retaining the speaker's voice and performance. Prompts are limited to 1,250 characters (1,000 for Suno music). You may provide up to 3 audio references or 1 image reference, but never both. Bind ordinary audio references in prompt order as @audio1, @audio2, and @audio3. WAV/48 kHz is the Seed Audio production-master default; Suno returns MP3.`,
+For Seed Audio, use a compact playback-order timeline. Use kind=translation with exactly one MP3/WAV audio reference and target_language to translate speech while retaining the speaker's voice and performance. 1.0 prompts are limited to 1,250 characters (1,000 for Suno music). Select evolink-seed-audio-1.5 for narration, dialogue, translated voice, sung lyrics or a speech-led mix up to 360 seconds with six voices. On 1.0 you may provide up to 3 audio references or 1 image reference, but never both. Bind ordinary audio references in prompt order as @audio1, @audio2, and @audio3. WAV/48 kHz is the Seed Audio production-master default; Suno returns MP3.`,
     {
+      project_id: z.string().uuid().optional().describe('For Seed Audio 1.5, save into this owned project.'),
+      request_id: z.string().uuid().optional().describe('For Seed Audio 1.5, reuse this UUID with identical inputs to recover the task.'),
       kind: z.enum(['voiceover', 'dialogue', 'music', 'sound_design', 'mixed', 'translation']).optional(),
       instrumental: z.boolean().optional().describe('kind=music only. Default true (Suno V6 BGM); false requests sung vocals on Seed Audio.'),
-      prompt: z.string().max(1250).optional().describe('Complete timeline-directed production brief. For Suno music: genre, mood, instruments, tempo, energy arc, ending (max 1,000 characters). Optional only for kind=translation.'),
+      prompt: z.string().optional().describe('Complete timeline-directed production brief. For Suno music: genre, mood, instruments, tempo, energy arc, ending (max 1,000 characters). Optional only for kind=translation.'),
       target_language: z.string().optional().describe('Required for kind=translation.'),
-      translated_script: z.string().optional().describe('Optional exact target-language script. Omit to translate all speech in audio_references[0] directly.'),
-      duration_seconds: z.number().positive().max(360).optional().describe('Target duration in seconds: 10-360 for Suno music, up to 120 for Seed Audio.'),
-      audio_references: z.array(z.string()).max(3).optional().describe('Public HTTPS audio URLs or provider preset voice IDs, bound as @audio1..@audio3 in the prompt.'),
+      translated_script: z.string().optional().describe('Optional exact target-language script. Omit to transcribe and translate the source recording before synthesis.'),
+      duration_seconds: z.number().positive().max(360).optional().describe('Target duration in seconds: 10-360 for Suno music, up to 120 for Seed Audio 1.0 or 360 for Seed Audio 1.5.'),
+      audio_references: z.array(z.string()).max(6).optional().describe('Public HTTPS audio URLs or provider preset voice IDs, bound to numbered roles in prompt order (up to six for 1.5 or three for 1.0).'),
       image_urls: z.array(z.string().url()).max(1).optional().describe('At most one public HTTPS image URL; mutually exclusive with audio_references.'),
       speech_rate: z.number().min(0.5).max(2).optional(),
       loudness_rate: z.number().min(0.5).max(2).optional(),
       pitch_rate: z.number().int().min(-12).max(12).optional(),
       format: z.enum(['wav', 'mp3', 'ogg_opus', 'pcm']).optional(),
-      sample_rate: z.union([z.literal(8000), z.literal(16000), z.literal(24000), z.literal(48000)]).optional(),
+      sample_rate: z.union([z.literal(8000), z.literal(16000), z.literal(24000), z.literal(32000), z.literal(44100), z.literal(48000)]).optional(),
       callback_url: z.string().url().optional().describe('Optional HTTPS callback URL (Seed Audio only).'),
       title: z.string().optional(),
-      model: z.enum(['auto', 'evolink-seed-audio', 'suno-v6']).optional().describe('Omit for automatic routing.'),
+      model: z.enum(['auto', 'evolink-seed-audio', 'evolink-seed-audio-1.5', 'suno-v6']).optional().describe('Omit for automatic routing.'),
     },
     async (params) => runAudioTool('create_audio', {
+      userId: options?.userId, projectId: params.project_id, requestId: params.request_id,
       prompt: params.prompt,
       kind: params.kind,
       instrumental: params.instrumental,
@@ -759,6 +782,16 @@ For Seed Audio, use a compact playback-order timeline. Use kind=translation with
     }),
   );
 
+  server.tool('makaron_get_audio_status', 'Recover an existing Seed Audio 1.5 request and its saved outputs.', {
+    project_id: z.string().uuid().optional(), request_id: z.string().uuid(),
+  }, async ({ project_id, request_id }) => {
+    const userId = options?.userId ?? (await options?.authenticateStdioAudio?.())?.userId
+    if (!userId) throw new Error('An authenticated account is required.')
+    const { getSeed15 } = await import('../lib/seed-audio15-jobs')
+    const job = await getSeed15({ userId, projectId: project_id }, request_id)
+    return { content: [{ type: 'text', text: JSON.stringify(job) }] }
+  })
+
   // ── Music generation (makaron_create_audio with kind=music) ──────────────
 
   server.tool(
@@ -766,7 +799,7 @@ For Seed Audio, use a compact playback-order timeline. Use kind=translation with
     `Generate background music. Shortcut for makaron_create_audio with kind=music; waits for the provider and returns completed audio URLs.
 
 - Default: instrumental background music via Suno V6, 10-360 seconds, 2 takes per generation (the first is the default).
-- instrumental=false (sung vocals) uses Seed Audio, up to 120 seconds.
+- instrumental=false (sung vocals) uses Seed Audio 1.5, up to 360 seconds. Include the lyrics.
 - Best for a deliverable whose soundtrack is music alone. When the same piece also needs narration or dialogue, makaron_create_audio with kind=mixed generates voice and music together in one call.
 - Prompt: genre, mood, instruments, tempo, energy arc, and ending (e.g. "gentle piano, warm strings, cinematic, slow build, soft ending"). No artist names.
 - Style: optional extra genre/mood tags (e.g. "lo-fi, ambient, chill").`,
@@ -774,11 +807,12 @@ For Seed Audio, use a compact playback-order timeline. Use kind=translation with
       prompt: z.string().max(1000).describe('Music description: genre, mood, instruments, tempo, energy arc, mix role, and ending.'),
       instrumental: z.boolean().optional().describe('Instrumental only, no vocals (default: true)'),
       style: z.string().optional().describe('Extra genre/mood tags (e.g. "lo-fi, ambient")'),
-      duration_seconds: z.number().positive().max(360).optional().describe('Target length: 10-360 seconds for instrumental music, up to 120 with vocals.'),
+      duration_seconds: z.number().positive().max(360).optional().describe('Target length: 10-360 seconds for instrumental music, up to 360 with lyrics.'),
       format: z.enum(['wav', 'mp3', 'ogg_opus', 'pcm']).optional().describe('Seed Audio only; Suno returns MP3.'),
-      sample_rate: z.union([z.literal(8000), z.literal(16000), z.literal(24000), z.literal(48000)]).optional().describe('Seed Audio only.'),
+      sample_rate: z.union([z.literal(8000), z.literal(16000), z.literal(24000), z.literal(32000), z.literal(44100), z.literal(48000)]).optional().describe('Seed Audio only.'),
     },
     async (params) => runAudioTool('create_music', {
+      userId: options?.userId,
       kind: 'music',
       prompt: params.prompt,
       instrumental: params.instrumental,

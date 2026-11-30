@@ -13,8 +13,9 @@ function rememberThumbnails(key: string, images: string[]) {
 }
 
 export interface VideoRetakeRange { start: number; end: number }
-export default function VideoRetakeTimeline({ url, duration, range, currentTime = 0, playing = false, sourceOffset = 0, onSeek, onChange }: {
+export default function VideoRetakeTimeline({ url, duration, range, currentTime = 0, playing = false, sourceOffset = 0, minRange = .1, maxRange = 15, onSeek, onChange }: {
   url: string; duration: number; range: VideoRetakeRange | null; currentTime?: number; playing?: boolean; sourceOffset?: number;
+  minRange?: number; maxRange?: number;
   onSeek: (time: number) => void; onChange?: (range: VideoRetakeRange) => void;
 }) {
   const { t } = useLocale();
@@ -103,9 +104,9 @@ export default function VideoRetakeTimeline({ url, duration, range, currentTime 
   const commit = (next: VideoRetakeRange, seekAt = next.start) => {
     onChange?.(next); onSeek(seekAt);
   };
-  const changeStart = (at: number) => commit({ start: Math.max(0, end - 15, Math.min(end - .1, at)), end });
+  const changeStart = (at: number) => commit({ start: Math.max(0, end - maxRange, Math.min(end - minRange, at)), end });
   const changeEnd = (at: number) => {
-    const next = Math.min(length, start + 15, Math.max(start + .1, at));
+    const next = Math.min(length, start + maxRange, Math.max(start + minRange, at));
     commit({ start, end: next }, next);
   };
   const move = (at: number, original: VideoRetakeRange) => {
@@ -172,8 +173,8 @@ export default function VideoRetakeTimeline({ url, duration, range, currentTime 
         style={{ left: `${start / length * 100}%`, width: `${(end - start) / length * 100}%` }} />
       {(['start', 'end'] as const).map(side => <button key={side} type="button" role="slider" data-range-side={side} tabIndex={active ? 0 : -1}
         aria-label={t(side === 'start' ? 'video.retakeStart' : 'video.retakeEnd')}
-        aria-valuemin={side === 'start' ? Math.max(0, end - 15) : Number((start + .1).toFixed(2))}
-        aria-valuemax={side === 'start' ? Number((end - .1).toFixed(2)) : Math.min(length, start + 15)}
+        aria-valuemin={side === 'start' ? Math.max(0, end - maxRange) : Number((start + minRange).toFixed(2))}
+        aria-valuemax={side === 'start' ? Number((end - minRange).toFixed(2)) : Math.min(length, start + maxRange)}
         aria-valuenow={Number((side === 'start' ? start : end).toFixed(2))}
         aria-valuetext={clock(side === 'start' ? start : end)} onKeyDown={event => keyboardMove(side, event)}
         className="absolute inset-y-0 z-10 flex w-7 -translate-x-1/2 cursor-ew-resize items-stretch justify-center focus-visible:outline-2 focus-visible:outline-white"

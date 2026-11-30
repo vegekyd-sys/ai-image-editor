@@ -186,7 +186,7 @@
   {
     "name": "video-translate",
     "path": "skills/video-translate/SKILL.md",
-    "description": "Translate accepted video into another language; compose first with talking-head when visible-speaker cuts are requested and finish through tiktok-video for TikTok/Douyin. Use Seed Audio for off-screen VO and SeeDance 2.0 for a visible speaker.",
+    "description": "Translate accepted video into another language; compose first with talking-head when visible-speaker cuts are requested and finish through tiktok-video for TikTok/Douyin. Use native dubbing for existing video, Seed Audio for standalone VO, and SeeDance when the user wants a visible speaker reanimated.",
     "sourceMediaRequired": true
   },
   {

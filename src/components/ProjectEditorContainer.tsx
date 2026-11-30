@@ -413,10 +413,19 @@ export default function ProjectEditorContainer({
 
       if (musicRows?.length && !cancelled) {
         const completedRows = musicRows.filter(r => r.status === 'completed' && r.audio_url)
-        const hasMusic = messages.some(m => m.content?.includes('music:'))
-        if (completedRows.length && !hasMusic) {
-          const musicLines = completedRows.map(r =>
-            `music:${r.track_index}|${r.title || ''}|${Math.round(Number(r.duration))}|${r.tags || ''}|${r.audio_url}`
+        // A background completion can add a track after another music card was already saved.
+        const savedUrls = new Set<string>()
+        for (const message of messages) {
+          for (const line of (message.content || '').split('\n')) {
+            if (line.startsWith('music:')) {
+              for (const url of line.split('|').slice(4)) savedUrls.add(url)
+            }
+          }
+        }
+        const missingRows = completedRows.filter(row => row.audio_url && !savedUrls.has(row.audio_url))
+        if (missingRows.length) {
+          const musicLines = missingRows.map(r =>
+            `music:${r.track_index}|${(r.title || '').replace(/[|\r\n]/g, ' ')}|${Math.round(Number(r.duration))}|${(r.tags || '').replace(/[|\r\n]/g, ' ')}|${r.audio_url}`
           ).join('\n')
           messages.push({ id: 'music-restore', role: 'assistant', content: `🎵\n${musicLines}`, timestamp: Date.now() })
         }

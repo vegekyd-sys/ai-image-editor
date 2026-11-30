@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "f3fbcf20c5b25e758751f2cb3183c09303f7243012c2fb591534ab72f710e7a4",
+  "revision": "6db8d43595f733c3756efbf05ac0394d01c6c604d1bc81ca799ac78572d659a7",
   "excluded": [
     "motion-design-video",
     "source-video-studio",
@@ -108,7 +108,7 @@
         "en": "Translate/dub/localize an existing video",
         "zh": "现有视频翻译、配音、本地化"
       },
-      "description": "Translate accepted video into another language; compose first with talking-head when visible-speaker cuts are requested and finish through tiktok-video for TikTok/Douyin. Use Seed Audio for off-screen VO and SeeDance 2.0 for a visible speaker.",
+      "description": "Translate accepted video into another language; compose first with talking-head when visible-speaker cuts are requested and finish through tiktok-video for TikTok/Douyin. Use native dubbing for existing video, Seed Audio for standalone VO, and SeeDance when the user wants a visible speaker reanimated.",
       "triggers": [],
       "tags": [
         "video",

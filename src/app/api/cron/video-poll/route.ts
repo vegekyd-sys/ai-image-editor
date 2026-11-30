@@ -40,6 +40,10 @@ export async function GET(req: NextRequest) {
   const admin = getSupabaseAdmin()
   const pipelineReconciliation = import('@/lib/video-upscale-pipeline').then(m => m.reconcileVideoPipelines()).catch(() => 0)
   const retakeReconciliation = import('@/lib/video-retake').then(m => m.reconcileVideoRetakes()).catch(() => 0)
+  const audioReconciliation = import('@/lib/seed-audio15-jobs').then(m => m.reconcileSeedAudioTasks()).catch(error => {
+    console.error('[cron/video-poll] Audio reconciliation failed:', error)
+    return 0
+  })
   const mcpReconciliation = reconcileMcpVideos().catch(error => {
     console.error('[cron/video-poll] MCP billing reconciliation failed:', error)
     return 0
@@ -223,6 +227,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     processed,
+    audioProcessed: await audioReconciliation,
     mcpProcessed: await mcpReconciliation,
     pipelineProcessed: await pipelineReconciliation,
     retakeProcessed: await retakeReconciliation,

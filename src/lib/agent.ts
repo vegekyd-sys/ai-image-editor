@@ -1146,7 +1146,7 @@ export async function* runMakaronAgent(
           yield { type: 'status', text: translate(responseLocale, 'agent.status.choosingVoice') };
         } else if (event.toolName === 'generate_voiceover') {
           yield { type: 'status', text: translate(responseLocale, 'agent.status.generatingVoiceover') };
-        } else if (event.toolName === 'generate_audio') {
+        } else if (event.toolName === 'generate_audio' || event.toolName === 'seed_audio_task') {
           const kind = (event.input as { kind?: string }).kind;
           yield {
             type: 'status',
@@ -1407,6 +1407,25 @@ export async function* runMakaronAgent(
           }
           if (toolSucceeded && nonRepeatableTools.has(toolName)) {
             attemptCommittedTools.add(toolName);
+          }
+          // Native audio jobs publish their media before returning. Announce those same
+          // project assets through the normal run output and editor snapshot channels.
+          if (toolName === 'seed_audio_task' && outputRecord?.status === 'completed'
+            && typeof outputRecord.taskId === 'string' && Array.isArray(outputRecord.tracks)) {
+            const nativeTracks = outputRecord.tracks as { audioUrl: string; videoUrl?: string; title: string; duration: number }[];
+            const taskId = outputRecord.taskId;
+            yield { type: 'audio_tracks', taskId, tracks: nativeTracks.map((track, i) => ({
+              url: track.audioUrl, title: track.title, duration: track.duration,
+              trackIndex: Number(outputRecord.firstTrackIndex ?? 0) + i,
+            })) };
+            for (const track of nativeTracks) {
+              if (!track.videoUrl || !ctx.supabase || !ctx.projectId) continue;
+              const { data: snap } = await ctx.supabase.from('snapshots').select('id,video_meta')
+                .eq('project_id', ctx.projectId).eq('video_meta->>videoUrl', track.videoUrl).limit(1).maybeSingle();
+              if (snap) yield {type:'video_snapshot', snapshotId:snap.id, taskId, videoMeta:snap.video_meta};
+            }
+            finalStepDeliveredArtifact = true;
+            attemptDeliveredArtifact = true;
           }
           const generatedAudioLine = formatGeneratedAudioForCui(toolName, toolOutput, responseLocale);
           if (generatedAudioLine) {

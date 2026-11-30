@@ -11,9 +11,15 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from 'http';
 
-const server = createMakaronMcpServer();
-
 const useStdio = process.argv.includes('--stdio');
+const server = createMakaronMcpServer(useStdio ? {
+  authenticateStdioAudio: async () => {
+    const { validateApiKey } = await import('./src/lib/billing/api-keys');
+    const owner = await validateApiKey(process.env.MAKARON_API_KEY?.trim() || '');
+    if (!owner) throw new Error('Set MAKARON_API_KEY to your Makaron account key for Seed Audio 1.5 tasks.');
+    return owner;
+  },
+} : undefined);
 
 if (useStdio) {
   // stdio mode — for local MCP clients (Claude Code, etc.)

@@ -1,7 +1,7 @@
 ---
 name: video-translate
-description: Translate accepted video into another language; compose first with talking-head when visible-speaker cuts are requested and finish through tiktok-video for TikTok/Douyin. Use Seed Audio for off-screen VO and SeeDance 2.0 for a visible speaker.
-allowed-tools: read_file analyze_video transcribe_audio generate_audio generate_animation run_code write_code_file write_file preview_frame publish_draft materialize_media generate_image
+description: Translate accepted video into another language; compose first with talking-head when visible-speaker cuts are requested and finish through tiktok-video for TikTok/Douyin. Use native dubbing for existing video, Seed Audio for standalone VO, and SeeDance when the user wants a visible speaker reanimated.
+allowed-tools: seed_audio_task read_file analyze_video transcribe_audio generate_audio generate_animation run_code write_code_file write_file preview_frame publish_draft materialize_media generate_image
 metadata:
   makaron:
     icon: "译"
@@ -37,6 +37,15 @@ Before acting, read `skills/_shared/speech-clock.md`,
 `skills/_shared/spoken-caption.md`, and
 `skills/_shared/voice-translation.md`. Reuse the accepted source transcript;
 do not transcribe the same source again.
+
+## Dub an existing video
+When the user asks to dub an existing Chinese- or English-language video, call
+`seed_audio_task` with the video-dubbing model, the accepted video URL, target
+language and `return_video: true`. Request source and translated subtitles when
+needed. Use either a terminology glossary or a supplied target SRT. Return the
+persisted video, audio and caption files. Keep the request ID for recovery.
+Use the routes below for a standalone narration deliverable or when the user
+specifically asks to regenerate visible mouth movement.
 
 ## Choose by visual carrier
 

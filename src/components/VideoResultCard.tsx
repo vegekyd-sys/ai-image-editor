@@ -1,5 +1,6 @@
 'use client';
 
+import { AudioWaveform } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { ProjectAnimation } from '@/types';
 import { useLocale } from '@/lib/i18n';
@@ -33,6 +34,8 @@ interface VideoResultCardProps {
   onRetry?: (anim: ProjectAnimation) => void;
   onRetake?: (anim: ProjectAnimation, time: number) => void;
   retakeActive?: boolean;
+  soundActive?: boolean;
+  onSound?: (anim: ProjectAnimation, time: number) => void;
   onSeek?: (time: number) => void;
   onViewDetail: (anim: ProjectAnimation) => void;
   currentTime?: number;
@@ -42,7 +45,7 @@ interface VideoResultCardProps {
 }
 
 export default function VideoResultCard({
-  animations, selectedVideoId, onSelectVideo, onAbandon, onRetake, retakeActive = false, onViewDetail, currentTime = 0, currentDuration = 0, isDesktop,
+  animations, selectedVideoId, onSelectVideo, onAbandon, onRetake, retakeActive = false, soundActive = false, onSound, onViewDetail, currentTime = 0, currentDuration = 0, isDesktop,
 }: VideoResultCardProps) {
   const { t } = useLocale();
 
@@ -74,6 +77,7 @@ export default function VideoResultCard({
   const all = [...processing, ...completed, ...failed, ...abandoned];
 
   const thumbSize = isDesktop ? 64 : 72;
+  const soundAvailable = !currentDuration || currentDuration >= 4;
   const cardWidth = isDesktop ? 176 : 200;
   const detailWidth = isDesktop ? 40 : 44;
   const retakeAnim = all.find(a => a.id === selectedVideoId && a.status === 'completed' && !!a.videoUrl);
@@ -255,20 +259,27 @@ export default function VideoResultCard({
           </div>
         )}
 
-        {retakeAnim && onRetake && (
+
+        {retakeAnim && ([
+          { kind: 'retake', title: t('video.retakeTitle'), active: retakeActive, begin: onRetake },
+          { kind: 'sound', title: t('audioStudio.sound'), active: soundActive, begin: onSound },
+        ] as const).filter(action => action.begin).map(({ kind, title, active, begin }) => (
           <div
-            data-testid="video-frame-edit-pill"
-            data-active={retakeActive}
-            className={`mkr-liquid-pill mkr-liquid-pill-strong mkr-retake-pill flex-shrink-0 flex items-stretch rounded-2xl overflow-hidden border transition-all animate-tip-in ${retakeActive ? 'mkr-liquid-pill-selected border-fuchsia-500 ring-1 ring-fuchsia-500/50' : 'border-white/10'}`}
+            key={kind}
+            data-testid={kind === 'retake' ? 'video-frame-edit-pill' : 'video-audio-pill-sound'}
+            data-active={active}
+            className={`mkr-liquid-pill mkr-liquid-pill-strong mkr-retake-pill flex-shrink-0 flex items-stretch rounded-2xl overflow-hidden border transition-all animate-tip-in ${active ? 'mkr-liquid-pill-selected border-fuchsia-500 ring-1 ring-fuchsia-500/50' : 'border-white/10'}`}
             style={{
-              background: retakeActive
+              background: active
                 ? 'linear-gradient(145deg, rgba(217,70,239,0.14), rgba(12,12,16,0.46))'
                 : 'linear-gradient(145deg, rgba(255,255,255,0.045), rgba(12,12,16,0.42))',
             }}
           >
             <button
-              aria-pressed={retakeActive}
-              onClick={() => onRetake(retakeAnim, clampTime(currentTime))}
+              aria-pressed={active}
+              disabled={kind === 'sound' && !soundAvailable}
+              title={kind === 'sound' && !soundAvailable ? t('video.soundTooShort') : undefined}
+              onClick={() => begin?.(retakeAnim, clampTime(currentTime))}
               className="text-left hover:brightness-110 active:scale-[0.97] overflow-hidden cursor-pointer"
               style={{
                 width: cardWidth,
@@ -282,45 +293,47 @@ export default function VideoResultCard({
                   className="flex-shrink-0 relative overflow-hidden flex items-center justify-center"
                   style={{ width: thumbSize, height: thumbSize, background: 'rgba(255,255,255,0.045)' }}
                 >
-                  <svg
+                  {kind === 'sound' ? <AudioWaveform size={18} aria-hidden="true" className="text-white/32" /> : <svg
                     width="18" height="18" viewBox="0 0 24 24" fill="none"
                     stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"
                     className="text-white/32"
                   >
                     <path d="M4 7h3l1.5-2h7L17 7h3v12H4z" />
                     <circle cx="12" cy="13" r="3.5" />
-                  </svg>
+                  </svg>}
                 </div>
                 <div className={`min-w-0 flex-1 flex flex-col justify-center ${isDesktop ? 'px-2 py-1.5' : 'px-2.5 py-2'}`}>
                   <div className={`text-white font-semibold leading-tight tracking-tight truncate ${isDesktop ? 'text-[12px]' : 'text-[13px]'}`}>
-                    {t('video.retakeTitle')}
+                    {title}
                   </div>
                   <div className={`text-white/50 leading-snug mt-0.5 truncate ${isDesktop ? 'text-[11px]' : 'text-[11px]'}`}>
-                    {retakeActive ? t('video.retakeClose') : t('video.retakeCurrent', formatTime(currentTime))}
+                    {active && kind === 'retake' ? t('video.retakeClose') : t('video.retakeCurrent', formatTime(currentTime))}
                   </div>
                 </div>
               </div>
             </button>
             <button
-              data-testid="video-retake-pill-edit"
+              data-testid={kind === 'retake' ? 'video-retake-pill-edit' : 'video-sound-pill-edit'}
               data-makaron-editor-tap-target="true"
               aria-label={t('video.retakeEdit')}
-              aria-expanded={retakeActive}
-              onClick={() => onRetake(retakeAnim, clampTime(currentTime))}
-              className={`mkr-liquid-pill mkr-retake-side-action ${retakeActive ? 'mkr-liquid-side-action' : ''} flex flex-col items-center justify-center overflow-hidden cursor-pointer active:scale-95 hover:brightness-110`}
+              aria-expanded={active}
+              disabled={kind === 'sound' && !soundAvailable}
+              title={kind === 'sound' && !soundAvailable ? t('video.soundTooShort') : undefined}
+              onClick={() => begin?.(retakeAnim, clampTime(currentTime))}
+              className={`mkr-liquid-pill mkr-retake-side-action ${active ? 'mkr-liquid-side-action' : ''} flex flex-col items-center justify-center overflow-hidden cursor-pointer active:scale-95 hover:brightness-110`}
               style={{
                 width: detailWidth,
-                background: retakeActive ? 'linear-gradient(135deg, rgba(217,70,239,0.18) 0%, rgba(192,38,211,0.30) 100%)' : 'rgba(255,255,255,0.035)',
-                borderLeft: retakeActive ? '1px solid rgba(217,70,239,0.42)' : '1px solid rgba(255,255,255,0.10)',
+                background: active ? 'linear-gradient(135deg, rgba(217,70,239,0.18) 0%, rgba(192,38,211,0.30) 100%)' : 'rgba(255,255,255,0.035)',
+                borderLeft: active ? '1px solid rgba(217,70,239,0.42)' : '1px solid rgba(255,255,255,0.10)',
                 transition: 'background 180ms ease, border-color 180ms ease, color 180ms ease, transform 100ms ease',
               }}>
-              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={retakeActive ? 'text-fuchsia-200/80' : 'text-white/45'}>
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={active ? 'text-fuchsia-200/80' : 'text-white/45'}>
                 <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" />
               </svg>
-              <span className={`font-medium ${isDesktop ? 'text-[9px]' : 'text-[10px]'} ${retakeActive ? 'text-fuchsia-100/70' : 'text-white/45'}`}>{t('video.retakeEdit')}</span>
+              <span className={`font-medium ${isDesktop ? 'text-[9px]' : 'text-[10px]'} ${active ? 'text-fuchsia-100/70' : 'text-white/45'}`}>{t('video.retakeEdit')}</span>
             </button>
           </div>
-        )}
+        ))}
       </PillCarousel>
     </>
   );

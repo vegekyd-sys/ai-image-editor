@@ -1,3 +1,4 @@
+import { isSeed15, VIDEO_SOUND, VIDEO_DUB, SEPARATE } from './seed-audio15-contract';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { calculateMediaQuote, getMediaPrices, quoteVideo, videoPriceId, type MediaQuote } from './billing/media-pricing';
@@ -21,6 +22,7 @@ export const modelPriceRequestSchema = z.object({
   reference_image_pixels: quantity.optional().describe('Total input-image pixels, needed by token-priced video references.'),
   audio_reference_count: quantity.int().max(100).default(0),
   reference_audio_seconds: quantity.optional(),
+  track_count: z.number().int().min(1).max(6).optional().describe('Expected output stem count for Seed Audio separation.'),
   output_fps: z.number().finite().min(1).max(60).optional(),
   content_filter: z.boolean().optional(),
   image_quality: z.enum(['auto', 'low', 'medium', 'high']).optional(),
@@ -143,14 +145,18 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       const capability = listAudioModelCapabilities().find(c => c.id === model);
       if (!capability) return unresolved(r, 'unsupported', 'Audio model is not enabled; no silent Seed fallback.');
       if (r.operation && r.operation !== 'generate') return unresolved(r, 'unsupported', 'Audio estimate supports generation only.');
-      if ((r.resolution && r.resolution !== 'default') || r.video_reference_count || (r.image_count > (capability.maxImageReferences ?? 0)) || r.audio_reference_count > (capability.maxAudioReferences ?? 0) || (r.image_count && r.audio_reference_count)) return unresolved(r, 'unsupported', 'Unsupported audio dimensions/references.');
+      const videoInput = model === VIDEO_SOUND || model === VIDEO_DUB;
+      if (videoInput && !r.video_reference_count) return unresolved(r,'needs_inputs','One source video is required.',['video_reference_count']);
+      if (model === SEPARATE && (!r.audio_reference_count || !r.track_count)) return unresolved(r,'needs_inputs','Specify source audio and expected number of stems.',[...(!r.audio_reference_count ? ['audio_reference_count'] : []),...(!r.track_count ? ['track_count'] : [])]);
+      if (model !== SEPARATE && r.track_count) return unresolved(r,'unsupported','Track count is only valid for separation.');
+      if ((r.resolution && r.resolution !== 'default') || r.video_reference_count !== (videoInput ? 1 : 0) || (r.image_count > (capability.maxImageReferences ?? 0)) || r.audio_reference_count > (capability.maxAudioReferences ?? 0) || (r.image_count && r.audio_reference_count)) return unresolved(r, 'unsupported', 'Unsupported audio dimensions/references.');
       if (!r.duration_seconds) return unresolved(r, 'needs_inputs', 'Specify target audio seconds; actual measured output is settled later.', ['duration_seconds']);
       const invalid = validateAudioRequest({ model, durationSeconds: r.duration_seconds });
       if (invalid) return unresolved(r, 'unsupported', invalid);
       const price = (await getMediaPrices()).find(p => p.id === `audio:${model}:default:generate`);
       if (!price) return unresolved(r, 'unknown', 'Exact audio price row is unavailable.');
       const perGeneration = model === 'suno-v6';
-      return mediaEstimate(r, model, calculateMediaQuote(price, { durationSec: perGeneration ? 1 : r.duration_seconds }), {
+      return mediaEstimate(r, model, calculateMediaQuote(price, { durationSec: perGeneration ? 1 : isSeed15(model) ? Math.ceil(r.duration_seconds * (r.track_count ?? 1)) : r.duration_seconds }), {
         unit: perGeneration ? 'generation' : 'output-second', takes: capability.takesPerGeneration,
         settlement: perGeneration ? undefined : 'Final credits depend on actual returned audio duration; the target is an estimate.',
       });
@@ -223,7 +229,7 @@ export async function queryModelPrices(input: z.infer<typeof modelPriceInputSche
   const sameTaskQuantities = new Set(priced.map(e => JSON.stringify([e.request.kind, e.request.operation ?? 'generate',
     e.request.kind === 'image' ? null : e.request.duration_seconds, e.request.image_count, e.request.video_reference_count,
     e.request.reference_video_seconds ?? 0, e.request.audio_reference_count, e.request.reference_audio_seconds ?? 0,
-    e.request.reference_image_pixels ?? 0, e.request.output_fps ?? null, e.request.options ?? null]))).size <= 1;
+    e.request.track_count ?? null, e.request.reference_image_pixels ?? 0, e.request.output_fps ?? null, e.request.options ?? null]))).size <= 1;
   const comparable = sameTaskQuantities ? priced : [];
   const lowest = comparable.length ? Math.min(...comparable.map(e => e.credits!)) : null;
   return { ...common, estimates, comparison: {

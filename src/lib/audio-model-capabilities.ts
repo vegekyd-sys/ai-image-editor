@@ -1,3 +1,4 @@
+import { VIDEO_SOUND, VIDEO_DUB, SEPARATE } from './seed-audio15-contract'
 import { isSunoConfigured } from './sunoapi'
 
 export type AudioGenerationKind = 'voiceover' | 'dialogue' | 'music' | 'sound_design' | 'mixed' | 'translation'
@@ -24,8 +25,9 @@ export interface AudioModelCapability {
 }
 
 export const SEED_AUDIO_MODEL_ID = 'evolink-seed-audio'
+export const SEED_AUDIO_15_MODEL_ID = 'evolink-seed-audio-1.5'
 export const SUNO_MUSIC_MODEL_ID = 'suno-v6'
-const DEFAULT_AUDIO_MODEL_ID = SEED_AUDIO_MODEL_ID
+const DEFAULT_AUDIO_MODEL_ID = SEED_AUDIO_15_MODEL_ID
 
 const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
   [SEED_AUDIO_MODEL_ID]: {
@@ -43,13 +45,27 @@ const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
     estimatedLatencySeconds: [20, 45],
     recommendedConcurrency: 1,
     notes: [
-      'Use as the default unified model for narration, dialogue, music, sound effects, ambience, and complete mixed sound scenes.',
+      'Default for isolated sound effects and ambience. Version-pinned 1.0 workflows retain legacy speech translation.',
       'The 2026-07-20 capability position includes fine-grained timeline direction, long-form voice consistency, reference conditioning, and natural generation across 20+ languages.',
       'Current EvoLink gateway accepts up to 3 audio references or 1 image reference, but not both, with a 1,500-character prompt limit.',
       'Use WAV at 48 kHz as the production-master default; request a delivery codec only when needed.',
       'Returned provider URLs are temporary and should be persisted immediately.',
     ],
   },
+  [SEED_AUDIO_15_MODEL_ID]: {
+    id: SEED_AUDIO_15_MODEL_ID, label: 'Seed Audio 1.5', provider: 'evolink', providerModel: 'seed-audio-1.5',
+    maxDurationSeconds: 360, defaultFormat: 'wav', defaultSampleRate: 48000, maxAudioReferences: 6,
+    maxImageReferences: 1, takesPerGeneration: 1, kinds: ['voiceover', 'dialogue', 'mixed', 'music', 'translation'],
+    notes: ['Default for speech, audio translation, sung lyrics and speech-led mixes. Up to six ordered voices or one still image. Duration is a target; billing uses provider-metered whole seconds.'],
+  },
+  ...Object.fromEntries([
+    [VIDEO_SOUND, 'Seed Audio 1.5 Video-to-Audio', 4, 6, 'Generate speech and effects synchronized to one source video.'],
+    [VIDEO_DUB, 'Seed Audio 1.5 Video Dubbing', 4, 0, 'Dub Chinese or English dialogue into 30 target languages.'],
+    [SEPARATE, 'Seed Audio 1.5 Audio Separation', 2, 1, 'Separate a mixed recording into up to six stems. Billed on all track seconds.'],
+  ].map(([id,label,min,refs,note]) => [id, {
+    id, label, provider: 'evolink', providerModel: String(id).slice(8), minDurationSeconds: min, maxDurationSeconds: 360,
+    defaultFormat: 'wav', defaultSampleRate: 44100, takesPerGeneration: 1, maxAudioReferences: refs, notes: [note],
+  }])),
   [SUNO_MUSIC_MODEL_ID]: {
     id: SUNO_MUSIC_MODEL_ID,
     label: 'Suno V6',
@@ -75,14 +91,15 @@ const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
 }
 
 const AUDIO_MODEL_ALIASES: Record<string, string> = {
+  'seed-audio-1.5': SEED_AUDIO_15_MODEL_ID,
   seed: SEED_AUDIO_MODEL_ID,
   'seed-audio': SEED_AUDIO_MODEL_ID,
   'seed-audio-1.0': SEED_AUDIO_MODEL_ID,
   'doubao-seed-audio-1-0': SEED_AUDIO_MODEL_ID,
   evolink: SEED_AUDIO_MODEL_ID,
   'evolink-seed': SEED_AUDIO_MODEL_ID,
-  tts: SEED_AUDIO_MODEL_ID,
-  voiceover: SEED_AUDIO_MODEL_ID,
+  tts: DEFAULT_AUDIO_MODEL_ID,
+  voiceover: DEFAULT_AUDIO_MODEL_ID,
   suno: SUNO_MUSIC_MODEL_ID,
   'suno-v6': SUNO_MUSIC_MODEL_ID,
   v6: SUNO_MUSIC_MODEL_ID,
@@ -167,11 +184,20 @@ export function resolveAudioRoute(input: AudioRouteInput): AudioRoute | { error:
     }
     return { modelId: SUNO_MUSIC_MODEL_ID, fallbackModelId: SEED_AUDIO_MODEL_ID, reason: 'explicit Suno V6 request' }
   }
+  const instrumental = input.kind === 'music' && input.instrumental !== false
+  const effectsOnly = input.kind === 'sound_design'
+  if (explicit === SEED_AUDIO_15_MODEL_ID && (instrumental || effectsOnly)) {
+    return { error: 'Seed Audio 1.5 needs spoken lines or sung lyrics. Choose 1.0 for standalone effects or ambience.' }
+  }
+  if ([VIDEO_SOUND, VIDEO_DUB, SEPARATE].includes(explicit ?? '')) return { error: 'Use the audio editing task for this operation.' }
+  if (explicit && !Object.hasOwn(AUDIO_MODEL_CAPABILITIES, explicit)) return { error: 'Unknown audio model.' }
   if (explicit) return { modelId: explicit, reason: 'explicit model request' }
   if (bgm && isSunoBgmEnabled()) {
     return { modelId: SUNO_MUSIC_MODEL_ID, fallbackModelId: SEED_AUDIO_MODEL_ID, reason: 'instrumental background music' }
   }
-  return { modelId: SEED_AUDIO_MODEL_ID, reason: 'default Seed Audio' }
+  return instrumental || effectsOnly
+    ? { modelId: SEED_AUDIO_MODEL_ID, reason: 'instrumental or standalone effects' }
+    : { modelId: DEFAULT_AUDIO_MODEL_ID, reason: 'standard Seed Audio generation' }
 }
 
 export function validateAudioRequest(options: {
