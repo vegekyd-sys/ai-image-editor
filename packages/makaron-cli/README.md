@@ -815,6 +815,8 @@ Narration, dialogue, speech-led mixes, sung lyrics and same-speaker audio transl
 
 ### Project audio editing
 
+For a local file, use `makaron video sound --project <uuid> --video clip.mp4 --start 4 --end 10 --prompt 'Say exactly "Ready."' --wait` or `makaron audio separate --project <uuid> --audio mix.wav --prompt "Separate dialogue and ambience" --wait`. Both commands print a request UUID for recovery.
+
 Use the same project and request UUID in the browser, CLI or MCP. Start a job with
 `makaron audio create --project <project-uuid> --request-id <request-uuid> --input request.json --wait`.
 Recover it with `makaron audio status --project <project-uuid> --request-id <request-uuid> --wait`.

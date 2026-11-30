@@ -2368,7 +2368,8 @@ Commands:
   edit [--image <file>] "prompt"     Image edit, text-to-image, or transparent PNG
   analyze --video <file|url>         Analyze video content
   video script|create|retake|status  H3 Max, Wan, Seedance, Grok, lip-sync, Kling 4 / Flash; interval retake
-  audio create|status                Explicit Seed Audio 1.5 project tasks
+  audio create|separate|status       Project audio editing and recovery
+  video sound                        Generate audio for a selected video range
   music create|status                Music generation
 
   admin                              Admin commands (skills, credits, upload, set-admin)
@@ -2525,6 +2526,7 @@ Not sure which built-in skill to use? Start with:
   } else if (topic === 'video') {
     if (subtopic === 'script') console.log('Usage: makaron video script --image <file> [--image <file>] [--lang en|zh] "direction"');
     else if (subtopic === 'create') printVideoCreateHelp();
+    else if (subtopic === 'sound') console.log(audioHelp);
     else if (subtopic === 'retake') console.log('Usage: makaron video retake --video <url|file> --start <seconds> --end <seconds> --prompt "change" [--model seedance-2.5-eco|seedance-2.5|seedance-2.5-flash|fal-h3-max|kling-4|kling-4-flash|wan-3.0|wan-3.0-prime|grok|google-omni|minimax-h3] [--project <id>] [--wait] [--json] [--request-id <uuid>] [--audio-mode original|generated] [--video-resolution <resolution>]\nDefault: kling-4 at 720p; source >=3s, original audio only. Select another compatible model explicitly for generated audio.');
     else if (subtopic === 'status') console.log('Usage: makaron video status <taskId> | --snapshot <snapshotId> [--wait]');
     else printVideoHelp();
@@ -3459,6 +3461,8 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       return uploadFileViaSignedUrl(base,headers,undefined,file,image.mime);
     });
   } catch(error) {console.error(error.message);process.exitCode=1;}
+} else if (command === 'video' && args[1] === 'sound') {
+  await runAudio(args.slice(1),getAuth(),uploadFileViaSignedUrl);
 } else if (command === 'video') {
   const { headers, baseUrl } = getAuth();
   const sub = args[1];
@@ -3816,7 +3820,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
   }
 
 } else if (command === 'audio') {
-  await runAudio(args.slice(1),getAuth());
+  await runAudio(args.slice(1),getAuth(),uploadFileViaSignedUrl);
 } else if (command === 'music') {
   const { headers, baseUrl } = getAuth();
   const sub = args[1];

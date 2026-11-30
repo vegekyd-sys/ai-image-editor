@@ -31,6 +31,7 @@ import {
   type Seed15Request,
 } from '@/lib/seed-audio15-contract'
 import { useMixPlayer, type Layer } from './useMixPlayer'
+import AudioFilePicker from './AudioFilePicker'
 import VideoRetakeTimeline from '../VideoRetakeTimeline'
 import s from './AudioStudio.module.css'
 
@@ -114,6 +115,7 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const [pending, setPending] = useState('')
+  const [voiceRefs, setVoiceRefs] = useState<string[]>([])
   const [videoTime, setVideoTime] = useState(0)
   const videoEl = useRef<HTMLVideoElement>(null),
     generation = useRef(0)
@@ -165,6 +167,7 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
         if (a) fromVideo(a)
         if (q.model === VIDEO_SOUND) {
           setPrompt(q.prompt)
+          setVoiceRefs(q.audio_urls || [])
           if (q.source_range) {
             setStart(q.source_range.start)
             setEnd(q.source_range.end)
@@ -178,6 +181,16 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
         setMode('separate')
         const a = data?.audio.find((x) => x.url === q.audio_urls[0])
         if (a) setAudioId(a.id)
+        else if (data) {
+          const source = {
+            id: q.audio_urls[0],
+            url: q.audio_urls[0],
+            title: q.title || t('audioStudio.source'),
+            duration: job.result?.tracks?.[0]?.duration || 0,
+          }
+          setLib({ ...data, audio: [source, ...data.audio] })
+          setAudioId(source.id)
+        }
         setStemPrompt(q.prompt)
       }
       setReceipt(job.result ? { ...job.result, requestId: job.request_id, status: job.status } : null)
@@ -238,6 +251,14 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
   }
   const update = (i: number, v: Partial<Layer>) =>
     setLayers((old) => old.map((l, j) => (i === j ? { ...l, ...v } : l)))
+  function importAudio(url: string, title: string, seconds: number) {
+    const asset = { id: url, url, title, duration: seconds }
+    setLib((old) => (old ? { ...old, audio: [asset, ...old.audio] } : old))
+    if (mode === 'edit') {
+      setLayers((old) => [...old, { url, title, gain: 1 }])
+      if (!duration) setDuration(seconds)
+    } else setAudioId(url)
+  }
   function request(): Seed15Request {
     if (mode === 'edit')
       return {
@@ -250,6 +271,7 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
       return {
         model: SEPARATE,
         audio_urls: [audio!.url],
+        title: audio!.title,
         prompt: stemPrompt || t('audioStudio.stemPrompt'),
         format: 'wav',
         sample_rate: 48000,
@@ -259,6 +281,7 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
         model: VIDEO_SOUND,
         video_urls: [video!.url],
         source_range: { start, end },
+        ...(voiceRefs.length ? { audio_urls: voiceRefs } : {}),
         prompt,
         format: 'wav',
         sample_rate: 48000,
@@ -491,6 +514,12 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
                       ))}
                   </select>
                 </label>
+                <AudioFilePicker
+                  projectId={projectId}
+                  onFile={importAudio}
+                  onError={setError}
+                  disabled={layers.length >= 8 || busy}
+                />
                 <div className={s.transport}>
                   <button
                     disabled={!layers.some((l) => l.gain > 0)}
@@ -547,6 +576,14 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
                 ) : (
                   audio && <audio className={s.audio} controls src={audio.url} />
                 )}
+                {mode === 'separate' && (
+                  <AudioFilePicker
+                    projectId={projectId}
+                    onFile={importAudio}
+                    onError={setError}
+                    disabled={busy}
+                  />
+                )}
                 {mode === 'sound' && (
                   <>
                     <h3>{t('audioStudio.range')}</h3>
@@ -598,6 +635,29 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
                       ))}
                     </div>
                     <p>{t('audioStudio.rangeHint')}</p>
+                    <label>
+                      {t('audioStudio.voiceRef')}
+                      <select
+                        value=""
+                        disabled={voiceRefs.length >= 6}
+                        onChange={(e) => setVoiceRefs([...voiceRefs, e.target.value])}
+                      >
+                        <option value="">{t('audioStudio.choose')}</option>
+                        {lib?.audio
+                          .filter((a) => a.duration >= 2 && a.duration <= 30 && !voiceRefs.includes(a.url))
+                          .map((a) => (
+                            <option key={a.id} value={a.url}>
+                              {a.title}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    {voiceRefs.map((url, i) => (
+                      <button key={url} onClick={() => setVoiceRefs(voiceRefs.filter((v) => v !== url))}>
+                        {i + 1} · {lib?.audio.find((a) => a.url === url)?.title || t('audioStudio.voiceRef')}{' '}
+                        ×
+                      </button>
+                    ))}
                   </>
                 )}
               </>
@@ -657,6 +717,13 @@ export default function AudioStudio({ projectId }: { projectId: string }) {
                       onChange={(e) => setSrt(e.target.value)}
                     />
                   </label>
+                  <AudioFilePicker
+                    projectId={projectId}
+                    subtitle
+                    disabled={!!terms || busy}
+                    onError={setError}
+                    onFile={(url) => setSrt(url)}
+                  />
                 </>
               ) : (
                 <label>
