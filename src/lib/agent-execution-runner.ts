@@ -357,7 +357,7 @@ export async function runAgentExecutionAttempt(
 
   const policy = normalizeExecutionPolicy(run.execution_policy);
   if ((run.total_input_tokens || 0) >= policy.maxTotalInputTokens) {
-    await admin.from('agent_runs').update({
+    const { data: stopped, error } = await admin.from('agent_runs').update({
       status: 'failed',
       ended_at: new Date().toISOString(),
       lease_token: null,
@@ -366,8 +366,12 @@ export async function runAgentExecutionAttempt(
         ...(run.metadata || {}),
         terminal: { code: 'execution_token_budget_exhausted', recoverable: true },
       },
-    }).eq('id', runId).eq('status', 'running');
-    return { claimed: false, runId, status: 'failed', terminalCode: 'execution_token_budget_exhausted' };
+    }).eq('id', runId).eq('status', 'running')
+      .or(`lease_token.is.null,lease_expires_at.lt.${new Date().toISOString()}`)
+      .select('id').maybeSingle();
+    if (error) throw new Error(`Failed to close budget-exhausted Agent execution: ${error.message}`);
+    return stopped ? { claimed: false, runId, status: 'failed', terminalCode: 'execution_token_budget_exhausted' }
+      : { claimed: false, runId };
   }
 
   const workerId = options.workerId || `worker-${crypto.randomUUID()}`;
@@ -1034,8 +1038,9 @@ export async function runAgentExecutionAttempt(
       await deductWebSearchCalls(run.user_id, webSearchCalls, billingModel, billingProvider)
         .catch(error => console.error('[agent-execution] web search billing failed:', error));
     }
+    const totalInputTokens = (run.total_input_tokens || 0) + inputTokens + cacheReadTokens + cacheWriteTokens;
     await admin.from('agent_runs').update({
-      total_input_tokens: (run.total_input_tokens || 0) + inputTokens + cacheReadTokens + cacheWriteTokens,
+      total_input_tokens: totalInputTokens,
       total_output_tokens: (run.total_output_tokens || 0) + outputTokens,
     }).eq('id', runId).eq('lease_token', claim.lease_token);
 
@@ -1168,54 +1173,63 @@ export async function runAgentExecutionAttempt(
         kind: providerCompaction ? 'provider_compaction_handoff' : 'attempt_handoff',
         snapshot,
       });
-      await writer.processAndEnqueue({
-        type: 'status',
-        text: request.locale === 'en'
-          ? `Attempt ${claim.attempt_no} checkpointed; continuing on the server...`
-          : `第 ${claim.attempt_no} 个执行片段已保存，服务器正在继续...`,
-      });
-      await writer.flush();
-      noteSubscriptionRelayAttempt(resolvedModel.provider, {
-        terminalDetail: terminal?.checkpoint?.errorDetail,
-        reachable: attemptHadVisibleOutput || inputTokens > 0 || outputTokens > 0,
-      });
-      await finishAttempt(admin, attemptId, 'handed_off', {
-        input_tokens: inputTokens,
-        output_tokens: outputTokens,
-        terminal_code: terminal?.code || 'missing_terminal_event',
-        metadata: {
-          ...attemptSafetyMetadata(),
-          ...(terminal?.checkpoint?.errorDetail
-            ? { terminalDetail: terminal.checkpoint.errorDetail }
-            : {}),
-        },
-      });
-      await admin.from('agent_runs').update({
-        current_work_unit: 'agent',
-        next_attempt_at: new Date().toISOString(),
-        lease_token: null,
-        lease_owner: null,
-        lease_expires_at: null,
-        metadata: {
-          ...(run.metadata || {}),
-          lastHandoff: {
-            attemptId,
-            attemptNo: claim.attempt_no,
-            terminalCode: terminal?.code || 'missing_terminal_event',
-            nextAction: snapshot.nextAction,
+      if (totalInputTokens < policy.maxTotalInputTokens) {
+        await writer.processAndEnqueue({
+          type: 'status',
+          text: request.locale === 'en'
+            ? `Attempt ${claim.attempt_no} checkpointed; continuing on the server...`
+            : `第 ${claim.attempt_no} 个执行片段已保存，服务器正在继续...`,
+        });
+        await writer.flush();
+        noteSubscriptionRelayAttempt(resolvedModel.provider, {
+          terminalDetail: terminal?.checkpoint?.errorDetail,
+          reachable: attemptHadVisibleOutput || inputTokens > 0 || outputTokens > 0,
+        });
+        await finishAttempt(admin, attemptId, 'handed_off', {
+          input_tokens: inputTokens,
+          output_tokens: outputTokens,
+          terminal_code: terminal?.code || 'missing_terminal_event',
+          metadata: {
+            ...attemptSafetyMetadata(),
+            ...(terminal?.checkpoint?.errorDetail
+              ? { terminalDetail: terminal.checkpoint.errorDetail }
+              : {}),
           },
-        },
-      }).eq('id', runId).eq('status', 'running').eq('lease_token', claim.lease_token);
-      // Keep the dispatch alive until the next request acknowledges scheduling.
-      // A fire-and-forget fetch can be frozen when this serverless attempt ends.
-      await dispatchAgentExecutionAttempt(runId, workerOrigin!);
-      return {
-        claimed: true,
-        runId,
-        attemptId,
-        attemptNo: claim.attempt_no,
-        status: 'handed_off',
-        terminalCode: terminal?.code,
+        });
+        await admin.from('agent_runs').update({
+          current_work_unit: 'agent',
+          next_attempt_at: new Date().toISOString(),
+          lease_token: null,
+          lease_owner: null,
+          lease_expires_at: null,
+          metadata: {
+            ...(run.metadata || {}),
+            lastHandoff: {
+              attemptId,
+              attemptNo: claim.attempt_no,
+              terminalCode: terminal?.code || 'missing_terminal_event',
+              nextAction: snapshot.nextAction,
+            },
+          },
+        }).eq('id', runId).eq('status', 'running').eq('lease_token', claim.lease_token);
+        // Keep the dispatch alive until the next request acknowledges scheduling.
+        // A fire-and-forget fetch can be frozen when this serverless attempt ends.
+        await dispatchAgentExecutionAttempt(runId, workerOrigin!);
+        return {
+          claimed: true,
+          runId,
+          attemptId,
+          attemptNo: claim.attempt_no,
+          status: 'handed_off',
+          terminalCode: terminal?.code,
+        };
+      }
+      terminal = {
+        type: 'error',
+        code: 'execution_token_budget_exhausted',
+        recoverable: true,
+        checkpoint: terminal?.checkpoint,
+        message: translate(normalizeLocale(request.locale, 'en'), 'agent.error.executionTokenBudget'),
       };
     }
 

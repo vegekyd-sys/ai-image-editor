@@ -53,14 +53,30 @@ describe('server runtime packaging gate', () => {
     writeFileSync(file, 'binary fixture');
     expect(checkVideoMediaRuntime(root, route)).toBe(1);
   });
-  it('requires native Fontkit modules and Unicode trie data in the async font worker', () => {
-    const entries=['../../../../../../node_modules/fontkit/dist/node/index.js','../../../../../../node_modules/unicode-properties/data.trie'];
-    const root=fixture(entries);
-    expect(()=>checkFontMatchingRuntime(root,route)).toThrow('missing font runtime');
-    for(const relative of ['fontkit/dist/node/index.js','unicode-properties/data.trie']){
-      const file=path.join(root,'node_modules',relative);mkdirSync(path.dirname(file),{recursive:true});writeFileSync(file,'runtime fixture');
+  const fontFiles = ['fontkit/dist/node/index.js', 'unicode-properties/data.trie'];
+  const fontEntries = fontFiles.map(file => `../../../../../../node_modules/${file}`);
+
+  it.each(fontFiles)('rejects a missing %s even when listed in the trace', missing => {
+    const root = fixture(fontEntries);
+    for (const relative of fontFiles) {
+      if (relative === missing) continue;
+      const file = path.join(root, 'node_modules', relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, 'runtime fixture');
     }
-    expect(checkFontMatchingRuntime(root,route)).toBe(1);
+    expect(() => checkFontMatchingRuntime(root, route)).toThrow(`missing font runtime /${missing}`);
   });
 
+  it('requires files on disk to also be included in the font worker trace', () => {
+    const root = fixture([]);
+    for (const relative of fontFiles) {
+      const file = path.join(root, 'node_modules', relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, 'runtime fixture');
+    }
+    expect(() => checkFontMatchingRuntime(root, route)).toThrow('missing font runtime');
+    const manifest = path.join(root, '.next/server/app/api', route[0], 'route.js.nft.json');
+    writeFileSync(manifest, JSON.stringify({ files: fontEntries }));
+    expect(checkFontMatchingRuntime(root, route)).toBe(1);
+  });
 });

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
@@ -49,6 +49,22 @@ describe('Vercel deployment footprint', () => {
       expect(nextConfig).toContain(`'./${directory}/**'`);
     }
     expect(vercelIgnore).toContain('*.tsbuildinfo');
+  });
+
+  it('includes the locked native Fontkit dependency graph in font worker routes', async () => {
+    const { nodeFileTrace } = require('next/dist/compiled/@vercel/nft');
+    const base = realpathSync(path.join(root, 'node_modules'));
+    const { fileList, warnings } = await nodeFileTrace([require.resolve('fontkit')], { base });
+    expect(warnings.size).toBe(0);
+    for (const route of ['/api/layerize', '/api/agent', '/api/projects/[id]/snapshots/[snapshotId]/fonts']) {
+      const includes = Object.entries(nextConfig.outputFileTracingIncludes ?? {})
+        .filter(([glob]) => picomatch(glob, { dot: true, contains: true })(route))
+        .flatMap(([, files]) => files.map(file => path.resolve(root, file)));
+      const matches = picomatch(includes);
+      for (const file of fileList) {
+        expect(matches(path.resolve(root, 'node_modules', file)), `${route} needs ${file}`).toBe(true);
+      }
+    }
   });
 
   it.each([
