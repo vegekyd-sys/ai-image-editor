@@ -34,7 +34,13 @@ it.each([
   if (status === 404) expect(await response.json()).toEqual({ error: 'Project not found' });
 });
 
-it.each(['not-a-project-id', 123, {}, ['612effa0-7e4f-4f70-be60-a8f7619f29aa'], '{612effa0-7e4f-4f70-be60-a8f7619f29aa'])(
+it.each([
+  ['not-a-project-id'],
+  [123],
+  [{}],
+  [['612effa0-7e4f-4f70-be60-a8f7619f29aa']],
+  ['{612effa0-7e4f-4f70-be60-a8f7619f29aa'],
+])(
   'rejects invalid project input %j before admission or media lookup',
   async projectId => {
     from.mockClear();
