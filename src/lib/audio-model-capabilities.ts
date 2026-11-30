@@ -24,8 +24,9 @@ export interface AudioModelCapability {
 }
 
 export const SEED_AUDIO_MODEL_ID = 'evolink-seed-audio'
+export const SEED_AUDIO_15_MODEL_ID = 'evolink-seed-audio-1.5'
 export const SUNO_MUSIC_MODEL_ID = 'suno-v6'
-const DEFAULT_AUDIO_MODEL_ID = SEED_AUDIO_MODEL_ID
+const DEFAULT_AUDIO_MODEL_ID = SEED_AUDIO_15_MODEL_ID
 
 const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
   [SEED_AUDIO_MODEL_ID]: {
@@ -43,12 +44,18 @@ const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
     estimatedLatencySeconds: [20, 45],
     recommendedConcurrency: 1,
     notes: [
-      'Use as the default unified model for narration, dialogue, music, sound effects, ambience, and complete mixed sound scenes.',
+      'Legacy model for direct speech translation, sung vocals, sound effects and ambience; retained for version-pinned workflows.',
       'The 2026-07-20 capability position includes fine-grained timeline direction, long-form voice consistency, reference conditioning, and natural generation across 20+ languages.',
       'Current EvoLink gateway accepts up to 3 audio references or 1 image reference, but not both, with a 1,500-character prompt limit.',
       'Use WAV at 48 kHz as the production-master default; request a delivery codec only when needed.',
       'Returned provider URLs are temporary and should be persisted immediately.',
     ],
+  },
+  [SEED_AUDIO_15_MODEL_ID]: {
+    id: SEED_AUDIO_15_MODEL_ID, label: 'Seed Audio 1.5', provider: 'evolink', providerModel: 'seed-audio-1.5',
+    maxDurationSeconds: 360, defaultFormat: 'wav', defaultSampleRate: 48000, maxAudioReferences: 6,
+    maxImageReferences: 1, takesPerGeneration: 1, kinds: ['voiceover', 'dialogue', 'mixed'],
+    notes: ['Default for spoken narration, dialogue, or a speech-led mix. Up to six ordered voices or one still image. Duration is a target; billing uses provider-metered whole seconds.'],
   },
   [SUNO_MUSIC_MODEL_ID]: {
     id: SUNO_MUSIC_MODEL_ID,
@@ -75,14 +82,15 @@ const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
 }
 
 const AUDIO_MODEL_ALIASES: Record<string, string> = {
+  'seed-audio-1.5': SEED_AUDIO_15_MODEL_ID,
   seed: SEED_AUDIO_MODEL_ID,
   'seed-audio': SEED_AUDIO_MODEL_ID,
   'seed-audio-1.0': SEED_AUDIO_MODEL_ID,
   'doubao-seed-audio-1-0': SEED_AUDIO_MODEL_ID,
   evolink: SEED_AUDIO_MODEL_ID,
   'evolink-seed': SEED_AUDIO_MODEL_ID,
-  tts: SEED_AUDIO_MODEL_ID,
-  voiceover: SEED_AUDIO_MODEL_ID,
+  tts: DEFAULT_AUDIO_MODEL_ID,
+  voiceover: DEFAULT_AUDIO_MODEL_ID,
   suno: SUNO_MUSIC_MODEL_ID,
   'suno-v6': SUNO_MUSIC_MODEL_ID,
   v6: SUNO_MUSIC_MODEL_ID,
@@ -167,11 +175,17 @@ export function resolveAudioRoute(input: AudioRouteInput): AudioRoute | { error:
     }
     return { modelId: SUNO_MUSIC_MODEL_ID, fallbackModelId: SEED_AUDIO_MODEL_ID, reason: 'explicit Suno V6 request' }
   }
+  const spoken = !input.kind || input.kind === 'voiceover' || input.kind === 'dialogue' || input.kind === 'mixed'
+  if (explicit === SEED_AUDIO_15_MODEL_ID && !spoken) {
+    return { error: 'Seed Audio 1.5 standard generation requires spoken narration, dialogue or a speech-led mix.' }
+  }
+  if (explicit && !Object.hasOwn(AUDIO_MODEL_CAPABILITIES, explicit)) return { error: 'Unknown audio model.' }
   if (explicit) return { modelId: explicit, reason: 'explicit model request' }
   if (bgm && isSunoBgmEnabled()) {
     return { modelId: SUNO_MUSIC_MODEL_ID, fallbackModelId: SEED_AUDIO_MODEL_ID, reason: 'instrumental background music' }
   }
-  return { modelId: SEED_AUDIO_MODEL_ID, reason: 'default Seed Audio' }
+  return spoken ? { modelId: DEFAULT_AUDIO_MODEL_ID, reason: 'standard speech generation' }
+    : { modelId: SEED_AUDIO_MODEL_ID, reason: 'legacy non-speech or translation capability' }
 }
 
 export function validateAudioRequest(options: {

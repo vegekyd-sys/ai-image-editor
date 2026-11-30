@@ -150,9 +150,10 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       const price = (await getMediaPrices()).find(p => p.id === `audio:${model}:default:generate`);
       if (!price) return unresolved(r, 'unknown', 'Exact audio price row is unavailable.');
       const perGeneration = model === 'suno-v6';
-      return mediaEstimate(r, model, calculateMediaQuote(price, { durationSec: perGeneration ? 1 : r.duration_seconds }), {
+      const meteredSeconds = model === 'evolink-seed-audio-1.5' ? Math.ceil(r.duration_seconds) : r.duration_seconds;
+      return mediaEstimate(r, model, calculateMediaQuote(price, { durationSec: perGeneration ? 1 : meteredSeconds }), {
         unit: perGeneration ? 'generation' : 'output-second', takes: capability.takesPerGeneration,
-        settlement: perGeneration ? undefined : 'Final credits depend on actual returned audio duration; the target is an estimate.',
+        settlement: perGeneration ? undefined : 'Final credits use provider-metered seconds; the target is an estimate.',
       });
     }
     const model = normalizeImageModelId(r.model);

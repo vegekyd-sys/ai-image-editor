@@ -68,7 +68,7 @@ Use `makaron price` when the user asks about price, budget, or how models compar
 makaron price list --json
 makaron price video --model kling-4-flash --model seedance-2.5-native --duration 5 --resolution 720p
 makaron price image --model seedream-5.5 --operation edit --image-count 3 --resolution 2K --json
-makaron price audio --model evolink-seed-audio --duration 20
+makaron price audio --model evolink-seed-audio-1.5 --duration 20
 ```
 
 For video references, pass both `--video-reference-count` and the total `--reference-video-seconds`. Count an edit's base image in `--image-count`. Use `--input <file|-> --json` for up to six requests with different parameters. The JSON body is `{"requests":[{"kind":"video","model":"kling-4-flash","duration_seconds":5,"image_count":0,"resolution":"720p"}]}`. Exit `2` means at least one quote is unavailable, unsupported or missing inputs. A `preflight_only` amount is an estimate that may differ from the final charge.
@@ -616,3 +616,7 @@ Use `--editable-text` only when the user explicitly requests native editable tex
 `--project` reuses a project; otherwise the direct command creates a private project. `--max-outputs` is 2–100 including the background (default 8); quality is `auto|1K|1.5K|2K` (default `1K` for faster decomposition). One quality setting applies to the whole task; per-layer resolution controls are unavailable. Use an explicit higher tier or `auto` when preserving source resolution is required. The actual output count and pixel tiers determine one task charge. Failed or uncertain submissions are never replayed automatically; retain the printed job ID and query status. Repeated status reads preserve saved GUI edits and do not debit again. When the layers are ready, the edit link opens the resulting snapshot.
 
 Kling Image 4.0 (`--image-model kling-image-4.0`) generates or edits one native PNG at `--image-resolution 2K|4K|8K` (default 2K) on fal. You can include up to 10 ordered reference images, counting the source image. The CLI uploads local files automatically. Each input must be at most 30 MiB, at least 300 pixels on both sides, with an aspect ratio from 0.4 to 2.5. Refer to them as `@Image1`, `@Image2`. Keep the image request UUID printed by the CLI. If the response is uncertain, pass the same UUID with `--image-request-id <uuid>` to check the existing receipt without a second submission or charge. Hosted MCP requires `imageRequestId`. Pick a model with native transparency for cutouts. Kling Image 4.0 uses prompt-guided edits, so areas outside the requested edit can change.
+
+### Seed Audio 1.5
+
+Spoken narration, dialogue and speech-led mixes default to Seed Audio 1.5. In chat, supply the spoken lines. Version-pinned 1.0 calls retain their model. For hosted MCP use `makaron_create_audio` with `model: "evolink-seed-audio-1.5"` and `kind: "voiceover"`, `"dialogue"` or `"mixed"`. Supply up to six ordered voices or one still and a target up to 360 seconds. The production master defaults to 48 kHz WAV. A stable `request_id` allows recovery with `makaron_get_audio_status`; include the same `project_id` when saving in a project.

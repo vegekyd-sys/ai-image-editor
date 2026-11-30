@@ -424,3 +424,7 @@ stdio 模式额外支持本地文件路径作为 image 输入，结果保存到 
 - **视频渲染耗时 3-5 分钟**（Kling/Foldin 后台处理）
 - 图片必须是公开 URL（不支持 base64）
 - 建议轮询间隔：10-15 秒
+
+### Seed Audio 1.5
+
+Spoken narration, dialogue and speech-led mixes default to Seed Audio 1.5. In chat, supply the spoken lines. Version-pinned 1.0 calls retain their model. For local stdio, set `MAKARON_API_KEY` to the account that owns the audio job. For hosted MCP use `makaron_create_audio` with `model: "evolink-seed-audio-1.5"` and `kind: "voiceover"`, `"dialogue"` or `"mixed"`. Supply up to six ordered voices or one still and a target up to 360 seconds. The production master defaults to 48 kHz WAV. A stable `request_id` allows recovery with `makaron_get_audio_status`; include the same `project_id` when saving in a project.
