@@ -1110,8 +1110,9 @@ async function validatePublishableMediaUrl(output: WorkspaceMediaOutputDraft): P
     if (isVideoContentType(output.contentType) && actualType && !actualType.startsWith('video/') && !actualType.includes('octet-stream')) {
       return `Expected video but URL returned ${actualType}: ${output.storageUrl}`;
     }
-    const contentLength = Number(res.headers.get('content-length'));
-    if (isVideoContentType(output.contentType) && Number.isFinite(contentLength) && contentLength > 0 && contentLength < MIN_PUBLISHABLE_VIDEO_BYTES) {
+    const lengthHeader = res.headers.get('content-length');
+    const contentLength = lengthHeader === null ? NaN : Number(lengthHeader);
+    if (isVideoContentType(output.contentType) && Number.isFinite(contentLength) && contentLength < MIN_PUBLISHABLE_VIDEO_BYTES) {
       return `Expected a video file but it is only ${contentLength} bytes, so it is not playable: ${output.storageUrl}`;
     }
   } catch (err) {
