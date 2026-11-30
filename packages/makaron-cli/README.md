@@ -812,3 +812,17 @@ With an enrolled Makaron API key and the private service address in `MAKARON_DIR
 ### Seed Audio 1.5
 
 Narration, dialogue, speech-led mixes, sung lyrics and same-speaker audio translation default to Seed Audio 1.5. Pure effects use 1.0 and instrumental background music uses the existing Suno route. In chat, supply the spoken lines. Version-pinned 1.0 calls retain their model. For hosted MCP use `makaron_create_audio` with `model: "evolink-seed-audio-1.5"` and `kind: "voiceover"`, `"dialogue"`, `"mixed"`, `"translation"` or `"music"` with `instrumental: false` for lyrics. Supply up to six ordered voices or one still and a target up to 360 seconds. The production master defaults to 48 kHz WAV. A stable `request_id` allows recovery with `makaron_get_audio_status`; include the same `project_id` when saving in a project.
+
+### Project audio editing
+
+Use the same project and request UUID in the browser, CLI or MCP. Start a job with
+`makaron audio create --project <project-uuid> --request-id <request-uuid> --input request.json --wait`.
+Recover it with `makaron audio status --project <project-uuid> --request-id <request-uuid> --wait`.
+MCP exposes the same request object through `makaron_seed_audio_task`.
+
+| Operation | Fields in request.json |
+| --- | --- |
+| Separate tracks | `model: "evolink-seed-audio-1.5-audio-separation"`, `audio_urls: ["https://…"]`, and a `prompt` naming the desired stems. Billed for the sum of their durations. |
+| Mix tracks | `model: "makaron-audio-mix"`, `title`, `duration_seconds`, and `layers: [{"url":"https://…","gain":1,"locked":true},{"url":"https://…","gain":0.55}]`. Aligned from time zero. Zero gain mutes a layer. Export is a free 48 kHz WAV. |
+| Sound for a selection | `model: "evolink-seed-audio-1.5-video-to-audio"`, one HTTPS `video_urls` entry, `source_range: {"start":4,"end":10}`, and a `prompt` containing the exact spoken lines. Returns the patch and full video. |
+| Dub an existing video | `model: "evolink-seed-audio-1.5-video-dubbing"`, one HTTPS `video_urls` entry, `target_language`, `return_video:true`, `subtitles:true`, `source_subtitles:true`. Optional `glossaries:[{"source":"…","target":"…"}]` or `custom_subtitle_url` (UTF-8 SRT). |

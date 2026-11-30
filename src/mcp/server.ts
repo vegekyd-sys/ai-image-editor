@@ -1,3 +1,4 @@
+import { seed15Request } from '../lib/seed-audio15-contract';
 import { zImageTurboEndpoint } from '../lib/models/fal-z-image-turbo';
 import { imagePricingInput, type ImagePricingInput } from '../lib/billing/image-pricing-policy';
 import { createKlingImage4Journal } from '../lib/models/kling-image4-journal';
@@ -717,6 +718,19 @@ Poll every 10-15 seconds. Do NOT poll in a tight loop.`,
       return { content: [{ type: 'text' as const, text: `Error: ${msg}` }] };
     }
   };
+
+  server.tool('makaron_seed_audio_task', 'Start one explicit Seed Audio 1.5 project task. Use the same project_id and request_id without request to poll and publish every track, video and subtitle. No fallback.',
+    {project_id:z.string().uuid(),request_id:z.string().uuid(),request:seed15Request.optional()},
+    async ({project_id,request_id,request}) => {
+      const local = options?.userId ? undefined : await options?.authenticateStdioAudio?.();
+      const userId = options?.userId ?? local?.userId;
+      if (!userId) return {isError:true,content:[{type:'text',text:'An authenticated project is required.'}]};
+      const { resolveBillingAttribution } = await import('../lib/billing/attribution');
+      const owner = {userId,projectId:project_id,attribution:resolveBillingAttribution(local ? {source:'mcp',apiKeyId:local.keyId} : undefined)};
+      const {startSeed15,getSeed15} = await import('../lib/seed-audio15-jobs');
+      const result = request ? await startSeed15(owner,request_id,request) : await getSeed15(owner,request_id);
+      return {content:[{type:'text',text:JSON.stringify(result)}]};
+    });
 
   server.tool(
     'makaron_create_audio',

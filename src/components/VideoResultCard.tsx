@@ -255,6 +255,7 @@ export default function VideoResultCard({
           </div>
         )}
 
+        {retakeAnim?.projectId && <a className="mkr-liquid-pill inline-flex flex-shrink-0 items-center rounded-2xl border border-white/10 px-4 text-xs text-white/80" href={`/projects/${retakeAnim.projectId}/audio?mode=sound&asset=${encodeURIComponent(retakeAnim.id)}&start=${clampTime(currentTime)}`}>{t('audioStudio.sound')}</a>}
         {retakeAnim && onRetake && (
           <div
             data-testid="video-frame-edit-pill"

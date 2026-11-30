@@ -1146,7 +1146,7 @@ export async function* runMakaronAgent(
           yield { type: 'status', text: translate(responseLocale, 'agent.status.choosingVoice') };
         } else if (event.toolName === 'generate_voiceover') {
           yield { type: 'status', text: translate(responseLocale, 'agent.status.generatingVoiceover') };
-        } else if (event.toolName === 'generate_audio') {
+        } else if (event.toolName === 'generate_audio' || event.toolName === 'seed_audio_task') {
           const kind = (event.input as { kind?: string }).kind;
           yield {
             type: 'status',

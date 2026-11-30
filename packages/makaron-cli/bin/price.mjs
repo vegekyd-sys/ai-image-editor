@@ -10,7 +10,7 @@ const numberFields = {
   duration: 'duration_seconds', 'image-count': 'image_count', 'video-reference-count': 'video_reference_count',
   'reference-video-seconds': 'reference_video_seconds', 'reference-image-pixels': 'reference_image_pixels',
   'audio-reference-count': 'audio_reference_count', 'reference-audio-seconds': 'reference_audio_seconds',
-  fps: 'output_fps', 'frame-count': 'frame_count',
+  'track-count': 'track_count', fps: 'output_fps', 'frame-count': 'frame_count',
 };
 const fields = [...Object.keys(textFields), ...Object.keys(numberFields)];
 const options = {
@@ -31,6 +31,7 @@ Usage:
   makaron price --input <file|-> [--json]
 
   --model <id>                Repeat to compare up to six models with the same parameters
+  --track-count <n>           Expected output stems for audio separation (1-6)
   --duration <seconds>        Requested output duration for video/audio
   --resolution <tier>         Output resolution (for example 720p or 2K)
   --operation <mode>          generate, edit or extend

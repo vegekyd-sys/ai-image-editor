@@ -1,3 +1,4 @@
+import type { VideoMeta } from '@/types'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { getSupabaseAdmin } from './supabase/service'
@@ -6,8 +7,15 @@ import { chargeCompletedProviderTask } from './billing/completed-provider-task'
 import { calculateMediaQuote, getMediaPrices, type MediaPrice } from './billing/media-pricing'
 import type { BillingAttribution } from './billing/attribution'
 import { stableDraftPromotionSnapshotId } from './draft-promotion'
-import { seed15Request, seed15Payload, type Seed15Request } from './seed-audio15-contract'
-import { validateSeed15References } from './seed-audio15-preflight'
+import {
+  LOCAL_MIX,
+  SEED15,
+  VIDEO_SOUND,
+  seed15Request,
+  seed15Payload,
+  type Seed15Request,
+} from './seed-audio15-contract'
+import { seed15AdmissionSeconds } from './seed-audio15-preflight'
 import { saveSeed15Result } from './seed-audio15-results'
 
 export interface AudioJobOwner {
@@ -94,12 +102,20 @@ export async function startSeed15(owner: AudioJobOwner, id: string, raw: unknown
       throw new Error('Request ID already belongs to different parameters.')
     return view(previous)
   }
-  const price = (await getMediaPrices()).find((r) => r.id === 'audio:' + request.model + ':default:generate')
-  if (!price) throw new Error('Exact model pricing is unavailable.')
-  const auth = headers()
-  await validateSeed15References(request)
-  const admission = calculateMediaQuote(price, { durationSec: Math.ceil(request.duration_seconds ?? 20) })
-  if ((await isBillingEnabled()) && !(await requireCredits(owner.userId, admission.credits)).ok)
+  if (request.model !== SEED15 && !owner.projectId) throw new Error('An owned project is required.')
+  const local = request.model === LOCAL_MIX
+  const price = local
+    ? null
+    : (await getMediaPrices()).find((r) => r.id === 'audio:' + request.model + ':default:generate')
+  if (!local && !price) throw new Error('Exact model pricing is unavailable.')
+  const auth = local ? undefined : headers()
+  const seconds = await seed15AdmissionSeconds(request)
+  const admission = price ? calculateMediaQuote(price, { durationSec: seconds }) : { credits: 0 }
+  if (
+    admission.credits &&
+    (await isBillingEnabled()) &&
+    !(await requireCredits(owner.userId, admission.credits)).ok
+  )
     throw new Error('Insufficient balance for the estimated audio charge: ' + admission.credits + ' credits.')
   const insert = await getSupabaseAdmin()
     .from('seed_audio_jobs')
@@ -109,8 +125,9 @@ export async function startSeed15(owner: AudioJobOwner, id: string, raw: unknown
       request_id: id,
       fingerprint,
       request,
-      price,
-      status: 'submitting',
+      price: price ?? {},
+      status: local ? 'processing' : 'submitting',
+      task_id: local ? 'mix-' + owner.userId + '-' + id : null,
       attribution: { ...owner.attribution, projectId: owner.projectId },
     })
   if (insert.error?.code === '23505') {
@@ -119,14 +136,35 @@ export async function startSeed15(owner: AudioJobOwner, id: string, raw: unknown
     return view(claimed)
   }
   if (insert.error) throw new Error('Could not claim audio request.')
+  if (local) return view((await owned(owner, id))!)
   let prepared = request
-  if (request.translate_to) {
+  if (request.model === SEED15 && request.translate_to) {
     try {
       const { prepareSeedTranslation } = await import('./seed-audio15-translation')
       prepared = await prepareSeedTranslation(request, owner.userId)
       await update(owner, id, { request: prepared })
     } catch {
-      return update(owner, id, { status: 'failed', message: 'Could not prepare the target script. Check the source recording or supply translated_script.' })
+      return update(owner, id, {
+        status: 'failed',
+        message:
+          'Could not prepare the target script. Check the source recording or supply translated_script.',
+      })
+    }
+  }
+  if (request.model === VIDEO_SOUND && request.source_range) {
+    try {
+      const { prepareAudioSelection } = await import('./audio-edit-media')
+      const url = await prepareAudioSelection(
+        request.video_urls[0],
+        request.source_range,
+        owner.userId + '/' + owner.projectId + '/seed-audio/' + id,
+      )
+      prepared = { ...request, video_urls: [url], return_video: false, format: 'wav', sample_rate: 48000 }
+    } catch (error) {
+      return update(owner, id, {
+        status: 'failed',
+        message: error instanceof Error ? error.message : 'Video selection preparation failed.',
+      })
     }
   }
   // A lost POST response is ambiguous. Leave the claim intact and never issue another POST.
@@ -157,11 +195,26 @@ export async function startSeed15(owner: AudioJobOwner, id: string, raw: unknown
   return update(owner, id, { status: 'processing', task_id: body.id })
 }
 
-export async function getSeed15(owner: AudioJobOwner, id: string) {
+// HTTP polling, the background handler and CUI can observe the same terminal task together.
+const reads = new Map<string, ReturnType<typeof settleSeed15>>()
+export function getSeed15(owner: AudioJobOwner, id: string) {
+  const key = JSON.stringify([owner.userId, owner.projectId, id])
+  const pending = reads.get(key)
+  if (pending) return pending
+  const promise = settleSeed15(owner, id).finally(() => reads.delete(key))
+  reads.set(key, promise)
+  return promise
+}
+async function settleSeed15(owner: AudioJobOwner, id: string) {
   const job = await owned(owner, id)
   if (!job) throw new Error('Audio job not found.')
   if (job.status !== 'processing' || !job.task_id) return view(job)
   let saved = job.artifacts
+  if (!saved && job.request.model === LOCAL_MIX) {
+    const { renderProjectMix } = await import('./audio-edit-media')
+    saved = await renderProjectMix(job.request, owner.userId + '/' + owner.projectId + '/seed-audio/' + id)
+    await update(owner, id, { artifacts: saved })
+  }
   if (!saved) {
     const r = await fetch(base + '/tasks/' + encodeURIComponent(job.task_id), {
       headers: headers(),
@@ -178,20 +231,27 @@ export async function getSeed15(owner: AudioJobOwner, id: string) {
     saved = await saveSeed15Result(body, job.request, root)
     await update(owner, id, { artifacts: saved })
   }
-  const quote = calculateMediaQuote(job.price, { durationSec: saved.billedSeconds })
+  const quote =
+    job.request.model === LOCAL_MIX
+      ? { credits: 0, supplierCostUsd: 0, priceVersion: 'local' }
+      : calculateMediaQuote(job.price, { durationSec: saved.billedSeconds })
   const stableId = (suffix: string) =>
     stableDraftPromotionSnapshotId({ projectId: owner.userId, designPath: 'seed-audio/' + id + '/' + suffix })
-  const credits = await chargeCompletedProviderTask({
-    id: stableId('debit'),
-    userId: owner.userId,
-    model: job.request.model,
-    tool: 'create_seed_audio',
-    fingerprint: job.fingerprint,
-    taskId: job.task_id,
-    credits: quote.credits,
-    supplierCostUsd: quote.supplierCostUsd,
-    attribution: job.attribution,
-  })
+  const credits =
+    quote.credits === 0
+      ? 0
+      : await chargeCompletedProviderTask({
+          id: stableId('debit'),
+          userId: owner.userId,
+          model: job.request.model,
+          tool: 'create_seed_audio',
+          fingerprint: job.fingerprint,
+          taskId: job.task_id,
+          credits: quote.credits,
+          supplierCostUsd: quote.supplierCostUsd,
+          attribution: job.attribution,
+        })
+  const prompt = 'prompt' in job.request ? job.request.prompt : (job.request.title ?? job.request.model)
   let firstTrackIndex: number | undefined
   if (owner.projectId) {
     const db = getSupabaseAdmin()
@@ -217,11 +277,17 @@ export async function getSeed15(owner: AudioJobOwner, id: string) {
           user_id: owner.userId,
           suno_task_id: job.task_id,
           track_index: trackIndex,
-          prompt: job.request.prompt,
+          prompt,
           audio_url: t.audioUrl,
           duration: t.duration,
-          title: job.request.title || t.title,
-          tags: ['audio', job.request.model, 'kind:' + (job.request.kind ?? 'mixed'), 'format:' + t.format]
+          title: t.title,
+          tags: [
+            'audio',
+            job.request.model,
+            t.trackType,
+            'kind:' + ('kind' in job.request ? job.request.kind : job.request.model),
+            'format:' + t.format,
+          ]
             .filter(Boolean)
             .join(','),
           status: 'completed',
@@ -230,6 +296,38 @@ export async function getSeed15(owner: AudioJobOwner, id: string) {
         { onConflict: 'suno_task_id,track_index', ignoreDuplicates: true },
       )
       if (write.error) throw new Error('Audio Index publication pending.')
+      if (t.videoUrl) {
+        const order = await db.rpc('next_sort_order', { p_project_id: owner.projectId })
+        if (order.error) throw new Error('Timeline allocation pending.')
+        const video = await db.from('snapshots').upsert(
+          {
+            id: stableId('video'),
+            project_id: owner.projectId,
+            type: 'video',
+            image_url: '/video-placeholder.png',
+            tips: [],
+            sort_order: order.data,
+            message_id: '',
+            description: t.title,
+            video_meta: {
+              origin: 'generated',
+              createdAt: new Date(job.created_at).toISOString(),
+              prompt,
+              provider: 'evolink',
+              providerModel: job.request.model.slice(8),
+              videoUrl: t.videoUrl,
+              model: job.request.model,
+              taskId: job.task_id,
+              status: 'completed',
+              duration: t.videoDuration ?? t.duration,
+              sourceUrls: 'video_urls' in job.request ? job.request.video_urls : [],
+              sourceSnapshotIds: [],
+            } satisfies VideoMeta,
+          },
+          { onConflict: 'id', ignoreDuplicates: true },
+        )
+        if (video.error) throw new Error('Video publication pending.')
+      }
     }
     firstTrackIndex = allocation.data
   }

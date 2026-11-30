@@ -1,3 +1,4 @@
+import { VIDEO_SOUND, VIDEO_DUB, SEPARATE } from './seed-audio15-contract'
 import { isSunoConfigured } from './sunoapi'
 
 export type AudioGenerationKind = 'voiceover' | 'dialogue' | 'music' | 'sound_design' | 'mixed' | 'translation'
@@ -57,6 +58,14 @@ const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
     maxImageReferences: 1, takesPerGeneration: 1, kinds: ['voiceover', 'dialogue', 'mixed', 'music', 'translation'],
     notes: ['Default for speech, audio translation, sung lyrics and speech-led mixes. Up to six ordered voices or one still image. Duration is a target; billing uses provider-metered whole seconds.'],
   },
+  ...Object.fromEntries([
+    [VIDEO_SOUND, 'Seed Audio 1.5 Video-to-Audio', 4, 6, 'Generate speech and effects synchronized to one source video.'],
+    [VIDEO_DUB, 'Seed Audio 1.5 Video Dubbing', 4, 0, 'Dub Chinese or English dialogue into 30 target languages.'],
+    [SEPARATE, 'Seed Audio 1.5 Audio Separation', 2, 1, 'Separate a mixed recording into up to six stems. Billed on all track seconds.'],
+  ].map(([id,label,min,refs,note]) => [id, {
+    id, label, provider: 'evolink', providerModel: String(id).slice(8), minDurationSeconds: min, maxDurationSeconds: 360,
+    defaultFormat: 'wav', defaultSampleRate: 44100, takesPerGeneration: 1, maxAudioReferences: refs, notes: [note],
+  }])),
   [SUNO_MUSIC_MODEL_ID]: {
     id: SUNO_MUSIC_MODEL_ID,
     label: 'Suno V6',
@@ -180,6 +189,7 @@ export function resolveAudioRoute(input: AudioRouteInput): AudioRoute | { error:
   if (explicit === SEED_AUDIO_15_MODEL_ID && (instrumental || effectsOnly)) {
     return { error: 'Seed Audio 1.5 needs spoken lines or sung lyrics. Choose 1.0 for standalone effects or ambience.' }
   }
+  if ([VIDEO_SOUND, VIDEO_DUB, SEPARATE].includes(explicit ?? '')) return { error: 'Use the audio editing task for this operation.' }
   if (explicit && !Object.hasOwn(AUDIO_MODEL_CAPABILITIES, explicit)) return { error: 'Unknown audio model.' }
   if (explicit) return { modelId: explicit, reason: 'explicit model request' }
   if (bgm && isSunoBgmEnabled()) {

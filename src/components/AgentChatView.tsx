@@ -139,7 +139,8 @@ function CompletionActionCard({ actions, disabled, onAction }: {
 /**
  * Fix CommonMark strict closing-delimiter rules that break **text:**
 /** Playable music track card for CUI */
-function MusicCard({ track, onSelect }: {
+function MusicCard({ track, onSelect, projectId }: {
+  projectId?: string;
   track: { playUrl: string; finalUrl: string; duration: number; title: string; tags: string; trackIndex: number };
   onSelect: () => void;
 }) {
@@ -238,6 +239,7 @@ function MusicCard({ track, onSelect }: {
 
   return (
     <div className="mt-2 rounded-xl overflow-hidden" style={{ maxWidth: 308, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)' }}>
+      {projectId && track.finalUrl && <a className="float-right px-2 py-1 text-xs text-fuchsia-200" href={`/projects/${projectId}/audio?mode=edit&track=${track.trackIndex}`}>{t('audioStudio.edit')}</a>}
       <audio ref={audioRef} src={track.playUrl} preload="metadata"
         onEnded={() => { setPlaying(false); setProgress(0); }} />
 
@@ -1681,7 +1683,7 @@ export default function AgentChatView({
                         const finalUrl = parts.length >= 6 ? parts.slice(5).join('|') : playUrl;
                         const track = { trackIndex: parseInt(parts[0]), title: parts[1], duration: parseFloat(parts[2]), tags: parts[3], playUrl, finalUrl };
                         return (
-                          <MusicCard key={track.trackIndex} track={track}
+                          <MusicCard key={track.trackIndex} track={track} projectId={projectId}
                             onSelect={() => onMusicSelect?.({ audioUrl: finalUrl || playUrl, duration: track.duration, title: track.title, tags: track.tags, trackIndex: track.trackIndex })} />
                         );
                       });

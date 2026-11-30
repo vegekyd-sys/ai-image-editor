@@ -23,6 +23,7 @@ describe('standard Seed Audio 1.5 through createAudio', () => {
       mocks.wait.mockResolvedValueOnce({ status: 'processing', model, taskId: 'task' })
       await createAudio({ kind: 'translation', userId: 'owner', targetLanguage: 'English', audioReferences: [source], translatedScript })
       const request = seed15Request.parse(mocks.start.mock.calls.at(-1)![2])
+      if (request.model !== model) throw new Error('Expected standard speech request')
       expect(request.translate_to).toBe(translatedScript ? undefined : 'English')
       expect(seed15Payload(request)).not.toHaveProperty('translate_to')
       if (translatedScript) expect(request.prompt).toContain(translatedScript)

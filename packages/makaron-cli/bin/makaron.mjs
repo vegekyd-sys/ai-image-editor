@@ -18,6 +18,7 @@ import path from 'path';
 import { createInterface } from 'readline';
 import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
+import { audioHelp, runAudio } from './audio.mjs';
 import { printPriceHelp, runPrice } from './price.mjs';
 
 // ─── Config ──────────────────────────────────────────────────────────────────
@@ -2367,6 +2368,7 @@ Commands:
   edit [--image <file>] "prompt"     Image edit, text-to-image, or transparent PNG
   analyze --video <file|url>         Analyze video content
   video script|create|retake|status  H3 Max, Wan, Seedance, Grok, lip-sync, Kling 4 / Flash; interval retake
+  audio create|status                Explicit Seed Audio 1.5 project tasks
   music create|status                Music generation
 
   admin                              Admin commands (skills, credits, upload, set-admin)
@@ -2432,6 +2434,7 @@ function setupMakaron(values = []) {
 
 function printHelp(topic, subtopic) {
   if (topic === 'director') { console.log(directorHelp); return; }
+  if (topic === 'audio') { console.log(audioHelp); return; }
   if (topic === 'price') { printPriceHelp(); return; }
   if (topic === 'layerize') { printLayerizeHelp(); return; }
   if (topic === 'login') {
@@ -3812,6 +3815,8 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     printVideoHelp();
   }
 
+} else if (command === 'audio') {
+  await runAudio(args.slice(1),getAuth());
 } else if (command === 'music') {
   const { headers, baseUrl } = getAuth();
   const sub = args[1];

@@ -1,10 +1,10 @@
 import { generateText } from 'ai'
 import { createAgentModelRuntime } from './agent-model-runtime'
 import { transcribeWithVolcengineAsr } from './volcengine-asr'
-import type { Seed15Request } from './seed-audio15-contract'
+import type { StandardSeedRequest } from './seed-audio15-contract'
 
 /** The 1.5 generation endpoint needs exact target words even when given the original voice. */
-export async function prepareSeedTranslation(request: Seed15Request, userId: string): Promise<Seed15Request> {
+export async function prepareSeedTranslation(request: StandardSeedRequest, userId: string): Promise<StandardSeedRequest> {
   const source = request.audio_urls?.[0]
   if (!source || !request.translate_to) throw new Error('Missing translation source or language.')
   const transcript = await transcribeWithVolcengineAsr({ mediaUrl: source, uid: userId })

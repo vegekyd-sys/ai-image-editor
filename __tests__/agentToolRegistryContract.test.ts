@@ -81,6 +81,7 @@ describe('Agent tool registry contract', () => {
     const guardedSource = source.slice(source.indexOf('const DURABLE_INPUT_GUARDED_TOOLS'));
     expect(guardedSource).toContain('...DURABLE_IDEMPOTENT_TOOLS');
     expect(extractSet(source, 'DURABLE_INPUT_GUARDED_TOOLS')).toEqual([
+      'seed_audio_task',
       'studio_run',
       'publish_draft',
       'write_file',

@@ -1,3 +1,4 @@
+import { seed15Request } from './seed-audio15-contract';
 import { zImageTurboEndpoint } from './models/fal-z-image-turbo';
 import { createKlingImage4Journal } from './models/kling-image4-journal';
 import { createModelPriceTool } from './model-price-tool';
@@ -535,20 +536,33 @@ function formatMusicLine(record: Record<string, unknown>, fallbackTrackIndex = 0
 }
 
 export function formatGeneratedAudioForCui(toolName: string | undefined, output: unknown, locale = normalizeLocale('en')): string | null {
-  if (!toolName || !['generate_voiceover', 'generate_audio', 'generate_music', 'get_audio_status'].includes(toolName)) return null;
+  if (!toolName || !['generate_voiceover', 'generate_audio', 'generate_music', 'get_audio_status', 'seed_audio_task'].includes(toolName)) return null;
   if (!output || typeof output !== 'object') return null;
   const record = output as Record<string, unknown>;
   if (record.success === false) return null;
 
   // Multi-take results (e.g. Suno's 2 takes) render one selectable card per take.
   const takeList = getAudioTakeList(record);
-  const tracks = takeList.length > 1
+  const tracks = takeList.length > 1 || toolName === 'seed_audio_task'
     ? takeList
-        .map((track, index) => formatMusicLine(track, index))
+        .map((track, index) => formatMusicLine(track, Number(record.firstTrackIndex ?? 0) + index))
         .filter((line): line is string => !!line)
     : [];
   if (tracks.length) {
-    return `\n\n🎵 ${translate(locale, 'agent.audio.generated')}\n${tracks.join('\n')}\n`;
+    const attachments: string[] = [];
+    if (toolName === 'seed_audio_task') {
+      for (const take of takeList) {
+        if (typeof take.videoUrl === 'string' && take.videoUrl.startsWith('https://')) {
+          attachments.push(`[${translate(locale, 'agent.audio.outputVideo')}](${take.videoUrl})`);
+        }
+        for (const sub of Array.isArray(take.subtitles) ? take.subtitles : []) {
+          if (typeof sub?.url !== 'string' || !sub.url.startsWith('https://')) continue;
+          const label = translate(locale, sub.language === 'source' ? 'agent.audio.sourceCaptions' : 'agent.audio.targetCaptions');
+          attachments.push(`[${label} (${String(sub.format).toUpperCase()})](${sub.url})`);
+        }
+      }
+    }
+    return `\n\n🎵 ${translate(locale, 'agent.audio.generated')}\n${[...tracks, ...attachments].join('\n')}\n`;
   }
 
   const audioUrl = getPlayableAudioUrl(record);
@@ -6011,6 +6025,40 @@ export function createTools(ctx: AgentContext, runtime: AgentModelRuntime, local
 const tools = preserveOptionalToolFields({
     ...getAgentProviderTools(runtime),
     query_model_prices: createModelPriceTool(),
+    seed_audio_task: tool({
+      description: 'Use when the user asks to separate a recording into stems, mix tracks with specified gains and locked dialogue, generate speech for a video range, or translate/dub an existing video. Start once or recover by request_id only. No fallback. Call with no arguments to list project audio/video sources and their IDs before editing. Provide only current user-authorized public media. Use the user-provided lines and intended languages; source dialogue for video dubbing must be Chinese or English. Return all permanent audio/video/subtitle links to the user.',
+      inputSchema: z.object({
+        request: seed15Request.optional(),
+        request_id: z.string().uuid().optional().describe('For a status check, omit request and use the previously returned UUID.'),
+      }),
+      execute: async ({ request, request_id }, options) => {
+        const { userId, projectId, agentRunId } = scope.ctx;
+        if (!userId || !projectId) return { success: false, message: 'An authenticated project is required.' };
+        if (!request && !request_id) {
+          const { readAudioWorkspace } = await import('./audio-workspace');
+          const { audio, videos } = await readAudioWorkspace(userId, projectId);
+          return { success: true, audio, videos };
+        }
+        const owner = { userId, projectId, attribution: { runId: agentRunId, source: 'app' as const } };
+        const id = request_id ?? stableDraftPromotionSnapshotId({
+          projectId,
+          agentRunId: agentRunId || options.toolCallId,
+          designPath: 'seed-audio:' + JSON.stringify(request),
+        });
+        try {
+          const { startSeed15, waitSeed15 } = await import('./seed-audio15-jobs');
+          if (request) await startSeed15(owner, id, request);
+          const result = await waitSeed15(owner, id);
+          return {
+            ...result,
+            success: result.status === 'completed',
+            next: result.status === 'processing' ? 'Poll seed_audio_task with request_id only.' : undefined,
+          };
+        } catch (error) {
+          return { success: false, requestId: id, message: error instanceof Error ? error.message : String(error) };
+        }
+      },
+    }),
     generate_image: createGenerateImageTool(scope),
     decompose_image: createDecomposeImageTool(scope),
     get_layerize_status: createDecomposeImageTool(scope, true),

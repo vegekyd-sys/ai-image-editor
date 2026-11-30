@@ -16,7 +16,7 @@ export const checksumRoutes = [
   'cron/agent-executions',
   'cron/video-poll',
 ];
-export const videoMediaRoutes = ['audio', 'agent', 'agent/run', 'agent/run/[id]', 'animate', 'animate/[taskId]', 'video-snapshot', 'video-snapshot/[snapshotId]', 'cron/video-poll', 'mcp'];
+export const videoMediaRoutes = ['audio', 'audio/seed-1.5', 'agent', 'agent/run', 'agent/run/[id]', 'animate', 'animate/[taskId]', 'video-snapshot', 'video-snapshot/[snapshotId]', 'cron/video-poll', 'mcp'];
 export function checkVideoMediaRuntime(root = process.cwd(), routes = videoMediaRoutes) {
   for (const route of routes) {
     const manifest = path.join(root, '.next/server/app/api', route, 'route.js.nft.json');

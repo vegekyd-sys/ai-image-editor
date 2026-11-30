@@ -16,6 +16,7 @@ export const DURABLE_IDEMPOTENT_TOOLS = new Set([
 
 export const DURABLE_INPUT_GUARDED_TOOLS = new Set([
   ...DURABLE_IDEMPOTENT_TOOLS,
+  'seed_audio_task',
   'studio_run',
   'publish_draft',
   'write_file',
