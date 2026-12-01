@@ -1,6 +1,6 @@
 {
   "name": "makaron-cli",
-  "version": "0.17.35",
+  "version": "0.17.36",
   "description": "Talk to Makaron Agent from the terminal — create projects, edit images, generate videos",
   "type": "module",
   "scripts": {
@@ -29,6 +29,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vegekyd/ai-image-editor.git"
+    "url": "git+https://github.com/vegekyd-sys/ai-image-editor.git",
+    "directory": "packages/makaron-cli"
   }
 }

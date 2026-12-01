@@ -151,9 +151,9 @@ pnpm run build:skill-sync
 # 内部 Skill / 路由源变化时，先执行已授权的受控预检；不会生成媒体
 pnpm run test:skill-routing -- --live --env <已有私密环境文件>
 pnpm run release:cli:prepare -- --base <合入前提交> --out <临时目录>
-npm publish <prepared.json 指定的.tgz> --access public --tag latest --ignore-scripts
-pnpm run release:cli:verify -- --tarball <同一个.tgz> --report <验收.json>
 ```
+
+For an authorized CLI release, create the matching `makaron-cli-vX.Y.Z` tag at the accepted commit on `origin/dev` and push that tag. The [npm workflow](../.github/workflows/publish-npm.yml) packs and checks the tagged source, publishes its tarball through npm Trusted Publishing, and runs `release:cli:verify` once the registry exposes the new version. The package’s npm Trusted Publisher is GitHub Actions in `vegekyd-sys/ai-image-editor`, workflow filename `publish-npm.yml`, with direct publish enabled. The workflow needs no npm publishing secret. If a manual release is needed, use the approved tarball and npm interactive 2FA, then run `pnpm run release:cli:verify -- --tarball <同一个.tgz> --report <验收.json>`.
 
 目录来源、自动生成范围、CI 与正文/元数据变更的发布规则见 [Skill 同步机制](agent-guidance/makaron-skill-sync.md)。普通 CI 只检查已提交的路由回执，不调用模型。
 
