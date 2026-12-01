@@ -1,7 +1,7 @@
 import { validateImageModelRequest, getImageModelCapability } from '../image-model-capabilities';
 import sharp from 'sharp';
 import type { GenerateImageRequest, ModelBackend } from './types';
-import { preserveGptImageOutput } from './gpt-image-output';
+import { prepareGptImageOutput } from './gpt-image-output';
 import { normalizeOpenAIImageOutput } from './openai-image-output';
 import { parseImageDataUrl } from './image-data-url';
 import { ImageProviderRefusalError } from './image-provider-refusal';
@@ -195,7 +195,7 @@ export function createFalImage25Backend(model: FalGptImageId): ModelBackend {
         if (buffer.length > 50 * 1024 * 1024) throw new Error('Output exceeds image size limit.');
         let image: string | null;
         if (image26) {
-          image = await preserveGptImageOutput(buffer, req.outputFormat ?? 'png', req.background);
+          image = await prepareGptImageOutput(buffer, req.outputFormat, req.background);
         } else {
           await sharp(buffer, { failOn: 'error', limitInputPixels: 8294400 }).raw().toBuffer();
           image = await normalizeOpenAIImageOutput(`data:image/png;base64,${buffer.toString('base64')}`, req.background);

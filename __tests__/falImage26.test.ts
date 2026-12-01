@@ -84,21 +84,25 @@ describe('GPT Image 2.6 upgrade', () => {
     expect(() => buildFalImage25Request({ prompt: 'Square', imageResolution: '4K', aspectRatio: '1:1' }, FAL_IMAGE26_IDS[0])).toThrow('pixel budget');
   });
 
-  it.each(FAL_IMAGE26_IDS)('submits %s once, polls its exact schema path and retains actual cost', async model => {
+  it.each([
+    { model: FAL_IMAGE26_IDS[0], background: undefined, alpha: 1, format: 'jpeg' },
+    { model: FAL_IMAGE26_IDS[1], background: 'transparent', alpha: 0.5, format: 'png' },
+  ] as const)('delivers $format for $model, submits once and retains actual cost', async ({ model, background, alpha, format }) => {
     const endpoint = buildFalImage25Request({ prompt: 'Sticker' }, model).endpoint;
-    const png = await sharp({ create: { width: 16, height: 16, channels: 4, background: { r: 240, g: 0, b: 200, alpha: 0.5 } } }).png().toBuffer();
+    const png = await sharp({ create: { width: 16, height: 16, channels: 4, background: { r: 240, g: 0, b: 200, alpha } } }).png().toBuffer();
     const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ prices: [{ endpoint_id: endpoint, unit: 'units', unit_price: 1, currency: 'USD' }] }))
       .mockResolvedValueOnce(Response.json({ request_id: 'gpt26-request', status_url: 'https://untrusted.invalid' }))
       .mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
       .mockResolvedValueOnce(Response.json({ images: [{ url: 'https://v3.fal.media/result.png' }] }, { headers: { 'x-fal-billable-units': '0.0073' } }))
       .mockResolvedValueOnce(new Response(new Uint8Array(png)));
     vi.stubGlobal('fetch', fetcher);
-    const result = await createFalImage25Backend(model).generate({ prompt: 'Sticker', background: 'transparent' });
+    const result = await createFalImage25Backend(model).generate({ prompt: 'Sticker', background });
     expect(result.usage).toMatchObject({ modelId: model, provider: 'fal', providerCostUsd: 0.0073, inputTokens: 0, outputTokens: 0 });
     expect(fetcher.mock.calls[2][0]).toBe(`https://queue.fal.run/openai/gpt-image-2.6/requests/gpt26-request/status`);
     expect(fetcher.mock.calls[3][0]).toBe(`https://queue.fal.run/openai/gpt-image-2.6/requests/gpt26-request`);
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
-    expect(await sharp(Buffer.from(result.image!.split(',')[1], 'base64')).metadata()).toMatchObject({ format: 'png', hasAlpha: true });
+    expect(result.image).toMatch(`data:image/${format};base64,`);
+    expect(await sharp(Buffer.from(result.image!.split(',')[1], 'base64')).metadata()).toMatchObject({ format, hasAlpha: format === 'png' });
   });
 
   it('does not spend against a differently denominated pricing row', async () => {

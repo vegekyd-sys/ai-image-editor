@@ -2103,7 +2103,7 @@ Options:
   --background <mode>       auto, opaque, or transparent.
   --quality <tier>          auto, low, medium, high (2.6; default low).
   --image-reasoning <tier>  low, medium, high (2.6; default high).
-  --output-format <format> png, jpeg, webp, gif, svg (2.6; default png).
+  --output-format <format> png, jpeg, webp, gif, svg (2.6 defaults to JPEG for opaque images, PNG with transparency).
   --frame-count <n>         GIF frames 2-16, default 9; 960px frames up to 9, 816px for 10-12, 720px for 13-16.
   --frame-duration-ms <n>  GIF frame delay, default 200; multiples of 10.
   --gif-size <size>         sticker (~512px frames, about half cost) or full (default, largest frames).

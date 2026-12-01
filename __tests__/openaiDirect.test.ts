@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import sharp from 'sharp';
 
 const inserts: Record<string, unknown>[] = [];
 let monthState = { spent_usd: 0, exhausted: false, calls: 0 };
@@ -19,8 +20,6 @@ vi.mock('@/lib/models/fal-image25', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/models/fal-image25')>();
   return { ...actual, createFalImage25Backend: (id: string) => ({ id, canHandle: () => true, generate: falGenerate }) };
 });
-vi.mock('@/lib/models/gpt-image-output', () => ({ preserveGptImageOutput: async (buffer: Buffer) => `data:image/gif;base64,${buffer.toString('base64')}` }));
-
 import {
   createOpenAIDirectFetch,
   image26UsageCostUsd,
@@ -159,14 +158,18 @@ describe('OpenAI Images request translation', () => {
 });
 
 describe('GPT Image 2.6 provider order', () => {
-  const okGif = () => new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('GIF').toString('base64') }], usage: { input_tokens: 44, input_tokens_details: { text_tokens: 44, image_tokens: 0 }, output_tokens: 555 } }), { status: 200, headers: { 'content-type': 'application/json', 'x-request-id': 'req_1' } });
-
-  it('uses OpenAI first and records the ledger', async () => {
-    const fetcher = vi.fn(async () => okGif());
+  it('uses OpenAI first, records the ledger and delivers the default opaque image as JPEG', async () => {
+    const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } }).png().toBuffer();
+    const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json({
+      data: [{ b64_json: png.toString('base64') }],
+      usage: { input_tokens: 44, input_tokens_details: { text_tokens: 44, image_tokens: 0 }, output_tokens: 555 },
+    }, { headers: { 'x-request-id': 'req_1' } }));
     vi.stubGlobal('fetch', fetcher);
-    const result = await createImage26Backend('gpt-image-2.6-flare').generate({ prompt: 'Sticker', outputFormat: 'gif', gifFrameSize: 'sticker' });
+    const result = await createImage26Backend('gpt-image-2.6-flare').generate({ prompt: 'A ceramic mug' });
     expect(result.provider).toBe('openai');
-    expect(String((fetcher.mock.calls[0] as unknown[])[0])).toBe('https://api.openai.com/v1/images/generations');
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith('https://api.openai.com/v1/images/generations', expect.any(Object));
+    expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({ output_format: 'png' });
+    expect(result.image).toMatch(/^data:image\/jpeg;base64,/);
     expect(result.usage?.providerCostUsd).toBeCloseTo((44 * 5 + 555 * 30) / 1e6, 8);
     expect(inserts.some(row => row.kind === 'image' && row.model === 'gpt-image-2.6-flare')).toBe(true);
     expect(falGenerate).not.toHaveBeenCalled();

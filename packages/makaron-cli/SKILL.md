@@ -494,6 +494,8 @@ FAL video models: **fal H3 Turbo** uses `minimax-h3-max` for single-start-frame 
 
 GPT Image 2.6 Flare is the default; Sunburst is optional. `--quality auto|low|medium|high` and `--image-reasoning low|medium|high` are independent (defaults low quality, high reasoning). `--output-format png|jpeg|webp|gif|svg` preserves originals. GIF supports generation/editing; `--frame-count` and `--frame-duration-ms` share the request pixel budget. SVG is text-to-image only, no source/references; report a provider failure honestly, never flatten or replace. Exact active 2.6 pricing is required; final cost uses actual fal units. Legacy 2.5 IDs migrate to 2.6; historical media is unchanged. Administrator Codex Subscription Agents use the same image tool; image API cost is separate from Agent subscription usage.
 
+GPT Image 2.6 delivers JPEG for fully opaque images and PNG for images with transparency by default. To keep an opaque PNG, request PNG in chat or pass `--output-format png` to `makaron edit`.
+
 The legacy `openai` image-model parameter now resolves to GPT Image 2.6 Flare.
 
 ### Image layer decomposition
