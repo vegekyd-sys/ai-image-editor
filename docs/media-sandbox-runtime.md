@@ -1,17 +1,43 @@
 # Dedicated Node Media Sandbox
 
-`runtime: "node"` uses a disposable Vercel Sandbox created from
+`runtime: "node"` runs in a Vercel Sandbox created from
 `MEDIA_SANDBOX_SNAPSHOT_ID`. It must not reuse `REMOTION_SNAPSHOT_ID`.
 
 ## Lifecycle
 
 1. Next.js resolves project media and workspace files.
-2. A fresh Node 24 Sandbox is created from the media snapshot.
+2. A Node 24 Sandbox is taken for the call: the warm one of the same user
+   and project if it is idle, otherwise a fresh one from the media snapshot.
 3. Agent code and inputs are copied into the Sandbox.
 4. The program runs with standard Node, npm, FFmpeg, and FFprobe.
 5. Outputs are copied back and persisted to Supabase/workspace.
-6. The Sandbox is stopped in `finally`; runtime installs and temporary files
-   are discarded.
+6. The Sandbox is restored to a clean workspace and kept warm until shortly
+   before its next billed minute, then stopped.
+
+## Warm reuse
+
+Vercel bills Sandbox memory per instance in whole minutes, and `run_code`
+programs usually finish in seconds and repeat within one Agent run. Stopping
+after every call paid for a full minute each time. Now a Sandbox that ended a
+program normally stays available to the same user and project until about six
+seconds before its next minute boundary. Holding it there never adds a billed
+minute, and a reused call skips the Sandbox start.
+
+- Scope: one user and one project. A warm Sandbox is never handed to another
+  user or another project. Parallel programs each get their own Sandbox.
+- Clean workspace: before the first program the runner records the files in
+  `/vercel/sandbox` and `/tmp` and the running processes. Between programs
+  `media-sandbox-reset.cjs` stops processes the program left behind, removes
+  files it created, and recreates the input, output and work directories.
+  npm packages installed on demand are kept.
+- Not reused: a Sandbox whose program timed out, produced no result, or
+  failed at the platform level is stopped. If a warm Sandbox stops responding,
+  the call starts a fresh one.
+- Off switch: `MEDIA_SANDBOX_REUSE=off` restores one Sandbox per call.
+- Logs: `[media-sandbox-session] {"reused":true|false,...}` per call.
+
+Real-Sandbox acceptance:
+`MEDIA_SANDBOX_ACCEPTANCE=1 MEDIA_SANDBOX_SNAPSHOT_ID=<id> pnpm exec vitest run __tests__/mediaSandboxReuse.acceptance.test.ts`
 
 Missing bare npm packages are installed on demand inside the disposable
 Sandbox. Common packages are pinned in `scripts/create-media-sandbox-snapshot.mjs`
