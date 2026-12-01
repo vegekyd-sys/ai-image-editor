@@ -30,24 +30,31 @@ export function validateGeneratedSvg(buffer: Buffer): string {
   return new XMLSerializer().serializeToString(document);
 }
 
-/** Keep the original GIF frames / SVG vectors; decode for validation without replacing the deliverable. */
-export async function preserveGptImageOutput(buffer: Buffer, format: ImageOutputFormat, background?: ImageBackground): Promise<string> {
+/** Pick a delivery format after validating the provider bytes and checking actual alpha. */
+export async function prepareGptImageOutput(buffer: Buffer, requestedFormat?: ImageOutputFormat, background?: ImageBackground): Promise<string> {
   if (buffer.length > 50 * 1024 * 1024) throw new Error('Image output exceeds 50 MB');
+  const format = requestedFormat ?? 'png';
   const safe = format === 'svg' ? Buffer.from(validateGeneratedSvg(buffer)) : buffer;
   const input = sharp(safe, { animated: format === 'gif', failOn: 'error', limitInputPixels: 8294400 });
   const metadata = await input.metadata();
-  const expected = format === 'jpeg' ? 'jpeg' : format;
-  if (metadata.format !== expected) throw new Error(`Expected ${format}, received ${metadata.format}`);
+  if (metadata.format !== format) throw new Error(`Expected ${format}, received ${metadata.format}`);
   const frames = metadata.pages ?? 1;
   if (format === 'gif' && frames < 2) throw new Error('Provider returned a static GIF');
   if (format !== 'gif' && frames > 1) throw new Error('Unexpected animated output');
   if (!metadata.width || !metadata.height || metadata.width > 3840 || (metadata.pageHeight ?? metadata.height) > 3840) throw new Error('Invalid output dimensions');
-  await input.clone().raw().toBuffer();
+
+  const autoJpeg = requestedFormat === undefined && background !== 'transparent';
+  const checkAlpha = metadata.hasAlpha && (autoJpeg || background === 'transparent');
+  const hasTransparency = checkAlpha && !(await input.stats()).isOpaque;
   if (background === 'transparent') {
     if (!metadata.hasAlpha) throw new Error('Requested transparent image has no alpha');
-    const stats = await input.clone().stats();
-    if (!stats.channels.at(-1) || stats.channels.at(-1)!.min === 255) throw new Error('Requested transparent image is opaque');
+    if (!hasTransparency) throw new Error('Requested transparent image is opaque');
   }
+  if (autoJpeg && !hasTransparency) {
+    const jpeg = await input.jpeg({ quality: 95 }).toBuffer();
+    return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+  }
+  if (!checkAlpha) await input.raw().toBuffer();
   const mime = format === 'svg' ? 'image/svg+xml' : `image/${format}`;
   return `data:${mime};base64,${safe.toString('base64')}`;
 }

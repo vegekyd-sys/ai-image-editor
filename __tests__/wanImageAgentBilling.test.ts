@@ -52,6 +52,13 @@ function setup(provider = 'azure') {
 }
 
 describe('App Agent Wan execution and billing', () => {
+  it('passes automatic format selection through without overriding the chosen model', async () => {
+    const { tool, editImage } = setup();
+    const input = tool.inputSchema.parse({ editPrompt: 'A mug.', benignCharacterContent: false, outputFormat: 'auto' });
+    expect((await tool.execute(input)).success).toBe(true);
+    expect(editImage.mock.calls[0][0]).toMatchObject({ preferredModel: 'wan2.7-image', outputFormat: undefined });
+  });
+
   it('keeps the app selection over tool choice and charges once before publishing', async () => {
     const { tool, ctx, editImage, requireCredits, deductCredits } = setup();
     const result = await tool.execute({ editPrompt: 'A mug.', model: 'gemini' });

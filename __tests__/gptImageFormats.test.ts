@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import sharp from 'sharp';
-import { preserveGptImageOutput, validateGeneratedSvg } from '@/lib/models/gpt-image-output';
+import { prepareGptImageOutput, validateGeneratedSvg } from '@/lib/models/gpt-image-output';
 import { buildFalImage25Request } from '@/lib/models/fal-image25';
 import { planImageGeneration, normalizeImageModelId } from '@/lib/image-model-capabilities';
 import { normalizeImageFilename, getOptimizedUrl, getThumbnailUrl } from '@/lib/supabase/storage';
@@ -24,7 +24,7 @@ describe('Original GPT Image formats and successor migration', () => {
     expect(buildFalImage25Request({ prompt: 'pulse', outputFormat: 'gif', imageResolution: '1K' }, model).body.image_size).toEqual({ width: 960, height: 960 });
   });
   it('returns actual SVG paths and MIME, no raster replacement', async () => {
-    const out = await preserveGptImageOutput(Buffer.from(svg), 'svg');
+    const out = await prepareGptImageOutput(Buffer.from(svg), 'svg');
     expect(out).toMatch(/^data:image\/svg\+xml;base64,/);
     expect(Buffer.from(out.split(',')[1], 'base64').toString()).toContain('<path');
   });
@@ -40,9 +40,32 @@ describe('Original GPT Image formats and successor migration', () => {
   it('does not flatten GIF animation', async () => {
     const raw = Buffer.alloc(16 * 32 * 4, 255);raw.fill(0, 0, 16 * 16 * 4);
     const gif = await sharp(raw, { raw: { width: 16, height: 32, channels: 4, pageHeight: 16 } }).gif({ delay: [100, 200], loop: 0 }).toBuffer();
-    const output = await preserveGptImageOutput(gif, 'gif');
+    const output = await prepareGptImageOutput(gif, 'gif');
     expect(Buffer.from(output.split(',')[1], 'base64')).toEqual(gif);
     expect(await sharp(gif, { animated: true }).metadata()).toMatchObject({ pages: 2, delay: [100, 200] });
+  });
+  it.each([3, 4] as const)('delivers an opaque %i-channel PNG as a same-size JPEG by default', async channels => {
+    const png = await sharp({ create: { width: 64, height: 48, channels, background: 'red' } }).png().toBuffer();
+    const output = await prepareGptImageOutput(png);
+    expect(output).toMatch(/^data:image\/jpeg;base64,/);
+    expect(await sharp(Buffer.from(output.split(',')[1], 'base64')).metadata()).toMatchObject({ format: 'jpeg', width: 64, height: 48 });
+    expect(normalizeImageFilename('snapshot.png', 'image/jpeg')).toBe('snapshot.jpg');
+  });
+  it('preserves the original PNG if even one pixel is partially transparent', async () => {
+    const pixels = Buffer.alloc(16 * 16 * 4, 255);
+    pixels[3] = 254;
+    const png = await sharp(pixels, { raw: { width: 16, height: 16, channels: 4 } }).png().toBuffer();
+    const original = `data:image/png;base64,${png.toString('base64')}`;
+    await expect(prepareGptImageOutput(png)).resolves.toBe(original);
+    await expect(prepareGptImageOutput(png, undefined, 'transparent')).resolves.toBe(original);
+  });
+  it('rejects opaque output when transparency was explicitly requested', async () => {
+    const png = await sharp({ create: { width: 16, height: 16, channels: 4, background: 'red' } }).png().toBuffer();
+    await expect(prepareGptImageOutput(png, undefined, 'transparent')).rejects.toThrow('Requested transparent image is opaque');
+  });
+  it.each(['png', 'jpeg', 'webp'] as const)('preserves explicitly requested %s bytes', async format => {
+    const original = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } }).toFormat(format).toBuffer();
+    await expect(prepareGptImageOutput(original, format)).resolves.toBe(`data:image/${format};base64,${original.toString('base64')}`);
   });
   it.each([['gif','image/gif'],['svg','image/svg+xml']])('preserves %s in storage and display URLs', (ext,mime) => {
     expect(normalizeImageFilename('snapshot.jpg',mime)).toBe(`snapshot.${ext}`);

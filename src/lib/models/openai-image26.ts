@@ -1,5 +1,5 @@
 import { buildFalImage25Request, createFalImage25Backend, FalImage25RequestError } from './fal-image25';
-import { preserveGptImageOutput } from './gpt-image-output';
+import { prepareGptImageOutput } from './gpt-image-output';
 import { fitTransparentResultToAspectRatio, fitTransparentResultToSourceCanvas } from './transparent-source-canvas';
 import type { FalGptImageId, GenerateImageRequest, ModelBackend } from './types';
 import { ImageProviderRefusalError } from './image-provider-refusal';
@@ -124,7 +124,7 @@ export function createOpenAIImage26Backend(model: Image26Id): ModelBackend {
         detail: `${body.output_format} ${body.size} q=${body.quality}${body.output_format === 'gif' ? ` frames=${body.frame_count}` : ''}`,
       });
       const buffer = Buffer.from(b64, 'base64');
-      let image = await preserveGptImageOutput(buffer, req.outputFormat ?? 'png', req.background);
+      let image = await prepareGptImageOutput(buffer, req.outputFormat, req.background);
       if (!image) throw new FalImage25RequestError('Output did not satisfy the transparent background request.');
       if (req.background === 'transparent' && !['gif', 'svg'].includes(req.outputFormat ?? 'png')) {
         const source = req.image ?? req.references?.[0]?.url;
