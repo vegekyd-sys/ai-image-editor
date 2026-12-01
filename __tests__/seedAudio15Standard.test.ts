@@ -11,7 +11,7 @@ describe('standard Seed Audio 1.5 through createAudio', () => {
   it('honors explicit choices and rejects other native modes on the normal generation entry', () => {
     expect(resolveAudioRoute({ model: 'seed-audio-1.5', kind: 'dialogue' })).toMatchObject({ modelId: model })
     expect(resolveAudioRoute({ model: 'evolink-seed-audio', kind: 'dialogue' })).toMatchObject({
-      modelId: 'evolink-seed-audio',
+      modelId: model,
     })
     for (const name of ['video-to-audio', 'video-dubbing', 'audio-separation'])
       expect(resolveAudioRoute({ model: model + '-' + name })).toHaveProperty('error')

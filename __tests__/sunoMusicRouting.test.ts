@@ -58,18 +58,18 @@ describe('audio routing: only instrumental BGM leaves Seed Audio', () => {
   beforeEach(() => { process.env.SUNOAPI_KEY = 'test-key'; delete process.env.SUNO_BGM_ENABLED })
   afterEach(() => { process.env.SUNOAPI_KEY = originalKey; process.env.SUNO_BGM_ENABLED = originalFlag })
 
-  it('is on by default when configured; SUNO_BGM_ENABLED=false sends everything to Seed Audio', () => {
+  it('disables instrumental generation when the Suno switch is off', () => {
     expect(isSunoBgmEnabled()).toBe(true)
     expect(formatAudioCapabilitiesForAgent()).toContain('suno-v6')
     process.env.SUNO_BGM_ENABLED = 'false'
     expect(isSunoBgmEnabled()).toBe(false)
-    expect(resolveAudioRoute({ kind: 'music' })).toMatchObject({ modelId: 'evolink-seed-audio' })
-    expect(resolveAudioRoute({ kind: 'music', model: 'suno-v6' })).toMatchObject({ modelId: 'evolink-seed-audio' })
+    expect(resolveAudioRoute({ kind: 'music' })).toHaveProperty('error')
+    expect(resolveAudioRoute({ kind: 'music', model: 'suno-v6' })).toHaveProperty('error')
     expect(formatAudioCapabilitiesForAgent()).not.toContain('suno-v6')
   })
 
-  it('routes instrumental kind=music to Suno V6 with a Seed Audio fallback', () => {
-    expect(resolveAudioRoute({ kind: 'music' })).toMatchObject({ modelId: 'suno-v6', fallbackModelId: 'evolink-seed-audio' })
+  it('routes instrumental kind=music to Suno V6', () => {
+    expect(resolveAudioRoute({ kind: 'music' })).toMatchObject({ modelId: 'suno-v6' })
     expect(resolveAudioRoute({ kind: 'music', instrumental: true, model: 'auto' })).toMatchObject({ modelId: 'suno-v6' })
   })
 
@@ -80,16 +80,16 @@ describe('audio routing: only instrumental BGM leaves Seed Audio', () => {
     ['sound_design', {}],
     ['translation', { audioReferenceCount: 1 }],
     ['music', { instrumental: false }],
-    ['music', { audioReferenceCount: 1 }],
-    ['music', { imageReferenceCount: 1 }],
     [undefined, {}],
   ] as const)('keeps %s %o on the Seed Audio default', (kind, extra) => {
     const spoken = kind !== 'sound_design' && (kind !== 'music' || ('instrumental' in extra && !extra.instrumental))
     expect(resolveAudioRoute({ kind, ...extra })).toMatchObject({ modelId: spoken ? 'evolink-seed-audio-1.5' : 'evolink-seed-audio' })
   })
 
-  it('honors an explicit Seed Audio request for music', () => {
-    expect(resolveAudioRoute({ kind: 'music', model: 'evolink-seed-audio' })).toMatchObject({ modelId: 'evolink-seed-audio' })
+  it('requires compatible inputs for instrumental music', () => {
+    expect(resolveAudioRoute({ kind: 'music', model: 'evolink-seed-audio' })).toMatchObject({ modelId: 'suno-v6' })
+    expect(resolveAudioRoute({ kind: 'music', audioReferenceCount: 1 })).toHaveProperty('error')
+    expect(resolveAudioRoute({ kind: 'music', imageReferenceCount: 1 })).toHaveProperty('error')
   })
 
   it('rejects an explicit Suno request outside instrumental BGM', () => {
@@ -97,9 +97,9 @@ describe('audio routing: only instrumental BGM leaves Seed Audio', () => {
     expect(resolveAudioRoute({ kind: 'music', instrumental: false, model: 'suno' })).toHaveProperty('error')
   })
 
-  it('stays on Seed Audio when Suno is not configured', () => {
+  it('reports when Suno is not configured', () => {
     delete process.env.SUNOAPI_KEY
-    expect(resolveAudioRoute({ kind: 'music' })).toMatchObject({ modelId: 'evolink-seed-audio' })
+    expect(resolveAudioRoute({ kind: 'music' })).toHaveProperty('error')
   })
 
   it('applies per-model duration limits', () => {
@@ -187,31 +187,16 @@ describe('createAudio provider dispatch and takes', () => {
     expect(result.message).toContain('take 1 is the default')
   })
 
-  it('falls back to Seed Audio instrumental music when Suno fails', async () => {
-    mocks.suno.mockRejectedValueOnce(new Error('Suno generation failed: upstream'))
-    const result = await createAudio({ kind: 'music', prompt: 'gentle piano', durationSeconds: 30 })
-
-    expect(mocks.seed).toHaveBeenCalledTimes(1)
-    expect(mocks.seed.mock.calls[0][0].prompt).toContain('Instrumental background music only, no vocals or lyrics.')
-    expect(result).toMatchObject({ success: true, model: 'evolink-seed-audio', fallbackFrom: 'suno-v6', billing: { provider: 'evolink' } })
-    expect(result.takes).toHaveLength(1)
-  })
-
-  it('does not fall back past the Seed Audio duration limit', async () => {
+  it('reports a Suno failure without starting a second provider task', async () => {
     mocks.suno.mockRejectedValueOnce(new Error('upstream down'))
-    const result = await createAudio({ kind: 'music', prompt: 'ambient drone', durationSeconds: 200 })
+    const result = await createAudio({ kind: 'music', prompt: 'gentle piano', durationSeconds: 30 })
     expect(result.success).toBe(false)
-    expect(result.message).toContain('Suno V6: upstream down')
+    expect(result.message).toContain('upstream down')
     expect(mocks.seed).not.toHaveBeenCalled()
   })
 
-  it.each([
-    [{ kind: 'mixed' as const, model: 'evolink-seed-audio', prompt: '[VOICE] hello [MUSIC] bed' }],
-    [{ kind: 'voiceover' as const, model: 'evolink-seed-audio', prompt: 'Narrate the intro.' }],
-    [{ kind: 'music' as const, model: 'evolink-seed-audio', prompt: 'pop song with lyrics', instrumental: false }],
-    [{ kind: 'music' as const, prompt: 'continue @audio1', audioReferences: ['https://x/ref.mp3'] }],
-  ])('keeps %o on Seed Audio', async (input) => {
-    const result = await createAudio(input)
+  it('keeps isolated effects on the original provider and billing path', async () => {
+    const result = await createAudio({ kind: 'sound_design', prompt: 'three knocks' })
     expect(mocks.suno).not.toHaveBeenCalled()
     expect(mocks.seed).toHaveBeenCalledTimes(1)
     expect(result).toMatchObject({ success: true, model: 'evolink-seed-audio', billing: { provider: 'evolink', providerCreditsUsed: 5.1 } })

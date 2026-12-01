@@ -44,7 +44,7 @@ const AUDIO_MODEL_CAPABILITIES: Record<string, AudioModelCapability> = {
     estimatedLatencySeconds: [20, 45],
     recommendedConcurrency: 1,
     notes: [
-      'Default for isolated sound effects and ambience. Version-pinned 1.0 workflows retain legacy speech translation.',
+      'Used for isolated sound effects and ambience.',
       'The 2026-07-20 capability position includes fine-grained timeline direction, long-form voice consistency, reference conditioning, and natural generation across 20+ languages.',
       'Current EvoLink gateway accepts up to 3 audio references or 1 image reference, but not both, with a 1,500-character prompt limit.',
       'Use WAV at 48 kHz as the production-master default; request a delivery codec only when needed.',
@@ -123,7 +123,7 @@ export function getAudioModelCapability(model?: string | null): AudioModelCapabi
 
 /**
  * Suno V6 instrumental BGM is on whenever SUNOAPI_KEY is configured.
- * SUNO_BGM_ENABLED=false is the kill switch that sends all audio back to Seed Audio.
+ * SUNO_BGM_ENABLED=false disables instrumental music generation.
  */
 export function isSunoBgmEnabled(): boolean {
   return process.env.SUNO_BGM_ENABLED?.trim().toLowerCase() !== 'false' && isSunoConfigured()
@@ -146,8 +146,6 @@ export interface AudioRouteInput {
 
 export interface AudioRoute {
   modelId: string
-  /** Seed Audio model used when the routed provider fails. */
-  fallbackModelId?: string
   reason: string
 }
 
@@ -159,35 +157,28 @@ export function isInstrumentalBgmRequest(input: AudioRouteInput): boolean {
     && !(input.imageReferenceCount ?? 0)
 }
 
-/**
- * Decide which audio model serves a request.
- * - Suno switched off (SUNO_BGM_ENABLED=false or no key): every request uses Seed Audio;
- * - explicit model: honored, Suno is rejected outside instrumental BGM;
- * - auto: instrumental BGM -> Suno V6 (falls back to Seed Audio), everything else -> Seed Audio.
- */
+/** New speech uses 1.5. The unversioned API ID also appears on historical 1.0 receipts. */
 export function resolveAudioRoute(input: AudioRouteInput): AudioRoute | { error: string } {
-  const explicit = input.model && input.model !== 'auto' ? normalizeAudioModelId(input.model) : null
-  const bgm = isInstrumentalBgmRequest(input)
-  if (explicit === SUNO_MUSIC_MODEL_ID) {
-    if (!isSunoBgmEnabled()) return { modelId: SEED_AUDIO_MODEL_ID, reason: 'Suno V6 is switched off; using Seed Audio' }
-    if (!bgm) {
-      return { error: 'Suno V6 only generates instrumental background music without audio or image references. Use the default Seed Audio model for speech, vocals, sound design, mixed soundtracks, or conditioned audio.' }
-    }
-    return { modelId: SUNO_MUSIC_MODEL_ID, fallbackModelId: SEED_AUDIO_MODEL_ID, reason: 'explicit Suno V6 request' }
-  }
-  const instrumental = input.kind === 'music' && input.instrumental !== false
-  const effectsOnly = input.kind === 'sound_design'
-  if (explicit === SEED_AUDIO_15_MODEL_ID && (instrumental || effectsOnly)) {
-    return { error: 'Seed Audio 1.5 needs spoken lines or sung lyrics. Choose 1.0 for standalone effects or ambience.' }
-  }
+  const name = input.model?.trim().toLowerCase()
+  const explicit = name && name !== 'auto' ? normalizeAudioModelId(name) : null
+  const effects = input.kind === 'sound_design'
+  const version10 = name === 'seed-audio-1.0' || name === 'doubao-seed-audio-1-0'
   if (explicit && !Object.hasOwn(AUDIO_MODEL_CAPABILITIES, explicit)) return { error: 'Unknown audio model.' }
-  if (explicit) return { modelId: explicit, reason: 'explicit model request' }
-  if (bgm && isSunoBgmEnabled()) {
-    return { modelId: SUNO_MUSIC_MODEL_ID, fallbackModelId: SEED_AUDIO_MODEL_ID, reason: 'instrumental background music' }
+  if (version10 && !effects) return { error: 'Seed Audio 1.0 is available for standalone sound effects and ambience. Use Seed Audio 1.5 for speech or lyrics.' }
+  if (explicit === SUNO_MUSIC_MODEL_ID && !isInstrumentalBgmRequest(input)) {
+    return { error: 'Suno V6 only generates instrumental background music without audio or image references.' }
   }
-  return instrumental || effectsOnly
-    ? { modelId: SEED_AUDIO_MODEL_ID, reason: 'instrumental or standalone effects' }
-    : { modelId: DEFAULT_AUDIO_MODEL_ID, reason: 'standard Seed Audio generation' }
+  if (effects) {
+    if (explicit === SEED_AUDIO_15_MODEL_ID) return { error: 'Seed Audio 1.5 needs spoken lines or sung lyrics. Choose 1.0 for standalone effects or ambience.' }
+    return { modelId: SEED_AUDIO_MODEL_ID, reason: 'standalone sound effects or ambience' }
+  }
+  if (input.kind === 'music' && input.instrumental !== false) {
+    if (explicit === SEED_AUDIO_15_MODEL_ID) return { error: 'Seed Audio 1.5 requires sung lyrics for music. Use Suno V6 for an instrumental.' }
+    if (!isInstrumentalBgmRequest(input)) return { error: 'For instrumental music, describe the arrangement and omit audio and image references.' }
+    if (!isSunoBgmEnabled()) return { error: 'Instrumental music generation is unavailable while Suno V6 is disabled.' }
+    return { modelId: SUNO_MUSIC_MODEL_ID, reason: 'instrumental background music' }
+  }
+  return { modelId: SEED_AUDIO_15_MODEL_ID, reason: 'speech, lyrics or audio translation' }
 }
 
 export function validateAudioRequest(options: {

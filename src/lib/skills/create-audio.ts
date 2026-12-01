@@ -379,23 +379,12 @@ export async function createAudio(input: CreateAudioInput): Promise<CreateAudioR
 
   let result: ProviderAudioResult
   let promptUsed: string
-  let fallbackFrom: string | undefined
   try {
     if (route.modelId === SUNO_MUSIC_MODEL_ID) {
       const validationError = validateFor(SUNO_MUSIC_MODEL_ID, rawPrompt)
       if (validationError) return { success: false, message: validationError }
-      try {
-        promptUsed = rawPrompt
-        result = await generateWithSuno({ prompt: rawPrompt, title, durationSeconds: input.durationSeconds })
-      } catch (sunoError) {
-        const sunoMessage = sunoError instanceof Error ? sunoError.message : String(sunoError)
-        const fallbackError = route.fallbackModelId ? validateFor(route.fallbackModelId, seedPrompt) : 'No fallback model.'
-        console.error('[create_audio] Suno failed:', sunoMessage, fallbackError ? `(no fallback: ${fallbackError})` : '(falling back to Seed Audio)')
-        if (fallbackError) return { success: false, message: `Failed to create music with Suno V6: ${sunoMessage}` }
-        fallbackFrom = SUNO_MUSIC_MODEL_ID
-        promptUsed = seedPrompt
-        result = await generateWithSeed({ ...input, prompt: seedPrompt })
-      }
+      promptUsed = rawPrompt
+      result = await generateWithSuno({ prompt: rawPrompt, title, durationSeconds: input.durationSeconds })
     } else {
       const validationError = validateFor(route.modelId, seedPrompt)
       if (validationError) return { success: false, message: validationError }
@@ -430,7 +419,6 @@ export async function createAudio(input: CreateAudioInput): Promise<CreateAudioR
     success: true,
     message: [
       `Audio generated with ${label}.`,
-      fallbackFrom ? 'Suno V6 was unavailable, so Seed Audio generated this music instead.' : '',
       takeCount > 1 ? `${takeCount} takes returned; take 1 is the default and the others are selectable alternates.` : '',
     ].filter(Boolean).join(' '),
     taskId: result.taskId,
@@ -448,6 +436,5 @@ export async function createAudio(input: CreateAudioInput): Promise<CreateAudioR
     sampleRate: result.sampleRate,
     kind,
     billing: result.billing,
-    fallbackFrom,
   }
 }
