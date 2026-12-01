@@ -4,7 +4,7 @@ import { generateImage } from '@/lib/model-router';
 import { planImageGeneration } from '@/lib/image-model-capabilities';
 import { generateTipsPreviewImageOpenRouter, TIPS_PREVIEW_IMAGE_MODEL } from '@/lib/gemini';
 import { NanoBanana21RequestError, NANO_BANANA_21_MODEL } from '@/lib/models/nano-banana-21';
-import { requireCredits, deductByTokens, deductCredits, isBillingEnabled } from '@/lib/billing/credits';
+import { requireCredits, deductByTokens, deductCredits, isBillingEnabled, isInsufficientCreditsError } from '@/lib/billing/credits';
 import { getTokenRate } from '@/lib/billing/token-rates';
 import { getToolPrice } from '@/lib/billing/pricing';
 import { FREE_MEDIA_ENABLED } from '@/lib/free-media-policy';
@@ -117,6 +117,14 @@ export async function POST(req: NextRequest) {
         await deductCredits(user.id, null, toolName);
       }
     } catch (error) {
+      if (isInsufficientCreditsError(error)) {
+        return Response.json({
+          error: 'insufficient_credits',
+          balance: error.balance,
+          needed: error.required,
+          action: 'topup',
+        }, { status: 402 });
+      }
       console.error('[billing] preview reconciliation required after provider response:', error);
       return Response.json({
         error: 'Preview generation completed, but billing could not be confirmed. Do not retry automatically.',

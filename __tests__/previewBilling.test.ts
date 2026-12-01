@@ -17,7 +17,8 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 vi.mock('@/lib/model-router', () => ({ generateImage: mocks.generateImage }))
 vi.mock('@/lib/gemini', () => ({ generateTipsPreviewImageOpenRouter: mocks.generateLite, TIPS_PREVIEW_IMAGE_MODEL: 'google/gemini-nano-banana-2.1' }))
-vi.mock('@/lib/billing/credits', () => ({
+vi.mock('@/lib/billing/credits', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/billing/credits')>(),
   requireCredits: mocks.requireCredits,
   deductByTokens: mocks.deductByTokens,
   deductCredits: mocks.deductCredits,
@@ -27,6 +28,7 @@ vi.mock('@/lib/billing/token-rates', () => ({ getTokenRate: mocks.getTokenRate }
 vi.mock('@/lib/billing/pricing', () => ({ getToolPrice: mocks.getToolPrice }))
 
 import { POST } from '@/app/api/preview/route'
+import { InsufficientCreditsError } from '@/lib/billing/credits'
 import { NanoBanana21RequestError } from '@/lib/models/nano-banana-21'
 
 function request(extra: Record<string, unknown> = {}) {
@@ -94,6 +96,26 @@ describe('Tips preview billing', () => {
     const response = await POST(request({ category: 'enhance' }))
     expect(response.status).toBe(503)
     expect(await response.json()).toMatchObject({ code: 'billing_reconciliation_required' })
+  })
+
+  it('returns the actual credit shortfall if the balance is insufficient at settlement', async () => {
+    mocks.requireCredits.mockResolvedValue({ ok: true, balance: 8 })
+    mocks.generateLite.mockResolvedValueOnce({
+      image: 'lite-image',
+      usage: { modelId: 'google/gemini-nano-banana-2.1', inputTokens: 10, outputTokens: 20, providerCostUsd: 0.045 },
+    })
+    mocks.deductByTokens.mockRejectedValueOnce(new InsufficientCreditsError(1, 9))
+
+    const response = await POST(request({ category: 'creative' }))
+
+    expect(response.status).toBe(402)
+    expect(await response.json()).toEqual({
+      error: 'insufficient_credits', balance: 1, needed: 9, action: 'topup',
+    })
+    expect(mocks.generateLite).toHaveBeenCalledOnce()
+    expect(mocks.deductByTokens).toHaveBeenCalledOnce()
+    expect(mocks.generateImage).not.toHaveBeenCalled()
+    expect(mocks.deductCredits).not.toHaveBeenCalled()
   })
 
   it.each(['creative', 'wild', 'captions'])('charges actual 2.1 cost before returning its %s image', async category => {
