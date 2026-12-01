@@ -1,63 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({
-  generate: vi.fn(),
-}))
-
-vi.mock('@/lib/evolink-seed-audio', () => ({
-  generateWithEvolinkSeedAudio: mocks.generate,
-}))
+const mocks = vi.hoisted(() => ({ start: vi.fn(), wait: vi.fn() }))
+vi.mock('@/lib/seed-audio15-jobs', () => ({ startSeed15: mocks.start, waitSeed15: mocks.wait }))
 
 import { createAudio } from '@/lib/skills/create-audio'
 
 describe('createAudio same-speaker translation', () => {
   beforeEach(() => {
-    mocks.generate.mockReset()
-    mocks.generate.mockResolvedValue({
-      taskId: 'translation-1',
-      provider: 'evolink',
-      model: 'doubao-seed-audio-1-0',
-      status: 'completed',
-      audioUrl: 'https://example.com/translated.wav',
-      duration: 14,
-      format: 'wav',
-      generationSeconds: 20,
-    })
+    mocks.start.mockReset().mockResolvedValue({ status: 'processing', taskId: 'task' })
+    mocks.wait.mockReset().mockResolvedValue({ status: 'processing', taskId: 'task', model: 'evolink-seed-audio-1.5' })
   })
-
-  it('builds direct translation from one MP3 reference', async () => {
-    const result = await createAudio({
-      kind: 'translation',
-      targetLanguage: 'English',
-      audioReferences: ['https://example.com/source.mp3'],
-      durationSeconds: 14,
-    })
-
-    expect(result.success).toBe(true)
-    expect(mocks.generate).toHaveBeenCalledWith(expect.objectContaining({
-      audioReferences: ['https://example.com/source.mp3'],
-      format: 'wav',
-      sampleRate: 48000,
-    }))
-    const prompt = mocks.generate.mock.calls[0][0].prompt
-    expect(prompt).toContain('Mode: direct speech translation.')
-    expect(prompt).toContain('Target language: English.')
-    expect(prompt).toContain('Translate all spoken content in @audio1')
-    expect(prompt).toContain('Preserve the same speaker identity')
-    expect(prompt).toContain('Voice only.')
-  })
-
-  it('locks exact translated wording when supplied', async () => {
-    await createAudio({
-      kind: 'translation',
-      targetLanguage: 'English',
-      translatedScript: 'Of course. That is our core strength.',
-      audioReferences: ['https://example.com/source.wav'],
-    })
-
-    expect(mocks.generate.mock.calls[0][0].prompt).toContain(
-      'Speak this translated script exactly, without additions or omissions: "Of course. That is our core strength."',
-    )
+  it.each([undefined, 'Of course. That is our core strength.'])('uses 1.5 with the existing unversioned ID and script %s', async (translatedScript) => {
+    const source = 'https://example.com/source.mp3'
+    const result = await createAudio({ userId: 'owner', model: 'evolink-seed-audio', kind: 'translation',
+      targetLanguage: 'English', translatedScript, audioReferences: [source], durationSeconds: 14 })
+    expect(result.status).toBe('processing')
+    const request = mocks.start.mock.calls[0][2]
+    expect(request).toMatchObject({ model: 'evolink-seed-audio-1.5', audio_urls: [source], duration_seconds: 14 })
+    if (translatedScript) expect(request.prompt).toContain(translatedScript)
+    else expect(request.translate_to).toBe('English')
   })
 
   it('requires one source reference and a target language', async () => {

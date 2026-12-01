@@ -8,18 +8,18 @@ import {
 
 describe('audio model capabilities', () => {
   it('defaults generic audio generation to EvoLink Seed Audio', () => {
-    expect(normalizeAudioModelId()).toBe('evolink-seed-audio')
-    expect(normalizeAudioModelId('auto')).toBe('evolink-seed-audio')
+    expect(normalizeAudioModelId()).toBe('evolink-seed-audio-1.5')
+    expect(normalizeAudioModelId('auto')).toBe('evolink-seed-audio-1.5')
     expect(normalizeAudioModelId('doubao-seed-audio-1-0')).toBe('evolink-seed-audio')
     expect(normalizeAudioModelId('suno')).toBe('suno-v6')
-    expect(normalizeAudioModelId('tts')).toBe('evolink-seed-audio')
-    expect(normalizeAudioModelId('voiceover')).toBe('evolink-seed-audio')
+    expect(normalizeAudioModelId('tts')).toBe('evolink-seed-audio-1.5')
+    expect(normalizeAudioModelId('voiceover')).toBe('evolink-seed-audio-1.5')
 
     expect(getAudioModelCapability()).toMatchObject({
-      id: 'evolink-seed-audio',
+      id: 'evolink-seed-audio-1.5',
       provider: 'evolink',
-      providerModel: 'doubao-seed-audio-1-0',
-      maxDurationSeconds: 120,
+      providerModel: 'seed-audio-1.5',
+      maxDurationSeconds: 360,
       defaultFormat: 'wav',
       defaultSampleRate: 48000,
     })
@@ -28,7 +28,7 @@ describe('audio model capabilities', () => {
   it('keeps audio capability notes prompt-first instead of hard category flags', () => {
     const capability = getAudioModelCapability('evolink-seed-audio')
     expect(Object.keys(capability).some(key => key.startsWith('supports'))).toBe(false)
-    expect(capability.notes.join(' ')).toContain('default unified model for narration, dialogue, music, sound effects, ambience')
+    expect(capability.notes.join(' ')).toContain('isolated sound effects')
     expect(capability.notes.join(' ')).toContain('20+ languages')
   })
 

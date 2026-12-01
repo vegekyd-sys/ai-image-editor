@@ -109,6 +109,7 @@ async function handleMcp(req: Request): Promise<Response> {
         return { allowed: true };
       }
       if (toolName === 'makaron_create_audio') {
+        if (model === 'evolink-seed-audio-1.5') return { allowed: true }; // checked against this task’s stored price at admission
         const quote = await quoteAudioGeneration({ provider: getAudioModelCapability(model).provider, durationSeconds: 20 });
         const check = await requireCredits(auth.userId!, quote.credits);
         return check.ok ? { allowed: true } : { allowed: false, message: 'Insufficient credits.' };

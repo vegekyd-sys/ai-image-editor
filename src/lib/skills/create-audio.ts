@@ -3,6 +3,7 @@ import {
   getAudioModelCapability,
   resolveAudioRoute,
   SUNO_MUSIC_MODEL_ID,
+  SEED_AUDIO_15_MODEL_ID,
   validateAudioRequest,
   type AudioGenerationKind,
 } from '../audio-model-capabilities'
@@ -47,6 +48,7 @@ export interface CreateAudioInput {
   supabase?: SupabaseClient
   userId?: string
   projectId?: string
+  requestId?: string
 }
 
 /** One playable result. Providers may return several takes per billed generation. */
@@ -64,6 +66,9 @@ export interface CreateAudioResult {
   success: boolean
   message: string
   taskId?: string
+  requestId?: string
+  status?: string
+  chargedCredits?: number
   provider?: string
   model?: string
   /** Fields below mirror takes[0], the default take. */
@@ -294,12 +299,6 @@ export async function createAudio(input: CreateAudioInput): Promise<CreateAudioR
   if (kind !== 'translation' && !rawPrompt) {
     return { success: false, message: 'Audio prompt is required.' }
   }
-  if (rawPrompt.length > SEED_AUDIO_AGENT_PROMPT_MAX_CHARS) {
-    return {
-      success: false,
-      message: `Audio prompt must be ${SEED_AUDIO_AGENT_PROMPT_MAX_CHARS} characters or less before the Seed Audio mode wrapper is added.`,
-    }
-  }
   if (kind === 'translation') {
     if (!targetLanguage) {
       return { success: false, message: 'targetLanguage is required for speech translation.' }
@@ -321,8 +320,53 @@ export async function createAudio(input: CreateAudioInput): Promise<CreateAudioR
   })
   if ('error' in route) return { success: false, message: route.error }
 
+  if (route.modelId !== SEED_AUDIO_15_MODEL_ID && rawPrompt.length > SEED_AUDIO_AGENT_PROMPT_MAX_CHARS) {
+    return {
+      success: false,
+      message: `Audio prompt must be ${SEED_AUDIO_AGENT_PROMPT_MAX_CHARS} characters or less before the Seed Audio mode wrapper is added.`,
+    }
+  }
   const title = input.title?.trim() || defaultTitle(kind, targetLanguage)
   const seedPrompt = buildSeedPrompt({ kind, rawPrompt, targetLanguage, translatedScript, instrumental: input.instrumental })
+  if (route.modelId === SEED_AUDIO_15_MODEL_ID) {
+    if (!input.userId) return { success: false, message: 'Seed Audio 1.5 requires an authenticated account.' }
+    const requestId = input.requestId ?? crypto.randomUUID()
+    let accepted: { taskId: string | null; status: string } | undefined
+    try {
+      const { startSeed15, waitSeed15 } = await import('../seed-audio15-jobs')
+      const { resolveBillingAttribution } = await import('../billing/attribution')
+      const owner = { userId: input.userId, projectId: input.projectId, attribution: resolveBillingAttribution() }
+      const capability = getAudioModelCapability(route.modelId)
+      const percent = (rate?: number) => {
+        if (rate == null) return undefined
+        if (!Number.isFinite(rate) || rate < 0.5 || rate > 2) throw new Error('Rate must be between 0.5 and 2.')
+        return Math.round((rate - 1) * 100)
+      }
+      const request = {
+        model: route.modelId, kind, title, prompt: seedPrompt,
+        translate_to: kind === 'translation' && !translatedScript ? targetLanguage : undefined, duration_seconds: input.durationSeconds,
+        audio_urls: input.audioReferences?.map(ref => /^[a-z0-9_]+$/i.test(ref) ? `speaker://${ref}` : ref), image_urls: input.imageUrls, speech_rate: percent(input.speechRate),
+        loudness_rate: percent(input.loudnessRate), pitch_rate: input.pitchRate,
+        format: input.format ?? capability.defaultFormat, sample_rate: input.sampleRate ?? capability.defaultSampleRate,
+        callback_url: input.callbackUrl,
+      }
+      accepted = await startSeed15(owner, requestId, request)
+      const job = await waitSeed15(owner, requestId, 150_000)
+      const track = job.tracks?.[0]
+      const identity = { requestId, taskId: job.taskId ?? undefined, status: job.status, model: job.model }
+      if (job.status !== 'completed' || !track) return {
+        ...identity, success: false,
+        message: job.message || `Audio task ${job.status}. Use get_audio_status with this request ID: ${requestId}.`,
+      }
+      const take = { title, audioUrl: track.audioUrl, providerAudioUrl: track.originalUrl, trackIndex: job.firstTrackIndex,
+        duration: track.duration, tags: `audio,seed-audio,kind:${kind},${job.model},format:${track.format}` }
+      return { ...identity, ...take, success: true, message: 'Audio generated with Seed Audio 1.5.', takes: [take],
+        provider: 'evolink', kind, format: track.format, sampleRate: track.sampleRate, chargedCredits: job.credits }
+    } catch (error) {
+      return { success: false, requestId, taskId: accepted?.taskId ?? undefined, status: accepted?.status,
+        message: `${error instanceof Error ? error.message : String(error)} (request ${requestId})` }
+    }
+  }
   const validateFor = (modelId: string, prompt: string): string | null => {
     const capability = getAudioModelCapability(modelId)
     if (capability.maxPromptChars && prompt.length > capability.maxPromptChars) {
@@ -335,23 +379,12 @@ export async function createAudio(input: CreateAudioInput): Promise<CreateAudioR
 
   let result: ProviderAudioResult
   let promptUsed: string
-  let fallbackFrom: string | undefined
   try {
     if (route.modelId === SUNO_MUSIC_MODEL_ID) {
       const validationError = validateFor(SUNO_MUSIC_MODEL_ID, rawPrompt)
       if (validationError) return { success: false, message: validationError }
-      try {
-        promptUsed = rawPrompt
-        result = await generateWithSuno({ prompt: rawPrompt, title, durationSeconds: input.durationSeconds })
-      } catch (sunoError) {
-        const sunoMessage = sunoError instanceof Error ? sunoError.message : String(sunoError)
-        const fallbackError = route.fallbackModelId ? validateFor(route.fallbackModelId, seedPrompt) : 'No fallback model.'
-        console.error('[create_audio] Suno failed:', sunoMessage, fallbackError ? `(no fallback: ${fallbackError})` : '(falling back to Seed Audio)')
-        if (fallbackError) return { success: false, message: `Failed to create music with Suno V6: ${sunoMessage}` }
-        fallbackFrom = SUNO_MUSIC_MODEL_ID
-        promptUsed = seedPrompt
-        result = await generateWithSeed({ ...input, prompt: seedPrompt })
-      }
+      promptUsed = rawPrompt
+      result = await generateWithSuno({ prompt: rawPrompt, title, durationSeconds: input.durationSeconds })
     } else {
       const validationError = validateFor(route.modelId, seedPrompt)
       if (validationError) return { success: false, message: validationError }
@@ -386,7 +419,6 @@ export async function createAudio(input: CreateAudioInput): Promise<CreateAudioR
     success: true,
     message: [
       `Audio generated with ${label}.`,
-      fallbackFrom ? 'Suno V6 was unavailable, so Seed Audio generated this music instead.' : '',
       takeCount > 1 ? `${takeCount} takes returned; take 1 is the default and the others are selectable alternates.` : '',
     ].filter(Boolean).join(' '),
     taskId: result.taskId,
@@ -404,6 +436,5 @@ export async function createAudio(input: CreateAudioInput): Promise<CreateAudioR
     sampleRate: result.sampleRate,
     kind,
     billing: result.billing,
-    fallbackFrom,
   }
 }

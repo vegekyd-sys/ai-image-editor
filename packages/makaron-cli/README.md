@@ -81,7 +81,7 @@ Use `makaron price` when the user asks about price, budget, or how models compar
 makaron price list --json
 makaron price video --model kling-4-flash --model seedance-2.5-native --duration 5 --resolution 720p
 makaron price image --model seedream-5.5 --operation edit --image-count 3 --resolution 2K --json
-makaron price audio --model evolink-seed-audio --duration 20
+makaron price audio --model evolink-seed-audio-1.5 --duration 20
 ```
 
 For video references, pass both `--video-reference-count` and the total `--reference-video-seconds`. Count an edit's base image in `--image-count`. Use `--input <file|-> --json` for up to six requests with different parameters. The JSON body is `{"requests":[{"kind":"video","model":"kling-4-flash","duration_seconds":5,"image_count":0,"resolution":"720p"}]}`. Exit `2` means at least one quote is unavailable, unsupported or missing inputs. A `preflight_only` amount is an estimate that may differ from the final charge.
@@ -808,3 +808,7 @@ Kling Image 4.0 (`--image-model kling-image-4.0`) generates or edits one native 
 ### Director private preview
 
 With an enrolled Makaron API key and the private service address in `MAKARON_DIRECTOR_URL`, use `makaron director start --prompt "A red train pulls into a station" --open` to open the live player. Live shows default to 480p. Pass `--resolution 768p` for higher resolution. Inside the player, use text or the microphone to direct the next scene. From another terminal use `makaron director direct <id> "A dragon arrives"`, `status <id>`, and `stop <id>` under the same `makaron director` command. Once status reports `recorded: true`, use `makaron director export <id> --output show.mp4` (WebM when requested by the CLI). `makaron director --help` lists opening image, format and composition options.
+
+### Seed Audio 1.5
+
+Narration, dialogue, speech-led mixes, sung lyrics and same-speaker audio translation default to Seed Audio 1.5. Pure effects use 1.0 and instrumental background music uses the existing Suno route. In chat, supply the spoken lines. The unversioned Seed Audio ID follows the requested audio kind when starting a new generation. For hosted MCP use `makaron_create_audio` with `model: "evolink-seed-audio-1.5"` and `kind: "voiceover"`, `"dialogue"`, `"mixed"`, `"translation"` or `"music"` with `instrumental: false` for lyrics. Supply up to six ordered voices or one still and a target up to 360 seconds. The production master defaults to 48 kHz WAV. A stable `request_id` allows recovery with `makaron_get_audio_status`; include the same `project_id` when saving in a project.

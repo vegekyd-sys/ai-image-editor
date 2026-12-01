@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { authenticateRequest } from '@/lib/api-auth'
+import { getSeed15 } from '@/lib/seed-audio15-jobs'
 import { createClient } from '@/lib/supabase/server'
 import { createAudio } from '@/lib/skills/create-audio'
 import { requireCredits } from '@/lib/billing/credits'
 import { deductAudioCredits, quoteAudioGeneration } from '@/lib/billing/audio'
-import { getAudioModelCapability, resolveAudioRoute } from '@/lib/audio-model-capabilities'
+import { SEED_AUDIO_15_MODEL_ID, getAudioModelCapability, resolveAudioRoute } from '@/lib/audio-model-capabilities'
 
 // A 120-second output can take longer than 120 seconds to render and persist.
 export const maxDuration = 300
@@ -61,14 +63,16 @@ export async function POST(req: NextRequest) {
       imageReferenceCount: Array.isArray(images) ? images.length : 0,
     })
     if ('error' in route) return NextResponse.json({ error: route.error }, { status: 400 })
-    const { credits: estimatedCredits } = await quoteAudioGeneration({
-      provider: getAudioModelCapability(route.modelId).provider,
-      durationSeconds: durationSeconds ?? duration_seconds ?? 20,
-    })
-    const creditCheck = await requireCredits(user.id, estimatedCredits || 10)
-    if (!creditCheck.ok) return creditCheck.response
-
+    if (route.modelId !== SEED_AUDIO_15_MODEL_ID) {
+      const { credits: estimatedCredits } = await quoteAudioGeneration({
+        provider: getAudioModelCapability(route.modelId).provider,
+        durationSeconds: durationSeconds ?? duration_seconds ?? 20,
+      })
+      const creditCheck = await requireCredits(user.id, estimatedCredits || 10)
+      if (!creditCheck.ok) return creditCheck.response
+    }
     const result = await createAudio({
+      requestId: body.requestId ?? body.request_id,
       prompt,
       kind,
       instrumental,
@@ -92,7 +96,7 @@ export async function POST(req: NextRequest) {
     })
 
     if (!result.success) {
-      return NextResponse.json({ error: result.message }, { status: 500 })
+      return NextResponse.json({ error: result.message, requestId: result.requestId, taskId: result.taskId, status: result.status }, { status: result.status === 'processing' || result.status === 'submitting' ? 202 : 500 })
     }
 
     if (result.billing) {
@@ -105,5 +109,17 @@ export async function POST(req: NextRequest) {
     const msg = e instanceof Error ? e.message : String(e)
     console.error('[/api/audio POST]', msg)
     return NextResponse.json({ error: msg }, { status: 500 })
+  }
+}
+
+export async function GET(req: NextRequest) {
+  const auth = await authenticateRequest(req)
+  if ('error' in auth) return auth.error
+  const params = req.nextUrl.searchParams
+  try {
+    const job = await getSeed15({ userId: auth.auth.userId, projectId: params.get('project_id') ?? undefined }, params.get('request_id') ?? '')
+    return NextResponse.json(job)
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Invalid audio request.' }, { status: 400 })
   }
 }
