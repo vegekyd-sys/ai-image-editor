@@ -252,6 +252,35 @@ describe('local-first workspace runtime', () => {
     }
   })
 
+  it.each([
+    ['returned output', 'return { type: "video", path: output };'],
+    ['saveOutput', 'await saveOutput(output);'],
+    ['saveToWorkspace', 'await saveToWorkspace("project-1/media/empty.mp4", Buffer.alloc(0));'],
+  ])('rejects a 0-byte MP4 from %s before uploading', async (_path, submit) => {
+    const supabase = createFakeSupabase()
+
+    const result = await runNodeMediaCode({
+      code: `
+        const fs = require('fs');
+        const path = require('path');
+        const output = path.join(outputDir, 'empty.mp4');
+        fs.writeFileSync(output, Buffer.alloc(0));
+        ${submit}
+      `,
+      mediaItems: [],
+      projectId: 'project-1',
+      userId: 'user-1',
+      supabase,
+    })
+
+    expect(result).toMatchObject({
+      type: 'error',
+      content: expect.stringContaining('0-byte video'),
+      outputs: [],
+    })
+    expect(supabase.uploads).toHaveLength(0)
+  })
+
   it('resolves workspace_paths into local inputFiles for node media code', async () => {
     const cacheDir = await mkdtemp(join(tmpdir(), 'makaron-workspace-runtime-test-'))
     const previousCacheDir = process.env.MAKARON_WORKSPACE_CACHE_DIR
