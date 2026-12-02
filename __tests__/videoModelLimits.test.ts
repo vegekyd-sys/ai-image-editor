@@ -291,7 +291,7 @@ describe('video model reference limits', () => {
         images: [],
         videoUrls: [videoUrl],
         audioUrls: [audioUrl],
-        referenceVideoMetas: [{ width: 1080, height: 1920, duration: 18, fileSizeBytes: 1_000_000 }],
+        referenceVideoMetas: [{ width: 1080, height: 1920, fileSizeBytes: 1_000_000 }],
         duration: 18,
         videoModel: 'sync-lipsync-v3',
       })
