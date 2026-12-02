@@ -4,6 +4,7 @@ import { isNativePhotoLibrarySaveAvailable, saveBlobToNativePhotoLibrary, saveUr
 import { snapFromTimeline } from './timeline-utils';
 import { requiresAuthenticatedVideoProxy, resolveNativeVideoPlaybackUrl } from '@/lib/video-playback-url';
 import { getOptimizedUrl, normalizeDomain } from '@/lib/supabase/storage';
+import { getSceneImageDownloadUrl } from '@/lib/scene-image';
 import { downloadBlob, fetchMediaBlob, isMobileMediaBrowser, managedDownloadUrl, startFileDownload, type MediaWarmup, type TransferProgress } from './media-transfer';
 
 export async function checkMediaDownload(): Promise<boolean> {
@@ -135,6 +136,7 @@ async function loadDownloadAsset(params: DownloadAssetParams, warmup?: MediaWarm
     }
   }
   if (!source) throw new Error('Image unavailable');
+  source = getSceneImageDownloadUrl(source) ?? source;
   const blob = await fetchMediaBlob(source, 'image', params.onTransfer, warmup);
   const slug = (projectTitle || 'edit').toLowerCase().replace(/[^a-z0-9一-鿿]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
   const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : blob.type === 'image/gif' ? 'gif' : blob.type === 'image/svg+xml' ? 'svg' : 'jpg';

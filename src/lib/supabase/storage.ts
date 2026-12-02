@@ -1,4 +1,5 @@
 import { SupabaseClient } from '@supabase/supabase-js'
+import { getSceneImagePreviewUrl } from '@/lib/scene-image'
 
 const BUCKET = 'images'
 const LEGACY_HOST = 'https://sdyrtztrjgmmpnirswxt.supabase.co'
@@ -123,6 +124,8 @@ export function getPublicUrl(supabase: SupabaseClient, path: string): string {
  *  Workspace media can exceed 2000px. Supabase's default cover mode crops a
  *  width-only transform instead of scaling the whole image, so request contain. */
 export function getOptimizedUrl(url: string, quality = 95): string {
+  const scenePreview = getSceneImagePreviewUrl(url, 'canvas')
+  if (scenePreview) return scenePreview
   if (!url || /\.(gif|svg)(?:[?#]|$)/i.test(url) || !url.includes('/storage/v1/object/public/')) return url
   // Local Supabase Storage does not expose the hosted /render/image route.
   // E2E must render the original object instead of a guaranteed 404.
@@ -233,6 +236,8 @@ export async function uploadAudio(
 }
 
 export function getThumbnailUrl(url: string, width = 200, quality = 60, height?: number, resize: 'cover' | 'contain' = 'cover'): string {
+  const scenePreview = getSceneImagePreviewUrl(url, width <= 600 ? 'thumb' : 'canvas')
+  if (scenePreview) return scenePreview
   if (!url || /\.(gif|svg)(?:[?#]|$)/i.test(url) || !url.includes('/storage/v1/object/public/')) return url
   if (!supportsSupabaseImageTransforms(url)) return normalizeDomain(url)
   const base = normalizeDomain(url).split('?')[0].replace(
@@ -245,6 +250,8 @@ export function getThumbnailUrl(url: string, width = 200, quality = 60, height?:
 }
 
 export function getOriginFormatThumbnailUrl(url: string, width = 200, quality = 60, height?: number, resize: 'cover' | 'contain' = 'cover'): string {
+  const scenePreview = getSceneImagePreviewUrl(url, width <= 600 ? 'thumb' : 'canvas')
+  if (scenePreview) return scenePreview
   if (!url || /\.(gif|svg)(?:[?#]|$)/i.test(url) || !url.includes('/storage/v1/object/public/')) return url
   if (!supportsSupabaseImageTransforms(url)) return normalizeDomain(url)
   const base = normalizeDomain(url).split('?')[0].replace(

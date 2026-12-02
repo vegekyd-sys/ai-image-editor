@@ -56,6 +56,7 @@ import { containRect, coverRect } from '@/lib/image/geometry';
 import { extractPhotoMetadata, enrichMetadataLocation } from '@/lib/image/metadata';
 import { getPromptLanguage, getTranslationVariants, useLocale } from '@/lib/i18n';
 import { getThumbnailUrl, getOptimizedUrl } from '@/lib/supabase/storage';
+import { getSceneImagePreviewUrl } from '@/lib/scene-image';
 import { AZIMUTH_MAP, ELEVATION_MAP, DISTANCE_MAP, AZIMUTH_STEPS, ELEVATION_STEPS, DISTANCE_STEPS, snapToNearest, type CameraState } from '@/lib/camera-utils';
 import { readNativeJSONCache, writeNativeJSONCache } from '@/lib/native-app-cache';
 import { getDefaultVideoModelId, isFastVideoRenderModel, normalizeVideoResolution } from '@/lib/video-model-capabilities';
@@ -3207,7 +3208,8 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
     const snapIdx = snapshots.findIndex(s => snapshotId ? s.id === snapshotId : s.messageId === messageId);
     if (snapIdx < 0) return;
     const snap = snapshots[snapIdx];
-    const src = imgSrc || snap?.image || snap?.imageUrl || '';
+    const source = imgSrc || snap?.image || snap?.imageUrl || '';
+    const src = getSceneImagePreviewUrl(source, 'canvas') ?? source;
     setViewIndex(timelineFromSnap(snapIdx, draftParentIndex));
 
     if (isDesktop) {
