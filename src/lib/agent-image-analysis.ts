@@ -1,3 +1,5 @@
+import type { PhotoMetadata } from '@/types';
+
 export interface ImageAnalysisRuntimeSpec {
   supportsImageInput: boolean;
   provider: string;
@@ -7,7 +9,9 @@ export interface NativeVisionImageInput {
   source: string;
   /** One-based Timeline Media Index. Omit for transient images such as annotations. */
   mediaIndex?: number;
-  /** Internal request-scoped marker; do not repeat a failed CDN prefetch. */
+  /** A saved external import whose current image still points at the original URL. */
+  importedExternalOriginal?: true;
+  /** Internal request-scoped marker; do not repeat a failed prefetch. */
   transportPrepared?: true;
 }
 
@@ -16,6 +20,7 @@ export interface NativeVisionSnapshot {
   image_url?: string;
   type?: string;
   design_path?: string;
+  metadata?: Pick<PhotoMetadata, 'externalImageSourceUrl'> | null;
 }
 
 /** Resolve whether analyze_image stays in the selected Agent or needs a vision fallback. */
@@ -68,7 +73,13 @@ export function selectNativeVisionImages(
     seen.add(mediaIndex);
     const snapshot = snapshots[mediaIndex - 1];
     if (snapshot.type === 'video' || snapshot.design_path || !isUsableVisionSource(snapshot.image_url)) continue;
-    selected.push({ source: snapshot.image_url, mediaIndex });
+    const importedExternalOriginal = snapshot.image_url.startsWith('https://')
+      && snapshot.image_url === snapshot.metadata?.externalImageSourceUrl;
+    selected.push({
+      source: snapshot.image_url,
+      mediaIndex,
+      ...(importedExternalOriginal ? { importedExternalOriginal: true } : {}),
+    });
   }
   return selected;
 }

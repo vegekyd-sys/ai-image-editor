@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import type { NativeVisionImageInput } from './agent-image-analysis';
 
 import { convertIcoToPng, isIcoImage, isIcoMime, MAX_ICO_BYTES, normalizeInlineIcon } from './ico-image';
@@ -20,13 +21,13 @@ function isOwnedImage(source: string): boolean {
 }
 
 /**
- * Inline owned originals for DeepSeek. Normalize legacy ICO snapshots in memory,
+ * Inline owned and previously imported originals for DeepSeek. Normalize legacy ICO snapshots in memory,
  * scoped to this turn, without reimporting or updating the user's timeline.
  */
 export async function prepareAgentImageTransport(
   images: NativeVisionImageInput[],
   abortSignal?: AbortSignal,
-  inlineOwnedOriginals = true,
+  inlineOriginals = true,
 ): Promise<NativeVisionImageInput[]> {
   const pending = new Map<string, Promise<string>>();
   let batchBytes = 0;
@@ -38,7 +39,8 @@ export async function prepareAgentImageTransport(
     if (!inlineIcon) {
       try { icoUrl = /\.ico$/i.test(new URL(image.source).pathname); } catch { /* not a URL */ }
     }
-    if (!inlineIcon && !icoUrl && !(owned && inlineOwnedOriginals)) return image;
+    const imported = inlineOriginals && image.importedExternalOriginal === true;
+    if (!inlineIcon && !icoUrl && !(inlineOriginals && owned) && !imported) return image;
     let prepared = pending.get(image.source);
     if (!prepared && pending.size < MAX_IMAGES) {
       prepared = (async () => {
@@ -54,8 +56,26 @@ export async function prepareAgentImageTransport(
             return `data:image/png;base64,${png.toString('base64')}`;
           }
           const timeout = AbortSignal.timeout(2_000);
+          const signal = abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout;
+          if (imported && !owned) {
+            const limit = Math.min(MAX_IMAGE_BYTES, MAX_BATCH_BYTES - batchBytes);
+            if (limit <= 0) return image.source;
+            // Reuse the bounded reader that validates DNS on the socket and refuses redirects.
+            const bytes = await readProviderImage(image.source, limit, { signal });
+            if (batchBytes + bytes.length > MAX_BATCH_BYTES) return image.source;
+            batchBytes += bytes.length;
+            if (isIcoImage(bytes)) {
+              const png = await convertIcoToPng(bytes);
+              return `data:image/png;base64,${png.toString('base64')}`;
+            }
+            const { format } = await sharp(bytes, { limitInputPixels: 64_000_000 }).metadata();
+            if (format === 'jpeg' || format === 'png' || format === 'webp' || format === 'gif') {
+              return `data:image/${format};base64,${bytes.toString('base64')}`;
+            }
+            return image.source;
+          }
           const response = await fetch(image.source, {
-            signal: abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout,
+            signal,
             redirect: 'error',
           });
           const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
