@@ -529,7 +529,8 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
       finalPrompt = script;
     }
 
-    if (hasAudioReference && !isMagi2) {
+    // Sync takes an explicit replacement track and does not send the script to fal.
+    if (hasAudioReference && !isMagi2 && route.provider !== 'fal-sync') {
       const audioMarkers = findAudioMarkers(script);
       const missing = (audioUrls || [])
         .map((_, index) => index + 1)

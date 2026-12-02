@@ -280,6 +280,28 @@ describe('video model reference limits', () => {
     expect(result.message).toContain('exactly one reference audio')
   })
 
+  it('submits explicit Sync Lipsync inputs without an audio marker in the script', async () => {
+    const videoUrl = 'https://example.com/source.mp4'
+    const audioUrl = 'https://example.com/replacement.mp3'
+    const adapter = await import('@/lib/sync-lipsync')
+    const submit = vi.spyOn(adapter, 'createSyncLipsyncTask').mockResolvedValue('sync3-accepted')
+    try {
+      const result = await createVideo({
+        script: 'Match the mouth movements to the replacement narration',
+        images: [],
+        videoUrls: [videoUrl],
+        audioUrls: [audioUrl],
+        referenceVideoMetas: [{ width: 1080, height: 1920, duration: 18, fileSizeBytes: 1_000_000 }],
+        duration: 18,
+        videoModel: 'sync-lipsync-v3',
+      })
+      expect(result).toMatchObject({ success: true, taskId: 'sync3-accepted' })
+      expect(submit).toHaveBeenCalledExactlyOnceWith({ videoUrl, audioUrl })
+    } finally {
+      submit.mockRestore()
+    }
+  })
+
   it('accepts normal tail-frame metadata on a 30 second Seedance 2.5 edit', () => {
     const editRequest = {
       model: 'seedance-2.5',
