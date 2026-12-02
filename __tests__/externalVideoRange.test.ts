@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rotatedMp4 } from './helpers/rotatedMp4Fixture';
+import { prepareExternalImage } from '@/lib/external-image';
+vi.mock('@/lib/external-image', () => ({ prepareExternalImage: vi.fn() }));
+const storedImageUrl = 'https://cdn.makaron.app/storage/v1/object/public/images/test/photo.jpg';
+beforeEach(() => { vi.mocked(prepareExternalImage).mockResolvedValue(storedImageUrl); });
 beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(rotatedMp4())))));
 afterEach(() => vi.unstubAllGlobals());
 import { detectExternalMediaType, publishExternalVideoRanges } from '@/lib/external-video-range';
@@ -156,14 +160,14 @@ describe('external Media List publishing', () => {
       mediaIndex: 1,
       ref: '<<<media_1>>>',
       type: 'image',
-      url: 'https://scenes-ai.com/v1/assets/photo/media',
+      url: storedImageUrl,
       description: 'AFF Tokyo product photo',
       created: true,
     });
     expect(published.sourceRange).toBeUndefined();
     expect(supabase.inserted[0]).toMatchObject({
       project_id: 'project-1',
-      image_url: 'https://scenes-ai.com/v1/assets/photo/media',
+      image_url: storedImageUrl,
       description: 'AFF Tokyo product photo',
     });
     expect(supabase.inserted[0]).not.toHaveProperty('type');
@@ -191,7 +195,7 @@ describe('external Media List publishing', () => {
 
     expect(published.type).toBe('image');
     expect(published.sourceRange).toBeUndefined();
-    expect(supabase.inserted[0].image_url).toBe('https://scenes-ai.com/v1/assets/extensionless/media');
+    expect(supabase.inserted[0].image_url).toBe(storedImageUrl);
   });
 
   it('uses response MIME before file bytes', async () => {

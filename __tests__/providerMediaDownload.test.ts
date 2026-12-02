@@ -72,3 +72,27 @@ it.each(['bytes 0-3/5', 'bytes 1-4/5', ''])('rejects a truly partial 206 (%s)', 
   await vi.advanceTimersByTimeAsync(1);
   await assertion;
 });
+
+it('follows a public-domain redirect only for external imports', async () => {
+  const source = 'https://media.example.com/photo';
+  respondOnce(307, { location: 'https://cdn.example.com/photo?capability=fixture' });
+  respondOnce(200, {});
+  const result = readProviderImage(source, 100, { externalImport: true });
+  await vi.advanceTimersByTimeAsync(10);
+  expect((await result).toString()).toBe('video');
+  expect(network.get.mock.calls.map(([url]) => String(url))).toEqual([source, 'https://cdn.example.com/photo?capability=fixture']);
+
+  respondOnce(307, { location: 'https://cdn.example.com/photo' });
+  const failure = expect(readProviderImage(source, 100)).rejects.toThrow('unavailable');
+  await vi.advanceTimersByTimeAsync(10);
+  await failure;
+  expect(network.get).toHaveBeenCalledTimes(3);
+});
+
+it('validates the destination before opening a redirected connection', async () => {
+  respondOnce(307, { location: 'https://127.0.0.1/photo' });
+  const failure = expect(readProviderImage('https://media.example.com/photo', 100, { externalImport: true })).rejects.toThrow('Not a public');
+  await vi.advanceTimersByTimeAsync(10);
+  await failure;
+  expect(network.get).toHaveBeenCalledTimes(1);
+});

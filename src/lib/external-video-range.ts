@@ -141,20 +141,31 @@ export async function publishExternalVideoRanges(options: {
     dimensions.set(url, await probeVideoDimensionsFromUrl(url, options.fetchImpl));
   }));
 
+  // Prepare a few images at a time before publishing any rows. Persist rows in
+  // input order so concurrent downloads cannot change existing Media List indices.
+  const imageUrls = new Map<string, string>();
+  const imageSources = [...new Set(normalized.filter(item => item.type === 'image').map(item => item.source_url))];
+  for (let start = 0; start < imageSources.length; start += 3) {
+    await Promise.all(imageSources.slice(start, start + 3).map(async sourceUrl => {
+      const existing = existingImagesByUrl.get(sourceUrl);
+      const imageUrl = existing && existing.url !== sourceUrl
+        ? existing.url
+        : await prepareExternalImage({
+          sourceUrl,
+          userId: options.userId,
+          projectId: options.projectId,
+          supabase: options.supabase,
+        });
+      imageUrls.set(sourceUrl, imageUrl);
+    }));
+  }
+
   const snapshotIds: Array<{ id: string; type: ExternalMediaType; range?: VideoSourceRange; url: string; description: string; created: boolean }> = [];
   for (const item of normalized) {
     if (item.type === 'image') {
       const label = item.description || 'External image';
       const existing = existingImagesByUrl.get(item.source_url);
-      const imageUrl = existing && existing.url !== item.source_url
-        ? existing.url
-        : await prepareExternalImage({
-          sourceUrl: item.source_url,
-          userId: options.userId,
-          projectId: options.projectId,
-          supabase: options.supabase,
-          fetchImpl: options.fetchImpl,
-        });
+      const imageUrl = imageUrls.get(item.source_url)!;
       if (existing) {
         if (existing.description !== label || existing.url !== imageUrl) {
           const { error: refreshError } = await options.supabase
@@ -183,7 +194,7 @@ export async function publishExternalVideoRanges(options: {
         description: label,
       });
       if (insertError) throw new Error(`External image publish failed: ${insertError.message}`);
-      existingImagesByUrl.set(item.source_url, { id: snapshotId, url: imageUrl, description: label });
+      existingImagesByUrl.set(item.source_url, { id: snapshotId, url: imageUrl, description: label, metadata: { externalImageSourceUrl: item.source_url } });
       snapshotIds.push({ id: snapshotId, type: 'image', url: imageUrl, description: label, created: true });
       continue;
     }
