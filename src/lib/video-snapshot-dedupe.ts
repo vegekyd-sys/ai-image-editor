@@ -1,7 +1,10 @@
 import type { Snapshot } from '@/types';
+import { sourceRangeFromVideoMeta, sourceRangeIdentity } from '@/lib/media-source-range';
 
 function videoIdentity(snapshot: Snapshot): string | null {
   if (snapshot.type !== 'video') return null;
+  const sourceRange = sourceRangeFromVideoMeta(snapshot.videoMeta);
+  if (sourceRange) return `range:${sourceRangeIdentity(sourceRange)}`;
   const taskId = snapshot.videoMeta?.taskId;
   const videoUrl = snapshot.videoMeta?.videoUrl;
   if (videoUrl) return `url:${videoUrl.split('#')[0].split('?')[0]}`;
