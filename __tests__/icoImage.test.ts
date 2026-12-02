@@ -37,19 +37,19 @@ describe('ICO reference images', () => {
     expect(await normalizeInlineIcon(`data:image/jpeg;base64,${icon.toString('base64')}`)).toBe(`data:image/png;base64,${(await png()).toString('base64')}`);
   });
 
-  it('detects an extensionless import by bytes and saves verified complete 206 input as PNG', async () => {
+  it('detects an extensionless ICO by bytes and stores the PNG', async () => {
     const upload = vi.fn(async () => ({ error: null }));
     const stored = 'https://cdn.makaron.app/stored.png';
     const supabase = { storage: { from: () => ({ upload, getPublicUrl: () => ({ data: { publicUrl: stored } }) }) } };
-    const fetchImpl = vi.fn()
-      .mockResolvedValueOnce(new Response(icon.subarray(0, 4096), { status: 206 }))
-      .mockResolvedValueOnce(new Response(icon, { status: 206, headers: { 'content-range': `bytes 0-${icon.length - 1}/${icon.length}` } }));
-    const options = { sourceUrl: 'https://example.test/icon', userId: 'u', projectId: 'p', supabase: supabase as never, fetchImpl };
-    expect(await prepareExternalImage(options)).toBe(stored);
-    expect(upload).toHaveBeenCalledWith(expect.stringMatching(/^u\/p\/imports\/[a-f0-9]+\.png$/), await png(), { contentType: 'image/png', upsert: true });
-    fetchImpl.mockResolvedValueOnce(new Response(icon.subarray(0, 4096))).mockResolvedValueOnce(new Response(icon.subarray(0, 4096), { status: 206 }));
-    await expect(prepareExternalImage(options)).rejects.toThrow('complete ICO');
-    expect(upload).toHaveBeenCalledTimes(1);
+    const download = vi.spyOn(reader, 'readProviderImage').mockResolvedValue(icon);
+    try {
+      const options = { sourceUrl: 'https://example.test/icon', userId: 'u', projectId: 'p', supabase: supabase as never };
+      expect(await prepareExternalImage(options)).toBe(stored);
+      expect(download).toHaveBeenCalledWith(options.sourceUrl, 30 * 1024 * 1024, { externalImport: true });
+      expect(upload).toHaveBeenCalledWith(expect.stringMatching(/^u\/p\/imports\/[a-f0-9]+\.png$/), await png(), { contentType: 'image/png', upsert: true });
+    } finally {
+      download.mockRestore();
+    }
   });
 
   it('presents a saved ICO snapshot to the model as PNG beside the original instruction', async () => {
