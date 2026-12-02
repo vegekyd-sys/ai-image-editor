@@ -356,7 +356,8 @@ export default function ProjectEditorContainer({
     const controller = new AbortController()
     const timeout = window.setTimeout(() => {
       controller.abort()
-      setEntryError(true)
+      setInitialMessages(prev => prev ?? [])
+      if (!opening) setEntryError(true)
     }, 20_000)
     // React Flight may stream a thenable whose .then() does not return a chain.
     void Promise.resolve(openingLayers).then(entry => {
@@ -380,7 +381,6 @@ export default function ProjectEditorContainer({
         setInitialSnapshots(prev => prev?.map(s => s.id === entry.snapshotId && s.designPath === entry.designPath && !s.design
           ? { ...s, design: entry.design } : s) ?? prev)
       }
-      clearTimeout(timeout)
       setEntryError(false)
     }).catch(() => {})
     const pageT0 = performance.now()
@@ -484,6 +484,7 @@ export default function ProjectEditorContainer({
       if (cancelled) return
       console.error('Failed to load project:', err)
       clearTimeout(timeout)
+      setInitialMessages(prev => prev ?? [])
       if (!opening) setEntryError(true)
     })
 

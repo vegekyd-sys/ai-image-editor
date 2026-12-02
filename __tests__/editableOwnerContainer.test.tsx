@@ -60,6 +60,7 @@ describe('layer project opening', () => {
     render(<ProjectEditorContainer projectId="private" openingLayers={streamed as unknown as typeof entry} />);
     await waitFor(() => expect(state.lastProps?.initialSnapshots[0].design).toBe(design));
     expect(state.lastProps.readOnly).toBe(false);
+    expect(state.lastProps.historyLoading).toBe(false);
   });
   it('withholds the private seed from another account and permits a fresh load on retry', async () => {
     state.failHistory = true; state.user = { id: 'viewer' };
