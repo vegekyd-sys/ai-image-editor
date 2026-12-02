@@ -120,6 +120,7 @@ async function resolveDesignImageUrls(
 }
 
 const INTERACTIVE_FONT_WAIT_MS = 500;
+const INTERACTIVE_FONT_DEADLINE_MS = 4_000;
 const browserFontManifestCache = new Map<string, Promise<RemotionFontCatalogManifest>>();
 
 export interface BrowserRemotionFontTiming {
@@ -205,7 +206,7 @@ async function compileBrowserDesign(
   if (isRasterLayerizeDesign(design) || layerizeUsesOriginalGlyphs(design)) {
     return evaluateBrowserDesign(code, source === 'player' ? 'preview' : 'render');
   }
-  const manifest = await resolveBrowserFontManifest(design, code, props);
+  const manifest = await resolveBrowserFontManifest(design, design.code, props);
   const { prepared, timing } = await prepareAndLoadRemotionFontsWithTiming({
     code,
     props,
@@ -441,10 +442,15 @@ export default function RemotionRenderer({
   useEffect(() => {
     let cancelled = false;
     const blobUrls: string[] = [];
+    let fontWaitTimeout: ReturnType<typeof setTimeout> | undefined;
     compileLoadingRef.current = true;
     notifyLoading();
     (async () => {
       try {
+        const fontDeadline = Date.now() + INTERACTIVE_FONT_DEADLINE_MS;
+        if (!rasterLayers && !layerizeUsesOriginalGlyphs(design)) {
+          void resolveBrowserFontManifest(design, design.code, designPropsRef.current).catch(() => {});
+        }
         // PreviewVideo owns the direct -> proxy -> direct-retry recovery cycle.
         // Rewriting the authored URL here would start permanently on the proxy
         // and prevent both browser-cache reuse and the direct recovery path.
@@ -494,20 +500,22 @@ export default function RemotionRenderer({
             reportPreviewFailureRef.current('font-load', fontResult.error, { recovered: true });
             fontsSettled = true;
           } else {
-            void fontCompile.then(result => {
-              if (cancelled) return;
-              if (result.error && isRecoverableRemotionPreviewError(result.error)) {
-                reportPreviewFailureRef.current('font-load', result.error, { recovered: true });
-              }
-              // Keep the mounted Player/media nodes, but do not present the
-              // interactive preview as ready until the same pinned FontFace
-              // resources used by server/Lambda export have settled. The
-              // deferred component already references those versioned family
-              // names, so registering the faces reflows it in place without
-              // resetting playback.
+            const finishFontWait = () => {
               compileLoadingRef.current = false;
               fontBarrier.release();
               notifyLoading();
+            };
+            // Ordinary compositions can play with the bundled font stacks
+            // after a bounded wait. Late font registration reflows the live
+            // Player. Matched raster layers keep their pinned-font barrier.
+            if (!fontRenderKey) fontWaitTimeout = setTimeout(finishFontWait, Math.max(0, fontDeadline - Date.now()));
+            void fontCompile.then(result => {
+              if (cancelled) return;
+              clearTimeout(fontWaitTimeout);
+              if (result.error && isRecoverableRemotionPreviewError(result.error)) {
+                reportPreviewFailureRef.current('font-load', result.error, { recovered: true });
+              }
+              finishFontWait();
             });
           }
         }
@@ -527,11 +535,12 @@ export default function RemotionRenderer({
     })();
     return () => {
       cancelled = true;
+      clearTimeout(fontWaitTimeout);
       fontBarrier.release();
       blobUrls.forEach(url => URL.revokeObjectURL(url));
     };
 
-  }, [design.code, design.fontSubstitutions, retryToken, notifyLoading, fontBarrier, rasterLayers]);
+  }, [design.code, design.fontSubstitutions, retryToken, notifyLoading, fontBarrier, fontRenderKey, rasterLayers]);
 
   // Editable text/media/transform changes should update Player input props
   // without recompiling the composition, fonts, and code.

@@ -47,17 +47,24 @@ export function playerLayerSources(design: DesignPayload): Map<string, string> |
 }
 
 const openingImages = new Map<string, Promise<Blob>>();
+const downloads = new Map<string, Promise<Blob>>();
 
-export async function fetchPreviewImageBlob(url: string): Promise<Blob> {
-  const opening = openingImages.get(url);
-  if (opening) return opening;
-  const response = await fetch(url, { signal: AbortSignal.timeout(url.includes('/layerize/') ? 20_000 : 12_000) });
-  if (!response.ok) throw new Error(`Image fetch failed: ${response.status}`);
-  const contentType = response.headers.get('content-type') || '';
-  if (!contentType.toLowerCase().startsWith('image/')) {
-    throw new Error(`Image fetch returned ${contentType || 'an unknown content type'}`);
-  }
-  return response.blob();
+export function fetchPreviewImageBlob(url: string): Promise<Blob> {
+  const existing = openingImages.get(url) ?? downloads.get(url);
+  if (existing) return existing;
+  const request = (async () => {
+    const response = await fetch(url, { signal: AbortSignal.timeout(url.includes('/layerize/') ? 20_000 : 12_000) });
+    if (!response.ok) throw new Error(`Image fetch failed: ${response.status}`);
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.toLowerCase().startsWith('image/')) {
+      throw new Error(`Image fetch returned ${contentType || 'an unknown content type'}`);
+    }
+    return response.blob();
+  })();
+  downloads.set(url, request);
+  const release = () => { downloads.delete(url); };
+  void request.then(release, release);
+  return request;
 }
 
 // Share the actual download with the Player, even when the HTTP cache is cold.
