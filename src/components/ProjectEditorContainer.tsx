@@ -1,5 +1,6 @@
 'use client'
 
+import { hasCompleteRasterLayerManifest } from '@/lib/layerize-design'
 import { dedupeEditorMessages, videoCompletionMessageId } from '@/lib/editor/message-dedupe';
 import { preloadLayerImages } from '@/lib/editor/layer-preview'
 import type { OpeningLayerProject } from '@/lib/editor/project-snapshot'
@@ -165,7 +166,9 @@ export default function ProjectEditorContainer({
 
   const [initialSnapshots, setInitialSnapshots] = useState<Snapshot[] | null>(() => {
     const sync = getCachedProjectDataSync(projectId)
-    return sync ? dedupeVideoSnapshots(sync.snapshots as Snapshot[]) : null
+    const snapshots = sync?.snapshots as Snapshot[] | undefined
+    if (!snapshots || (initialSnapshotId && !snapshots.some(snapshot => snapshot.id === initialSnapshotId))) return null
+    return dedupeVideoSnapshots(snapshots)
   })
   const [initialMessages, setInitialMessages] = useState<Message[] | null>(() => {
     const sync = getCachedProjectDataSync(projectId)
@@ -322,7 +325,8 @@ export default function ProjectEditorContainer({
     let cancelled = false
     getCachedProjectData(projectId).then(async (cached) => {
       if (!cached || cancelled || shownRef.current) return
-      if ((cached.snapshots as Snapshot[]).length === 0) return
+      if ((cached.snapshots as Snapshot[]).length === 0
+        || (initialSnapshotId && !(cached.snapshots as Snapshot[]).some(snapshot => snapshot.id === initialSnapshotId))) return
       const patched = await patchFromImageCache(cached.snapshots as Snapshot[])
       if (cancelled || shownRef.current) return
       shownRef.current = true
@@ -333,7 +337,7 @@ export default function ProjectEditorContainer({
     })
     return () => { cancelled = true }
 
-  }, [projectId, isInlineActive, isNewProject])
+  }, [projectId, isInlineActive, isNewProject, initialSnapshotId])
 
   const userId = user?.id
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -352,14 +356,15 @@ export default function ProjectEditorContainer({
     const controller = new AbortController()
     const timeout = window.setTimeout(() => {
       controller.abort()
-      setEntryError(true)
+      setInitialMessages(prev => prev ?? [])
+      if (!opening) setEntryError(true)
     }, 20_000)
     // React Flight may stream a thenable whose .then() does not return a chain.
     void Promise.resolve(openingLayers).then(entry => {
       if (cancelled || accessDenied || !entry || entry.projectId !== projectId ||
         (initialSnapshotId && initialSnapshotId !== entry.snapshotId) || (!entry.isPublic && entry.ownerId !== userId)) return
       opening = entry
-      preloadLayerImages(entry.design)
+      if (hasCompleteRasterLayerManifest(entry.design)) preloadLayerImages(entry.design)
       void import('@/components/RemotionRenderer').catch(() => {})
       void import('@/components/DesignOverlay').catch(() => {})
       setProjectOwnerId(entry.ownerId)
@@ -376,13 +381,16 @@ export default function ProjectEditorContainer({
         setInitialSnapshots(prev => prev?.map(s => s.id === entry.snapshotId && s.designPath === entry.designPath && !s.design
           ? { ...s, design: entry.design } : s) ?? prev)
       }
-      clearTimeout(timeout)
       setEntryError(false)
     }).catch(() => {})
     const pageT0 = performance.now()
     loadProject((snapshots, messages) => {
       if (cancelled) return
-      for (const snapshot of snapshots) hydratedSnapshots.set(snapshot.id, snapshot)
+      for (const snapshot of snapshots) {
+        const current = hydratedSnapshots.get(snapshot.id)
+        if (current?.design && current.designPath === snapshot.designPath && !snapshot.design) continue
+        hydratedSnapshots.set(snapshot.id, snapshot)
+      }
       const hydratedMessages = new Map(messages.map(m => [m.id, m]))
       setInitialSnapshots(prev => prev?.map(s => {
         const fresh = hydratedSnapshots.get(s.id)
@@ -458,7 +466,6 @@ export default function ProjectEditorContainer({
 
       console.log(`⏱️ [page] music/video restore done: ${(performance.now() - pageT0).toFixed(0)}ms`)
       const patched = await patchFromImageCache(restoredSnapshots)
-      console.log(`⏱️ [page] patchFromImageCache done: ${(performance.now() - pageT0).toFixed(0)}ms`)
       if (cancelled) return
       clearTimeout(timeout)
       setEntryError(false)
@@ -477,6 +484,7 @@ export default function ProjectEditorContainer({
       if (cancelled) return
       console.error('Failed to load project:', err)
       clearTimeout(timeout)
+      setInitialMessages(prev => prev ?? [])
       if (!opening) setEntryError(true)
     })
 
@@ -547,6 +555,7 @@ export default function ProjectEditorContainer({
         initialSnapshotId={initialSnapshotId}
         initialSnapshots={initialSnapshots ?? []}
         initialMessages={initialMessages ?? []}
+        historyLoading={initialMessages === null && !isNewProject && !entryError}
         pendingImages={!readOnly ? (pendingImages ?? undefined) : undefined}
         pendingVideos={!readOnly ? (pendingVideos ?? undefined) : undefined}
         pendingMetadata={!readOnly ? pendingMetadata : undefined}

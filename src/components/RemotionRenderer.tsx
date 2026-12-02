@@ -120,6 +120,7 @@ async function resolveDesignImageUrls(
 }
 
 const INTERACTIVE_FONT_WAIT_MS = 500;
+const INTERACTIVE_FONT_DEADLINE_MS = 4_000;
 const browserFontManifestCache = new Map<string, Promise<RemotionFontCatalogManifest>>();
 
 export interface BrowserRemotionFontTiming {
@@ -183,6 +184,19 @@ export async function warmLayerizeMatchedFonts(design: DesignPayload): Promise<v
   await prepareAndLoadRemotionFontsWithTiming({ code: design.code, props, manifest, substitutions: design.fontSubstitutions });
 }
 
+async function evaluateBrowserDesign(
+  code: string,
+  videoRuntime: 'preview' | 'render',
+): Promise<React.ComponentType<Record<string, unknown>>> {
+  const options = { editableTransformMode: 'proxy' as const, videoRuntime };
+  const component = evalRemotionJSX(code, options);
+  if (component) return component;
+  await preloadBabel();
+  const fallback = evalRemotionJSX(code, options);
+  if (!fallback) throw new Error('Failed to compile design code');
+  return fallback;
+}
+
 async function compileBrowserDesign(
   design: DesignPayload,
   code: string,
@@ -190,14 +204,9 @@ async function compileBrowserDesign(
   source: BrowserRemotionFontTiming['source'],
 ): Promise<React.ComponentType<Record<string, unknown>>> {
   if (isRasterLayerizeDesign(design) || layerizeUsesOriginalGlyphs(design)) {
-    const Component = evalRemotionJSX(code, {
-      editableTransformMode: 'proxy',
-      videoRuntime: source === 'player' ? 'preview' : 'render',
-    });
-    if (!Component) throw new Error('Failed to compile design code');
-    return Component;
+    return evaluateBrowserDesign(code, source === 'player' ? 'preview' : 'render');
   }
-  const manifest = await resolveBrowserFontManifest(design, code, props);
+  const manifest = await resolveBrowserFontManifest(design, design.code, props);
   const { prepared, timing } = await prepareAndLoadRemotionFontsWithTiming({
     code,
     props,
@@ -205,11 +214,7 @@ async function compileBrowserDesign(
     substitutions: design.fontSubstitutions,
   });
   recordBrowserFontTiming({ source, recordedAt: new Date().toISOString(), timing });
-  const Component = evalRemotionJSX(prepared.code, {
-    editableTransformMode: 'proxy',
-    videoRuntime: source === 'player' ? 'preview' : 'render',
-  });
-  if (!Component) throw new Error('Failed to compile design code');
+  const Component = await evaluateBrowserDesign(prepared.code, source === 'player' ? 'preview' : 'render');
 
   return wrapBrowserDesign(Component, prepared.defaultFontFamily);
 }
@@ -227,21 +232,17 @@ function wrapBrowserDesign(
   };
 }
 
-function compileBrowserDesignWithDeferredPinnedFonts(
+async function compileBrowserDesignWithDeferredPinnedFonts(
   design: DesignPayload,
   code: string,
   props: Record<string, unknown>,
-): React.ComponentType<Record<string, unknown>> {
+): Promise<React.ComponentType<Record<string, unknown>>> {
   const prepared = prepareRemotionFontCodeFromBundledCatalog({
     code,
     props,
     substitutions: design.fontSubstitutions,
   });
-  const Component = evalRemotionJSX(prepared.code, {
-    editableTransformMode: 'proxy',
-    videoRuntime: 'preview',
-  });
-  if (!Component) throw new Error('Failed to compile design code');
+  const Component = await evaluateBrowserDesign(prepared.code, 'preview');
   return wrapBrowserDesign(Component, prepared.defaultFontFamily);
 }
 
@@ -441,12 +442,15 @@ export default function RemotionRenderer({
   useEffect(() => {
     let cancelled = false;
     const blobUrls: string[] = [];
+    let fontWaitTimeout: ReturnType<typeof setTimeout> | undefined;
     compileLoadingRef.current = true;
     notifyLoading();
     (async () => {
       try {
-        // Generated image-only JSX uses the bundled Sucrase compiler.
-        if (!rasterLayers) await preloadBabel().catch(() => {});
+        const fontDeadline = Date.now() + INTERACTIVE_FONT_DEADLINE_MS;
+        if (!rasterLayers && !layerizeUsesOriginalGlyphs(design)) {
+          void resolveBrowserFontManifest(design, design.code, designPropsRef.current).catch(() => {});
+        }
         // PreviewVideo owns the direct -> proxy -> direct-retry recovery cycle.
         // Rewriting the authored URL here would start permanently on the proxy
         // and prevent both browser-cache reuse and the direct recovery path.
@@ -486,7 +490,7 @@ export default function RemotionRenderer({
           // Compile the same versioned family names immediately: generic
           // fallbacks render first, then the existing DOM reflows in place as
           // FontFace entries arrive. The Player and media nodes stay mounted.
-          comp = compileBrowserDesignWithDeferredPinnedFonts(
+          comp = await compileBrowserDesignWithDeferredPinnedFonts(
             design,
             resolvedCode,
             designPropsRef.current,
@@ -496,20 +500,22 @@ export default function RemotionRenderer({
             reportPreviewFailureRef.current('font-load', fontResult.error, { recovered: true });
             fontsSettled = true;
           } else {
-            void fontCompile.then(result => {
-              if (cancelled) return;
-              if (result.error && isRecoverableRemotionPreviewError(result.error)) {
-                reportPreviewFailureRef.current('font-load', result.error, { recovered: true });
-              }
-              // Keep the mounted Player/media nodes, but do not present the
-              // interactive preview as ready until the same pinned FontFace
-              // resources used by server/Lambda export have settled. The
-              // deferred component already references those versioned family
-              // names, so registering the faces reflows it in place without
-              // resetting playback.
+            const finishFontWait = () => {
               compileLoadingRef.current = false;
               fontBarrier.release();
               notifyLoading();
+            };
+            // Ordinary compositions can play with the bundled font stacks
+            // after a bounded wait. Late font registration reflows the live
+            // Player. Matched raster layers keep their pinned-font barrier.
+            if (!fontRenderKey) fontWaitTimeout = setTimeout(finishFontWait, Math.max(0, fontDeadline - Date.now()));
+            void fontCompile.then(result => {
+              if (cancelled) return;
+              clearTimeout(fontWaitTimeout);
+              if (result.error && isRecoverableRemotionPreviewError(result.error)) {
+                reportPreviewFailureRef.current('font-load', result.error, { recovered: true });
+              }
+              finishFontWait();
             });
           }
         }
@@ -529,11 +535,12 @@ export default function RemotionRenderer({
     })();
     return () => {
       cancelled = true;
+      clearTimeout(fontWaitTimeout);
       fontBarrier.release();
       blobUrls.forEach(url => URL.revokeObjectURL(url));
     };
 
-  }, [design.code, design.fontSubstitutions, retryToken, notifyLoading, fontBarrier, rasterLayers]);
+  }, [design.code, design.fontSubstitutions, retryToken, notifyLoading, fontBarrier, fontRenderKey, rasterLayers]);
 
   // Editable text/media/transform changes should update Player input props
   // without recompiling the composition, fonts, and code.

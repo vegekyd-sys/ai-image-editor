@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { convertIcoToPng, isIcoImage, isIcoMime, MAX_ICO_BYTES } from './ico-image';
+import { convertIcoToPng, isIcoImage } from './ico-image';
 import sharp from 'sharp';
+import { readProviderImage } from './provider-image-preflight';
 
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1']);
@@ -26,63 +27,54 @@ export async function convertHeicToJpeg(buffer: Buffer): Promise<Buffer> {
     .jpeg({ quality: 92 }).toBuffer();
 }
 
-async function readBounded(response: Response, limit: number, prefixOnly = false): Promise<Buffer> {
-  if (!response.body) return Buffer.alloc(0);
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const remaining = limit - size;
-      if (value.length > remaining && !prefixOnly) throw new Error(`External image exceeds ${limit} bytes.`);
-      const chunk = Buffer.from(value.subarray(0, remaining));
-      chunks.push(chunk);
-      size += chunk.length;
-      if (prefixOnly && size >= limit) break;
-    }
-  } finally {
-    await reader.cancel();
-  }
-  return Buffer.concat(chunks);
-}
-
-/** Keep compatible URLs and materialize unsupported image containers on import. */
+/** Store a renderable copy for the timeline, Agent and composition renderer. */
 export async function prepareExternalImage(options: {
   sourceUrl: string;
   userId: string;
   projectId: string;
   supabase: SupabaseClient;
-  fetchImpl?: typeof fetch;
 }): Promise<string> {
-  const fetchImpl = options.fetchImpl || fetch;
-  const response = await fetchImpl(options.sourceUrl, {
-    headers: { Range: 'bytes=0-4095' }, redirect: 'follow', signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error(`Unable to inspect external image: HTTP ${response.status}.`);
-  const bytes = await readBounded(response, 4096, true);
-  const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-  const ico = isIcoImage(bytes) || isIcoMime(mime);
-  if (!ico && !isHeicImage(bytes) && !['image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence'].includes(mime || '')) {
-    return options.sourceUrl;
-  }
-  const format = ico ? 'ICO' : 'HEIC';
-  const full = await fetchImpl(options.sourceUrl, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
-  const range = /^bytes 0-(\d+)\/(\d+)$/.exec(full.headers.get('content-range') || '');
-  const completeRange = range && Number(range[1]) + 1 === Number(range[2]);
-  if (!full.ok || (full.status === 206 && !completeRange)) throw new Error(`Unable to download complete ${format} image: HTTP ${full.status}.`);
-  const buffer = await readBounded(full, ico ? MAX_ICO_BYTES : MAX_IMAGE_BYTES);
-  if (full.status === 206 && buffer.length !== Number(range?.[2])) throw new Error(`Incomplete ${format} image.`);
-  let converted: Buffer;
+  let bytes: Buffer;
   try {
-    converted = ico ? await convertIcoToPng(buffer) : await convertHeicToJpeg(buffer);
+    bytes = await readProviderImage(options.sourceUrl, MAX_IMAGE_BYTES, { externalImport: true });
   } catch {
-    throw new Error(`Unable to convert external ${format} image. Import a JPEG or PNG version.`);
+    throw new Error('Unable to download the external image. Check that the source URL still works and that the image is at most 30 MB.');
   }
-  const hash = createHash('sha256').update(converted).digest('hex');
-  const path = `${options.userId}/${options.projectId}/imports/${hash}.${ico ? 'png' : 'jpg'}`;
-  const { error } = await options.supabase.storage.from('images').upload(path, converted, { contentType: ico ? 'image/png' : 'image/jpeg', upsert: true });
-  if (error) throw new Error(`Unable to store converted ${format} image: ${error.message}`);
-  return options.supabase.storage.from('images').getPublicUrl(path).data.publicUrl;
+
+  let stored: Buffer;
+  let format: 'jpeg' | 'png' | 'gif' | 'webp';
+  try {
+    if (isIcoImage(bytes)) {
+      stored = await convertIcoToPng(bytes);
+      format = 'png';
+    } else if (isHeicImage(bytes)) {
+      stored = await convertHeicToJpeg(bytes);
+      format = 'jpeg';
+    } else {
+      const image = sharp(bytes, { failOn: 'error', limitInputPixels: 64_000_000 });
+      const metadata = await image.metadata();
+      // Preserve the existing linked-vector behavior and keep animated images intact.
+      if (metadata.format === 'svg') return options.sourceUrl;
+      if (metadata.format === 'gif' || (metadata.format === 'webp' && (metadata.pages ?? 0) > 1)) {
+        stored = bytes;
+        format = metadata.format;
+      } else {
+        const resized = image.rotate().resize(2048, 2048, { fit: 'inside', withoutEnlargement: true });
+        format = metadata.hasAlpha ? 'png' : 'jpeg';
+        stored = format === 'png'
+          ? await resized.png().toBuffer()
+          : await resized.jpeg({ quality: 92, progressive: true }).toBuffer();
+      }
+    }
+  } catch {
+    throw new Error('Unable to decode the external image. Import a JPEG or PNG version.');
+  }
+
+  const hash = createHash('sha256').update(stored).digest('hex');
+  const extension = format === 'jpeg' ? 'jpg' : format;
+  const path = `${options.userId}/${options.projectId}/imports/${hash}.${extension}`;
+  const bucket = options.supabase.storage.from('images');
+  const { error } = await bucket.upload(path, stored, { contentType: `image/${format}`, upsert: true });
+  if (error) throw new Error('Unable to store the external image.');
+  return bucket.getPublicUrl(path).data.publicUrl;
 }

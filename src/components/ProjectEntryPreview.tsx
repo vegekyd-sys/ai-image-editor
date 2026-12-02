@@ -8,12 +8,13 @@ import { getTransparencyCrossOrigin } from '@/lib/image/transparency'
 
 export interface ProjectEntryPreviewProps {
   projectId: string
+  snapshotId?: string
   imageUrl: string | null
   videoUrl?: string | null
 }
 
 /** Keep the early media visible until the editor has decoded its own canvas. */
-export default function ProjectEntryPreview({ projectId, imageUrl, videoUrl }: ProjectEntryPreviewProps) {
+export default function ProjectEntryPreview({ projectId, snapshotId, imageUrl, videoUrl }: ProjectEntryPreviewProps) {
   const [readyProjectId, setReadyProjectId] = useState<string | null>(null)
   const [failedVideoUrl, setFailedVideoUrl] = useState<string | null>(null)
   const [mountedCanvas, setMountedCanvas] = useState<{ projectId: string; element: Element } | null>(null)
@@ -27,15 +28,19 @@ export default function ProjectEntryPreview({ projectId, imageUrl, videoUrl }: P
       if (canvas) {
         setMountedCanvas(current => current?.projectId === projectId && current.element === canvas
           ? current : { projectId, element: canvas })
+      }
+      const canvasSnapshot = canvas?.getAttribute('data-canvas-snapshot')
+      if (canvas?.getAttribute('data-canvas-ready') === 'true' ||
+        (snapshotId && canvasSnapshot && snapshotId !== canvasSnapshot)) {
+        setReadyProjectId(projectId)
         observer.disconnect()
       }
-      if (canvas?.getAttribute('data-canvas-ready') === 'true') setReadyProjectId(projectId)
     }
-    observer.observe(document.body, { childList: true, subtree: true })
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-canvas-snapshot', 'data-canvas-ready'] })
     checkCanvas()
     document.addEventListener('makaron:canvas-ready', checkCanvas)
     return () => { observer.disconnect(); document.removeEventListener('makaron:canvas-ready', checkCanvas) }
-  }, [projectId])
+  }, [projectId, snapshotId])
 
   if (readyProjectId === projectId || (!imageUrl && !videoUrl)) return null
   const media = videoUrl ? (

@@ -1,5 +1,6 @@
 import sharp from 'sharp';
-import { get } from 'node:https';
+import { get as getHttps } from 'node:https';
+import { get as getHttp } from 'node:http';
 import { lookup } from 'node:dns';
 import { BlockList, isIP } from 'node:net';
 
@@ -17,57 +18,95 @@ export function isPublicImageAddress(address: string): boolean {
   return family === 4 ? !privateNetworks.check(address, 'ipv4') : family === 6 && !privateV6Networks.check(address, 'ipv6');
 }
 
-/** DNS is validated on the actual socket lookup, preventing DNS rebinding. No redirects or credentials. */
-export async function readProviderImage(source: string, limit: number, options?: { signal?: AbortSignal; falAsset?: boolean; evolinkAsset?: boolean; muleAsset?: boolean; xaiAsset?: boolean; wavespeedAsset?: boolean; mediaType?: 'video' }): Promise<Buffer> {
+/** DNS is validated on each socket lookup. Only external imports follow redirects. */
+export async function readProviderImage(source: string, limit: number, options?: {
+  signal?: AbortSignal;
+  falAsset?: boolean;
+  evolinkAsset?: boolean;
+  muleAsset?: boolean;
+  xaiAsset?: boolean;
+  wavespeedAsset?: boolean;
+  mediaType?: 'video';
+  externalImport?: true;
+}): Promise<Buffer> {
   if (source.startsWith('data:')) {
+    if (options?.externalImport) throw new Error('External image URL required');
     const match = /^data:image\/(?:jpeg|jpg|png|webp|bmp);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(source);
     if (!match || Buffer.byteLength(match[1], 'base64') > limit) throw new Error('Invalid image data');
     return Buffer.from(match[1], 'base64');
   }
-  const url = new URL(source);
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  // Our fixed CDN is also routed through fake-IP VPNs during local development.
-  // It is server-owned, not a caller-selected hostname; TLS still verifies it.
-  const managedStorageHost = host === 'cdn.makaron.app'
-    || (options?.falAsset === true && (host === 'fal.media' || host.endsWith('.fal.media')))
-    || (options?.evolinkAsset === true && host === 'files.evolink.ai')
-    || (options?.muleAsset === true && host === 'mule-router-assets.muleusercontent.com')
-    || (options?.wavespeedAsset === true && (host === 'wavespeed.ai' || host.endsWith('.wavespeed.ai')))
-    || (options?.xaiAsset === true && host === 'vidgen.x.ai');
-  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')
-    || (isIP(host) && !isPublicImageAddress(host))) throw new Error('Not a public HTTPS image');
-  return new Promise((resolve, reject) => {
-    const timeout = AbortSignal.timeout(options?.mediaType === 'video' ? 120_000 : 15_000);
-    const request = get(url, {
-      signal: options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
-      lookup(hostname, options, callback) {
-        lookup(hostname, { all: true }, (error, addresses) => {
-          if (error) return callback(error, '', 4);
-          if (!addresses.length || (!managedStorageHost && addresses.some(a => !isPublicImageAddress(a.address)))) return callback(new Error('Non-public image host'), '', 4);
-          if (options.all) callback(null, addresses);
-          else callback(null, addresses[0].address, addresses[0].family);
+  const timeout = AbortSignal.timeout(options?.mediaType === 'video' || options?.externalImport ? 120_000 : 15_000);
+  const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+
+  async function read(url: URL, redirectsLeft: number): Promise<Buffer> {
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    const http = url.protocol === 'http:';
+    if ((url.protocol !== 'https:' && !(http && options?.externalImport)) || url.username || url.password
+      || (url.port && url.port !== (http ? '80' : '443'))
+      || (isIP(host) && !isPublicImageAddress(host))) throw new Error('Not a public image URL');
+    // Fixed, server-owned hosts can be routed through fake-IP VPNs during local
+    // development. Redirected imports must validate their actual destination.
+    const managedStorageHost = !options?.externalImport && (host === 'cdn.makaron.app'
+      || (options?.falAsset === true && (host === 'fal.media' || host.endsWith('.fal.media')))
+      || (options?.evolinkAsset === true && host === 'files.evolink.ai')
+      || (options?.muleAsset === true && host === 'mule-router-assets.muleusercontent.com')
+      || (options?.wavespeedAsset === true && (host === 'wavespeed.ai' || host.endsWith('.wavespeed.ai')))
+      || (options?.xaiAsset === true && host === 'vidgen.x.ai'));
+
+    return new Promise((resolve, reject) => {
+      const get = http ? getHttp : getHttps;
+      const request = get(url, {
+        signal,
+        lookup(hostname, options, callback) {
+          lookup(hostname, { all: true }, (error, addresses) => {
+            if (error) return callback(error, '', 4);
+            if (!addresses.length || (!managedStorageHost && addresses.some(a => !isPublicImageAddress(a.address)))) return callback(new Error('Non-public image host'), '', 4);
+            if (options.all) callback(null, addresses);
+            else callback(null, addresses[0].address, addresses[0].family);
+          });
+        },
+      }, response => {
+        const location = response.headers.location;
+        if (redirectsLeft && location && [301, 302, 303, 307, 308].includes(response.statusCode ?? 0)) {
+          response.destroy();
+          try {
+            const destination = new URL(location, url);
+            if (!http && destination.protocol !== 'https:') throw new Error('Insecure image redirect');
+            resolve(read(destination, redirectsLeft - 1));
+          } catch (error) {
+            reject(error);
+          }
+          return;
+        }
+        // A 206 is usable only when it covers the entire object.
+        const range = /^bytes 0-(\d+)\/(\d+)$/.exec(String(response.headers['content-range'] ?? ''));
+        const fullRangeBytes = response.statusCode === 206 && range && Number(range[1]) + 1 === Number(range[2])
+          ? Number(range[2]) : null;
+        if ((response.statusCode !== 200 && !fullRangeBytes) || Number(response.headers['content-length']) > limit
+          || (fullRangeBytes !== null && fullRangeBytes > limit)) {
+          response.destroy(); reject(new Error('Image unavailable or too large')); return;
+        }
+        const chunks: Buffer[] = [];
+        let bytes = 0;
+        response.on('data', (chunk: Buffer) => {
+          bytes += chunk.length;
+          if (bytes > limit) { response.destroy(new Error('Image too large')); return; }
+          chunks.push(chunk);
         });
-      },
-    }, response => {
-      // cdn.makaron.app's R2 tier can answer an un-ranged GET with 206 carrying
-      // the complete object (bytes 0-(N-1)/N). That is a full body; partial ones are not.
-      const range = /^bytes 0-(\d+)\/(\d+)$/.exec(String(response.headers['content-range'] ?? ''));
-      const completePartial = response.statusCode === 206 && !!range && Number(range[1]) + 1 === Number(range[2]);
-      if ((response.statusCode !== 200 && !completePartial) || Number(response.headers['content-length']) > limit) {
-        response.destroy(); reject(new Error('Image unavailable or too large')); return;
-      }
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      response.on('data', (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes > limit) { response.destroy(new Error('Image too large')); return; }
-        chunks.push(chunk);
+        response.on('error', reject);
+        response.on('end', () => {
+          if (!bytes || (fullRangeBytes !== null && bytes !== fullRangeBytes)) {
+            reject(new Error('Incomplete image body'));
+          } else {
+            resolve(Buffer.concat(chunks));
+          }
+        });
       });
-      response.on('error', reject);
-      response.on('end', () => resolve(Buffer.concat(chunks)));
+      request.on('error', reject);
     });
-    request.on('error', reject);
-  });
+  }
+
+  return read(new URL(source), options?.externalImport ? 4 : 0);
 }
 
 export async function measureProviderImages(images: string[], model: 'wan2.7-image' | 'minimax-h3-max' | 'fal-h3-max'): Promise<Array<{ width: number; height: number }>> {

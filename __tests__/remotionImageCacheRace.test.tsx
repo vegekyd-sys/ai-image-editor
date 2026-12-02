@@ -30,6 +30,14 @@ it('joins the opening layer download and retries a failed preload', async () => 
   expect(second).toBe(first);
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+it('shares an ordinary preview image download while it is in flight', async () => {
+  const fetcher = vi.fn(async () => new Response('pixels', { headers: { 'content-type': 'image/jpeg' } }));
+  vi.stubGlobal('fetch', fetcher);
+  const url = 'https://example.com/shared-preview.jpg';
+  const [first, second] = await Promise.all([fetchPreviewImageBlob(url), fetchPreviewImageBlob(url)]);
+  expect(first).toBe(second);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
 it('makes image-only layers editable without downloading fonts for Chinese history labels, retaining native text fonts', async () => {
   const fetcher = vi.fn(async () => Response.json({ faces: [] }));
   vi.stubGlobal('fetch', fetcher);
@@ -77,7 +85,7 @@ it('keeps image URLs borrowed by a later props update alive until Player unmount
   await waitFor(() => expect(pending).toHaveLength(2));
   await act(async () => { pending[0](new Response('base', { headers: { 'content-type': 'image/png' } })); });
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-  view.rerender(<RemotionRenderer design={{ ...design, props: { ...design.props, _pos_object: { x: 20, y: 10 } } }} />);
+  view.rerender(<RemotionRenderer design={{ ...design, props: { ...design.props, object: 'https://example.com/object-new.png', _pos_object: { x: 20, y: 10 } } }} />);
   await waitFor(() => expect(pending).toHaveLength(3));
   await act(async () => { pending[2](new Response('object new', { headers: { 'content-type': 'image/png' } })); });
   await waitFor(() => expect(view.getByTestId('inputs').textContent).toContain('blob:preview-1'));
