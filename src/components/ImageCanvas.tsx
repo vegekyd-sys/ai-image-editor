@@ -57,7 +57,7 @@ interface ImageCanvasProps {
   projectId?: string;
   designSnapshotId?: string;
   layerEntry?: boolean;
-  layerDesignFailed?: boolean;
+  designLoadFailed?: boolean;
   onLayerReady?: (snapshotId: string | null) => void;
   timeline: string[];
   currentIndex: number;
@@ -143,7 +143,7 @@ interface ImageCanvasProps {
 
 export default function ImageCanvas({
   projectId,
-  designSnapshotId, layerEntry = false, layerDesignFailed = false, onLayerReady,
+  designSnapshotId, layerEntry = false, designLoadFailed = false, onLayerReady,
   timeline, currentIndex, onIndexChange, isEditing,
   isDraft, isDraftLoading, draftTimelineIndex, onDismissDraft, previousImage, onAnimate,
   isVideoEntry, videoUrl, videoProcessing, videoFailed, videoTaskId, videoModel, videoPosterImage, isDesktop,
@@ -872,7 +872,7 @@ export default function ImageCanvas({
   const lastReadyWasDesign = useRef(false);
   const layerPhase = useLayerReveal(designIdentity, layerEntry, !!currentDesign && canvasReady, designContainerEl, editableFields);
   const rendererFailed = layerEntry && currentDesign && !remotionLoading && readyDesignIdentity === designIdentity && !remotionPlayer;
-  const layerLoadFailed = layerDesignFailed || layerPhase === 'error';
+  const layerLoadFailed = designLoadFailed || layerPhase === 'error';
   const layersEditable = !layerEntry || layerPhase === 'ready';
   const [layerRetry, setLayerRetry] = useState(0);
   useEffect(() => {
@@ -1329,6 +1329,7 @@ export default function ImageCanvas({
       data-project-canvas={projectId}
       data-layer-phase={layerEntry ? (layerLoadFailed || rendererFailed ? 'error' : layerPhase) : undefined}
       data-canvas-ready={canvasReady ? 'true' : 'false'}
+      data-canvas-snapshot={designSnapshotId}
       className="absolute inset-0 isolate flex items-center justify-center touch-none select-none"
       style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
       /* Edit mode: capture-phase intercept blocks ALL gestures before they reach any handler.
@@ -1356,9 +1357,9 @@ export default function ImageCanvas({
       )}
 
       {layerEntry && layerPhase === 'loading' && !layerLoadFailed && !rendererFailed && <LayerLoadingHint />}
-      {layerEntry && layerLoadFailed && (
+      {(designLoadFailed || (layerEntry && layerLoadFailed)) && (
         <button type="button" className="absolute bottom-5 z-20 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white"
-          onClick={() => layerDesignFailed ? window.location.reload() : setLayerRetry(value => value + 1)}>{t('canvas.previewRetry')}</button>
+          onClick={() => designLoadFailed ? window.location.reload() : setLayerRetry(value => value + 1)}>{t('canvas.previewRetry')}</button>
       )}
 
       {/* Zoom wrapper */}

@@ -1,6 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
 import { hasCompleteRasterLayerManifest } from '@/lib/layerize-design'
-import { isLayerSnapshot } from './layer-preview'
 import { restoreProjectSnapshot, type OpeningLayerProject } from './project-snapshot'
 import type { DbSnapshot } from '@/types'
 
@@ -18,20 +17,22 @@ export async function readEntryMedia(projectId: string, snapshotId: string | nul
   return { db, row: data, project }
 }
 
-export async function readOpeningLayers(projectId: string, media: ReturnType<typeof readEntryMedia>): Promise<OpeningLayerProject | null> {
+export async function readOpeningDesign(projectId: string, media: ReturnType<typeof readEntryMedia>): Promise<OpeningLayerProject | null> {
   try {
     const entry = await media
-    if (!entry?.project || !entry.row.design_path ||
-        !isLayerSnapshot({ id: entry.row.id, image: entry.row.image_url, imageUrl: entry.row.image_url,
-          designPath: entry.row.design_path, description: entry.row.description, tips: [], messageId: '' })) return null
+    if (!entry?.project || !entry.row.design_path) return null
     const { row, db, project } = entry
     const { data: { publicUrl } } = db.storage.from('images').getPublicUrl(project.user_id + '/workspace/' + row.design_path)
     const signal = AbortSignal.timeout(8000)
-    const [inventory, design] = await Promise.all([
+    const [inventory, payload] = await Promise.all([
       db.from('snapshots').select('*').eq('project_id', projectId).order('sort_order', { ascending: true }).abortSignal(signal),
       fetch(publicUrl + '?t=' + Date.now(), { cache: 'no-store', signal }).then(r => r.ok ? r.json() : null),
     ])
-    if (inventory.error || !inventory.data || !hasCompleteRasterLayerManifest(design)) return null
+    if (inventory.error || !inventory.data || typeof payload?.code !== 'string' || !payload.code.trim()) return null
+    const design = hasCompleteRasterLayerManifest(payload)
+      ? payload
+      : (await import('./loaded-design-manifest')).normalizeLoadedDesignManifest(payload)
+    if (!design) return null
     const snapshots = (inventory.data as DbSnapshot[]).map(restoreProjectSnapshot)
     const target = snapshots.find(s => s.id === row.id && s.designPath === row.design_path)
     if (!target) return null

@@ -14,7 +14,7 @@ vi.mock('@/lib/imageUtils', () => ({ compressBase64Image: mocks.compress, compre
 vi.mock('@/lib/agentStream', () => ({ streamAgent: vi.fn(async () => {}) }));
 vi.mock('@/lib/babel-status', () => ({ getBabelStatus: () => ({ status: 'ready' }), subscribeBabelStatus: () => () => {} }));
 vi.mock('@/lib/imageCache', () => ({ cacheImage: vi.fn(), updateCachedTips: vi.fn() }));
-vi.mock('@/components/ImageCanvas', () => ({ default: () => <div data-testid="image-canvas" /> }));
+vi.mock('@/components/ImageCanvas', () => ({ default: ({ designSnapshotId }: { designSnapshotId?: string }) => <div data-testid="image-canvas" data-snapshot={designSnapshotId} /> }));
 vi.mock('@/components/AgentChatView', () => ({ default: () => null }));
 vi.mock('@/components/AgentStatusBar', () => ({ default: () => null }));
 vi.mock('@/components/AnnotationToolbar', () => ({ default: () => null }));
@@ -107,5 +107,19 @@ describe('new project Tips startup', () => {
     expect(await screen.findByRole('button', { name: '重新加载修图建议' })).toBeTruthy();
     expect(screen.getByTestId('editor').getAttribute('data-tips-status')).toBe('empty');
     log.mockRestore();
+  });
+});
+
+describe('shared project entry', () => {
+  it('keeps the requested snapshot selected as the cached inventory is refreshed', async () => {
+    const snapshot = (id: string) => ({ id, image: source, tips: [], messageId: '' });
+    const renderProject = (ids: string[]) => <LocaleProvider initialLocale="zh"><Editor projectId="shared-project"
+      readOnly initialSnapshotId="linked" initialSnapshots={ids.map(snapshot)} /></LocaleProvider>;
+    const view = render(renderProject(['other', 'linked', 'last']));
+    expect(screen.getByTestId('image-canvas').getAttribute('data-snapshot')).toBe('linked');
+    expect(screen.getByTestId('editor').getAttribute('data-tips-status')).not.toBe('loading');
+    view.rerender(renderProject(['new-first', 'other', 'linked', 'last', 'new-last']));
+    await waitFor(() => expect(screen.getByTestId('image-canvas').getAttribute('data-snapshot')).toBe('linked'));
+    expect(vi.mocked(fetch).mock.calls.filter(([request]) => request === '/api/tips')).toHaveLength(0);
   });
 });

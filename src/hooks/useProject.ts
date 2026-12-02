@@ -182,12 +182,12 @@ export function useProject(projectId: string, userId: string) {
             const { normalizeLoadedDesignManifest } = await import('@/lib/editor/loaded-design-manifest')
             snap.design = normalizeLoadedDesignManifest(design)
           }
-          if (opening && snap.design) onDesignsLoaded?.([{ ...snap }], [])
+          if (snap === openingSnapshot && snap.design && (opening || snapshots.length > 1)) onDesignsLoaded?.([{ ...snap }], [])
         }
       } catch (e) {
         console.warn('Failed to load design from workspace:', dp, e)
       }
-      if (!snap.design && isLayerSnapshot(snap)) snap.designLoadFailed = true
+      if (!snap.design) snap.designLoadFailed = true
     }))
 
     // Background: resolve expired audio/video URLs in design code (non-blocking, re-save for next load)

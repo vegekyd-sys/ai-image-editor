@@ -4,6 +4,19 @@ import ProjectEntryPreview from '@/components/ProjectEntryPreview'
 
 afterEach(cleanup)
 describe('early project media handoff', () => {
+  it('retires the original poster as soon as another snapshot is selected', async () => {
+    const { container, rerender } = render(<>
+      <div data-project-canvas="project" data-canvas-snapshot="linked" data-canvas-ready="false" />
+      <ProjectEntryPreview projectId="project" snapshotId="linked" imageUrl="/poster.jpg" />
+    </>)
+    expect(container.querySelector('[data-project-entry-preview]')).not.toBeNull()
+    await act(async () => rerender(<>
+      <div data-project-canvas="project" data-canvas-snapshot="another" data-canvas-ready="false" />
+      <ProjectEntryPreview projectId="project" snapshotId="linked" imageUrl="/poster.jpg" />
+    </>))
+    expect(container.querySelector('[data-project-entry-preview]')).toBeNull()
+  })
+
   it('holds the actual preview through loading and retires only for the matching decoded canvas', () => {
     const { container } = render(<><div data-project-canvas="other" data-canvas-ready="true" /><ProjectEntryPreview projectId="project" imageUrl="https://media.example/poster.jpg" /></>)
     expect(container.querySelector('img')?.getAttribute('src')).toContain('poster.jpg')

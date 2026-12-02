@@ -92,6 +92,7 @@ interface EditorProps {
   initialSnapshotId?: string | null;
   initialSnapshots?: Snapshot[];
   initialMessages?: Message[];
+  historyLoading?: boolean;
   pendingImage?: string;  // legacy single-image (unused, kept for compat)
   pendingImages?: string[];
   pendingVideos?: Array<{ videoUrl: string; duration: number; width: number; height: number }>;
@@ -146,6 +147,7 @@ export default function Editor({
   initialSnapshotId,
   initialSnapshots,
   initialMessages,
+  historyLoading = false,
   pendingImage,
   pendingImages: pendingImagesProp,
   pendingVideos,
@@ -661,10 +663,12 @@ const isTipsFetchingRef = useRef(isTipsFetching);
 
   // Preload optimized images for nearby snapshots (±2) so swipe feels instant
   useEffect(() => {
+    const active = snapFromTimeline(viewIndex, draftParentIndex);
+    if (active !== null && snapshots[active]?.designPath) return;
     getNearbyOptimizedPreloadUrls(snapshots, viewIndex).forEach(url => {
       void preloadDecodedImage(url).catch(() => {});
     });
-  }, [viewIndex, snapshots]);
+  }, [viewIndex, snapshots, draftParentIndex]);
 
   // Video entry detection
   // v1: last item in timeline (sentinel) when any animation exists
@@ -704,7 +708,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   const isViewingDesign = contentType === 'design';
   const layerEntry = !isAtDraftSlot && !isViewingVideo && isLayerSnapshot(currentDesignSnap);
   const [readyLayerSnapshot, setReadyLayerSnapshot] = useState<string | null>(null);
-  const isDesignLoading = !isAtDraftSlot && !isViewingVideo && Boolean(currentDesignSnap?.designPath && !currentDesignSnap.design);
+  const isDesignLoading = !isAtDraftSlot && !isViewingVideo && Boolean(currentDesignSnap?.designPath && !currentDesignSnap.design && !currentDesignSnap.designLoadFailed);
   const allDesignEditables = useMemo(() => currentDesignSnap?.design?.editables ?? [], [currentDesignSnap?.design?.editables]);
   const currentDesignProps = useMemo(() => (currentDesignSnap?.design?.props || {}) as Record<string, unknown>, [currentDesignSnap?.design?.props]);
   // Streaming chat updates must not replace the canvas field list. A changed
@@ -752,41 +756,46 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   // uploads also wait for persistence/compression before the network request.
   // Neither state is a completed empty response that needs a retry button.
   const autoTipsPending = Boolean(!inactive && !pendingImages?.length
-    && tipsSourceSnapshot && tipsSourceSnapshot.type !== 'video'
-    && !tipsSourceSnapshot.design?.animation
-    && !autoFetchTriggered.current.has(tipsSourceSnapshot.id));
-  const isTipsLoading = isTipsFetching || Boolean(tipsSourceSnapshot && currentTips.length === 0
-    && (isTipsStartupPending || preparingSnapshotIds.has(tipsSourceSnapshot.id) || autoTipsPending));
+    && tipsSourceSnapshot && shouldAutoFetchSnapshotTips(tipsSourceSnapshot, readOnly)
+    && getImageForApi(tipsSourceSnapshot) && !autoFetchTriggered.current.has(tipsSourceSnapshot.id));
+  const isTipsLoading = Boolean(!readOnly && (isTipsFetching || (tipsSourceSnapshot && currentTips.length === 0
+    && (isTipsStartupPending || preparingSnapshotIds.has(tipsSourceSnapshot.id) || autoTipsPending))));
 
-  // Auto-jump when timeline grows (commit adds snapshot) or shrinks (draft dismissed)
+  // A deep link takes priority over the automatic jump to the last item.
+  const openedSnapshotLink = useRef<string | null>(null);
   const prevTimelineLen = useRef(0);
-  if (timeline.length !== prevTimelineLen.current) {
+  const lastViewedSnapshot = useRef<string | undefined>(undefined);
+  const linkedSnapshotIndex = initialSnapshotId ? snapshots.findIndex(s => s.id === initialSnapshotId) : -1;
+  if (!initialSnapshotId) openedSnapshotLink.current = null;
+  if (initialSnapshotId && openedSnapshotLink.current !== initialSnapshotId && linkedSnapshotIndex >= 0) {
+    openedSnapshotLink.current = initialSnapshotId;
+    prevTimelineLen.current = timeline.length;
+    setViewIndex(timelineFromSnap(linkedSnapshotIndex, draftParentIndex));
+    setViewMode('gui');
+  } else if (timeline.length !== prevTimelineLen.current) {
     const isInitialLoad = prevTimelineLen.current === 0;
-    if (isInitialLoad && hasAnyAnimation) {
-      // First load with videos → jump to video entry
+    // A cached timeline can grow when the server inventory arrives. Do not
+    // move away from the linked item while applying that inventory.
+    const lastSnapshot = snapshots.at(-1);
+    const restoringLinkedInventory = initialSnapshotId && openedSnapshotLink.current === initialSnapshotId
+      && initialSnapshots?.some(item => item.id === lastSnapshot?.id);
+    const retainedIndex = restoringLinkedInventory && lastViewedSnapshot.current
+      ? snapshots.findIndex(item => item.id === lastViewedSnapshot.current)
+      : -1;
+    if (retainedIndex >= 0) {
+      setViewIndex(timelineFromSnap(retainedIndex, draftParentIndex));
+    } else if (isInitialLoad && hasAnyAnimation) {
       setViewIndex(timeline.length - 1);
-    } else if (timeline.length > prevTimelineLen.current && !isDraft) {
-      // A new snapshot was committed → jump to the new last snapshot (not video entry)
+    } else if (timeline.length > prevTimelineLen.current && !isDraft && !restoringLinkedInventory) {
       const lastSnapshotIdx = hasAnyAnimation ? timeline.length - 2 : timeline.length - 1;
       setViewIndex(Math.max(0, lastSnapshotIdx));
     } else if (viewIndex >= timeline.length) {
       setViewIndex(Math.max(0, timeline.length - 1));
     }
     prevTimelineLen.current = timeline.length;
+  } else {
+    lastViewedSnapshot.current = snapshots[snapFromTimeline(viewIndex, draftParentIndex) ?? -1]?.id;
   }
-
-  // Open a linked composition directly, even when its snapshot arrives after
-  // the cached timeline. Once selected, let the viewer navigate normally.
-  const openedSnapshotLink = useRef<string | null>(null);
-  useEffect(() => {
-    if (!initialSnapshotId) { openedSnapshotLink.current = null; return; }
-    if (openedSnapshotLink.current === initialSnapshotId) return;
-    const index = snapshots.findIndex(s => s.id === initialSnapshotId);
-    if (index < 0) return;
-    openedSnapshotLink.current = initialSnapshotId;
-    setViewIndex(timelineFromSnap(index, draftParentIndex));
-    setViewMode('gui');
-  }, [initialSnapshotId, snapshots, draftParentIndex]);
 
   // Auto-clear pending notification when user navigates to the target snapshot
   useEffect(() => {
@@ -3701,7 +3710,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
   const retakeSourceOffset = snapshots[retakeSnapshotIndex]?.videoMeta?.sourceRange?.start_sec ?? 0;
   const cuiSharedProps = {
     messages,
-    messagesLoading: messages.length === 0 && !isAgentActive && (initialSnapshots?.length ?? 0) > 0,
+    messagesLoading: historyLoading && messages.length === 0 && !isAgentActive,
     isAgentActive,
     agentStatus,
     currentImage: currentDisplayImage,
@@ -3874,7 +3883,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                 projectId={projectId ?? undefined}
                 designSnapshotId={currentSnap?.id}
                 layerEntry={layerEntry}
-                layerDesignFailed={!!currentSnap?.designLoadFailed && !currentSnap.design}
+                designLoadFailed={!!currentSnap?.designLoadFailed && !currentSnap.design}
                 onLayerReady={setReadyLayerSnapshot}
                 key={getEditorCanvasKey({ viewIndex, image: timeline[viewIndex], videoId: isViewingVideoV2 ? currentSnap?.id : isViewingVideo ? currentVideo?.id || 'legacy-video' : undefined, videoUrl: currentVideo?.videoUrl, snapshotVideoUrl: currentSnap?.videoMeta?.videoUrl, annotationMode })}
                 timeline={timeline}

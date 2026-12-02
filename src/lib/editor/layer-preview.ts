@@ -51,7 +51,7 @@ const openingImages = new Map<string, Promise<Blob>>();
 export async function fetchPreviewImageBlob(url: string): Promise<Blob> {
   const opening = openingImages.get(url);
   if (opening) return opening;
-  const response = await fetch(url, url.includes('/layerize/') ? { signal: AbortSignal.timeout(20_000) } : undefined);
+  const response = await fetch(url, { signal: AbortSignal.timeout(url.includes('/layerize/') ? 20_000 : 12_000) });
   if (!response.ok) throw new Error(`Image fetch failed: ${response.status}`);
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.toLowerCase().startsWith('image/')) {
