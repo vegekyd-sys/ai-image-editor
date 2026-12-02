@@ -109,7 +109,7 @@
     "@remotion/vercel": "4.0.527",
     "@remotion/web-renderer": "4.0.527",
     "@supabase/ssr": "^0.8.0",
-    "@supabase/supabase-js": "^2.96.0",
+    "@supabase/supabase-js": "2.109.0",
     "@tensorflow-models/blazeface": "^0.1.0",
     "@tensorflow/tfjs-backend-cpu": "^4.22.0",
     "@tensorflow/tfjs-core": "^4.22.0",

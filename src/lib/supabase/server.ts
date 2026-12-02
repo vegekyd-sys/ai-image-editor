@@ -2,14 +2,20 @@ import { createServerClient } from '@supabase/ssr'
 import { fetchWithWorkspaceReceipt } from './workspace-fetch'
 import { cookies } from 'next/headers'
 
-export async function createClient() {
+export async function createClient(signal?: AbortSignal) {
   const cookieStore = await cookies()
+  const requestFetch: typeof fetch = signal
+    ? (input, init) => fetchWithWorkspaceReceipt(input, {
+        ...init,
+        signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      })
+    : fetchWithWorkspaceReceipt
 
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
-      global: { fetch: fetchWithWorkspaceReceipt },
+      global: { fetch: requestFetch },
       cookies: {
         getAll() {
           return cookieStore.getAll()

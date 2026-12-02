@@ -9,7 +9,8 @@ import { useRef, useCallback } from 'react'
 import { SupabaseClient } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/client'
 import { uploadImage } from '@/lib/supabase/storage'
-import { DesignPayload, Snapshot, Message, Tip, DbSnapshot, DbMessage, ProjectAnimation, VideoMeta } from '@/types'
+import { DesignPayload, Snapshot, Message, Tip, ProjectAnimation, VideoMeta } from '@/types'
+import type { ProjectEntryData } from '@/lib/editor/project-entry.server'
 import { groupWebSearchSourcesByMessage } from '@/lib/web-citations'
 import { createPersistedEditableDesign } from '@/lib/editor/editable-persistence'
 import { cacheProjectData, getCachedProjectData } from '@/lib/imageCache'
@@ -18,7 +19,7 @@ import { restoreImageGenerationHistory } from '@/lib/editor/image-generation-his
 interface LoadedProject {
   ownerId: string | null
   isPublic: boolean
-  musicRows: Array<{ suno_task_id: string; track_index: number; audio_url: string | null; duration: number | null; title: string | null; tags: string | null; status: string }>
+  musicRows: ProjectEntryData['musicRows']
   snapshots: Snapshot[]
   messages: Message[]
   title: string
@@ -27,31 +28,6 @@ interface LoadedProject {
 }
 
 const MAX_UPLOAD_ATTEMPTS = 3
-
-type ProjectReadResult = { status: number; error: { code?: string; message: string } | null }
-
-async function readProjectResource<T extends ProjectReadResult>(
-  resource: string,
-  query: () => PromiseLike<T>,
-  signal?: AbortSignal,
-): Promise<T> {
-  signal?.throwIfAborted()
-  let result = await query()
-  if (result.error && !signal?.aborted && (
-    result.status >= 500 || result.status === 408 || result.error.code === '57014' ||
-    (result.status === 0 && /fetch|network|load failed/i.test(result.error.message))
-  )) {
-    console.warn('[project-load] retrying read', { resource, status: result.status, code: result.error.code })
-    await new Promise(resolve => setTimeout(resolve, 300))
-    signal?.throwIfAborted()
-    result = await query()
-  }
-  if (result.error) {
-    const code = result.error.code || result.error.message
-    throw new Error(`Project read failed (${resource}, HTTP ${result.status}): ${code}`, { cause: result.error })
-  }
-  return result
-}
 
 export function useProject(projectId: string, userId: string) {
   const supabaseRef = useRef<SupabaseClient | null>(null)
@@ -67,42 +43,24 @@ export function useProject(projectId: string, userId: string) {
   // --- Load ---
 
   const loadProject = useCallback(async (onDesignsLoaded?: (snapshots: Snapshot[], messages: Message[]) => void, initialSnapshotId?: string | null, options?: { opening: () => OpeningLayerProject | null; signal: AbortSignal }): Promise<LoadedProject> => {
+    // The server can read with the viewer's cookies while the browser keeps its own auth and media traffic.
+    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/entry`, {
+      cache: 'no-store', signal: options?.signal,
+    })
+    if (response.status === 404) {
+      return { ownerId: null, isPublic: false, musicRows: [], snapshots: [], messages: [], title: 'Untitled', animations: [], timelineVersion: 1 }
+    }
+    if (!response.ok) {
+      const details = await response.json().catch(() => null)
+      throw new Error(`Project entry read failed (HTTP ${response.status})${details?.resource ? `: ${details.resource}` : ''}`)
+    }
+    const { project, snapshots: dbSnapshots, messages: dbMessages, agentMediaEvents, musicRows, animations: dbAnimations } =
+      await response.json() as ProjectEntryData
     const supabase = getSupabase()
-
-    function cancellable<T extends { abortSignal(signal: AbortSignal): unknown }>(query: T): T {
-      if (options) query.abortSignal(options.signal)
-      return query
-    }
-    function requiredRead<T extends ProjectReadResult>(resource: string, query: () => PromiseLike<T>) {
-      return readProjectResource(resource, query, options?.signal)
-    }
-    const [snapshotsRes, messagesRes, projectRes, agentMediaEventsRes, musicRes] = await Promise.all([
-      requiredRead('snapshots', () => cancellable(supabase.from('snapshots').select('*').eq('project_id', projectId).order('sort_order', { ascending: true }))),
-      requiredRead('messages', () => cancellable(supabase.from('messages').select('*').eq('project_id', projectId).order('created_at', { ascending: true }))),
-      requiredRead('projects', () => cancellable(supabase.from('projects').select('title, timeline_version, user_id, is_public').eq('id', projectId)).maybeSingle()),
-      cancellable(supabase.from('agent_events').select('type, data, created_at, seq, run_id').eq('project_id', projectId)
-        .in('type', ['preview_frame_captured', 'source', 'tool_call', 'image']).order('created_at', { ascending: true })),
-      cancellable(supabase.from('project_music').select('suno_task_id, track_index, audio_url, duration, title, tags, status')
-        .eq('project_id', projectId).order('created_at', { ascending: true })),
-    ])
-
-    const timelineVersion: number = (projectRes.data as Record<string, unknown>)?.timeline_version as number ?? 1
-
-    // Only load project_animations for v1 projects (v2 stores videos as snapshots)
-    const animationRes = timelineVersion < 2
-      ? await cancellable(supabase
-          .from('project_animations')
-          .select('id, video_url, prompt, snapshot_urls, status, piapi_task_id, created_at')
-          .eq('project_id', projectId)
-          .in('status', ['completed', 'processing'])
-          .order('created_at', { ascending: false }))
-      : { data: [] }
-
-    const dbSnapshots: DbSnapshot[] = snapshotsRes.data ?? []
-    const dbMessages: DbMessage[] = messagesRes.data ?? []
+    const timelineVersion = project.timeline_version ?? 1
+    const title = project.title ?? 'Untitled'
     const previewImagesByMessage = new Map<string, string[]>()
     const previewCaptionsByMessage = new Map<string, string[]>()
-    const agentMediaEvents = agentMediaEventsRes.data ?? []
     const sourcesByMessage = groupWebSearchSourcesByMessage(
       agentMediaEvents.filter(event => event.type === 'source'),
     )
@@ -127,7 +85,7 @@ export function useProject(projectId: string, userId: string) {
 
     // Publish posters and history first; persisted compositions hydrate independently.
     // Public viewers must read the owner workspace, never their own workspace.
-    const projectOwnerId = (projectRes.data as Record<string, unknown>)?.user_id as string | undefined
+    const projectOwnerId = project.user_id
     const resolvedUserId = projectOwnerId || (() => {
       // Extract userId (UUID) from any snapshot's image_url — skip non-user paths like /images/skills/
       const uuidRe = /\/images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//
@@ -242,12 +200,12 @@ export function useProject(projectId: string, userId: string) {
       void designsReady.then(() => {
         const hydrated = snapshots.map(s => ({ ...s }))
         const messages = buildMessages()
-        if (userId === projectOwnerId) cacheProjectData(projectId, hydrated, messages, projectRes.data?.title ?? 'Untitled')
+        if (userId === projectOwnerId) cacheProjectData(projectId, hydrated, messages, title)
         onDesignsLoaded?.(hydrated, messages)
       })
     }
 
-    const animations: ProjectAnimation[] = (animationRes.data ?? []).map((row: Record<string, unknown>) => {
+    const animations: ProjectAnimation[] = dbAnimations.map(row => {
       const taskId = (row.piapi_task_id as string) ?? null;
       const videoModel = taskId?.startsWith('mr-wan30-prime-pro-') || taskId?.startsWith('mr-wan30-prime-')
         ? 'wan-3.0-prime'
@@ -283,7 +241,7 @@ export function useProject(projectId: string, userId: string) {
 
     // Hydration owns the internal objects above. Do not mutate snapshots already
     // handed to React: that hides the update from memoized canvas derivations.
-    return { ownerId: projectOwnerId ?? null, isPublic: projectRes.data?.is_public === true, musicRows: musicRes.data ?? [], snapshots: snapshots.map(snapshot => ({ ...snapshot })), messages, title: projectRes.data?.title ?? 'Untitled', animations, timelineVersion }
+    return { ownerId: projectOwnerId ?? null, isPublic: project.is_public === true, musicRows, snapshots: snapshots.map(snapshot => ({ ...snapshot })), messages, title, animations, timelineVersion }
   }, [projectId, userId])
 
   // --- Write ---
