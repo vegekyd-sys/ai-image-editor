@@ -31,6 +31,9 @@ import {
 
 export const maxDuration = 1800;
 
+// Match PostgreSQL UUID input, including optional braces and hyphens.
+const PROJECT_UUID = /^(?:[0-9a-f]{4}-?){7}[0-9a-f]{4}$/i;
+
 /**
  * POST /api/agent/run — Fire-and-forget agent execution.
  *
@@ -76,6 +79,13 @@ export async function POST(req: NextRequest) {
       clientPersistedUserMessage,
     } = requestBody;
 
+    if (projectId == null || projectId === '') {
+      return NextResponse.json({ error: 'projectId and prompt are required' }, { status: 400 });
+    }
+    if (typeof projectId !== 'string' || !PROJECT_UUID.test(projectId.replace(/^\{(.*)\}$/, '$1'))) {
+      return NextResponse.json({ error: 'Invalid project ID' }, { status: 400 });
+    }
+
     const locale = getRequestLocale(req);
     const turnInput = await resolveAgentTurnInput({ prompt: rawPrompt, projectId, turnMediaSnapshotIds, locale, supabase });
     const prompt = turnInput.prompt;
@@ -87,7 +97,7 @@ export async function POST(req: NextRequest) {
     const [codexSubscriptionAllowed, skillLaunchContext, activeRun] = await Promise.all([
       isDynamicCodexSubscriptionUserAllowed(userId),
       verifySkillLaunchContext(supabase, rawSkillLaunchContext, userId),
-      projectId ? findActiveAgentRun(supabase, projectId, userId) : Promise.resolve(null),
+      findActiveAgentRun(supabase, projectId, userId),
     ]);
     endAdmissionPreflight({ codexSubscriptionAllowed, hasActiveRun: !!activeRun });
     if (rawSkillLaunchContext && !skillLaunchContext) {
@@ -97,7 +107,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!projectId || !prompt) {
+    if (!prompt) {
       return NextResponse.json(
         { error: 'projectId and prompt are required' },
         { status: 400 },
