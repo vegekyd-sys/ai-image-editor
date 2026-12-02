@@ -37,6 +37,20 @@ describe('video snapshot timeline dedupe', () => {
     expect(deduped.map(s => s.id)).toEqual(['a', 'c'])
   })
 
+  it('keeps clips from distinct intervals of the same external video', () => {
+    const url = 'https://scene.example.com/source.mp4'
+    const first = videoSnapshot('a', url, 3)
+    first.videoMeta!.sourceRange = { source_url: url, start_sec: 0, end_sec: 3 }
+    const second = videoSnapshot('b', url, 6)
+    second.videoMeta!.sourceRange = { source_url: url, start_sec: 17, end_sec: 23 }
+    const duplicate = videoSnapshot('c', url, 6)
+    duplicate.videoMeta!.sourceRange = second.videoMeta!.sourceRange
+
+    expect(dedupeVideoSnapshots([first, second, duplicate]).map(s => s.id)).toEqual(['a', 'b'])
+    expect(appendSnapshotDedupeVideo([first], second).map(s => s.id)).toEqual(['a', 'b'])
+    expect(appendSnapshotDedupeVideo([first, second], duplicate).map(s => s.id)).toEqual(['a', 'b'])
+  })
+
   it('does not rewind a completed Eco snapshot when reconnect replays its submission event', () => {
     const existing = videoSnapshot('a', 'https://cdn.example.com/final.mp4', 5)
     const replay = { ...existing, videoMeta: { ...existing.videoMeta!, status: 'processing' as const, videoUrl: null } }
