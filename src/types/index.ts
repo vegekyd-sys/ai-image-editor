@@ -87,6 +87,8 @@ export interface PhotoMetadata {
   /** Image transport metadata. Stored with the snapshot so alpha survives
    * reloads and can inform Agent routing, previews, Canvas, and exports. */
   imageMimeType?: string;
+  /** Original URL saved by the external image importer. */
+  externalImageSourceUrl?: string;
   hasAlpha?: boolean;
   transparentRatio?: number;
   generationBackground?: 'auto' | 'opaque' | 'transparent';
