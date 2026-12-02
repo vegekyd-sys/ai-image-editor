@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { getSceneImageDownloadUrl } from '@/lib/scene-image'
 import {
   getOptimizedUrl,
   getOriginFormatThumbnailUrl,
@@ -26,5 +27,27 @@ describe('Supabase image URLs', () => {
     expect(getThumbnailUrl(url, 400, 70, 533, 'contain')).toBe(
       'https://example.supabase.co/storage/v1/render/image/public/images/user/project/source.jpg?width=400&quality=70&height=533&resize=contain',
     )
+  })
+})
+
+describe('Scene-linked images', () => {
+  const url = 'https://scenes-ai.com/v1/assets/asset-1/media?v=source-v1&access=capability'
+
+  it('keeps the existing asset capability and requests bounded previews', () => {
+    expect(getOptimizedUrl(url)).toBe(url + '&preview=canvas')
+    expect(getThumbnailUrl(url, 400)).toBe(url + '&preview=thumb')
+    expect(getThumbnailUrl(getOptimizedUrl(url), 400)).toBe(url + '&preview=thumb')
+    expect(getOriginFormatThumbnailUrl(url, 400)).toBe(url + '&preview=thumb')
+    expect(getSceneImageDownloadUrl(getOptimizedUrl(url))).toBe(url + '&download=true')
+    expect(getOptimizedUrl(getSceneImageDownloadUrl(url)!)).toBe(url + '&preview=canvas')
+  })
+
+  it.each([
+    url.replace('scenes-ai.com', 'scenes-ai.com.example'),
+    url.replace('/media?', '/working/clip.mp4?'),
+    url.replace('https:', 'http:'),
+  ])('leaves other sources unchanged: %s', source => {
+    expect(getOptimizedUrl(source)).toBe(source)
+    expect(getSceneImageDownloadUrl(source)).toBeUndefined()
   })
 })
