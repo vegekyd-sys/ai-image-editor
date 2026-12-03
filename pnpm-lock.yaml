@@ -17,6 +17,9 @@ patchedDependencies:
   gesto@1.19.4:
     hash: f1663285bfba8d63455ff5991dd8a5e321c9e3df5b12fcb7b7744134adf2df83
     path: patches/gesto@1.19.4.patch
+  mediabunny@1.56.1:
+    hash: fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45
+    path: patches/mediabunny@1.56.1.patch
 
 importers:
 
@@ -198,7 +201,7 @@ importers:
         version: 0.468.0(react@19.2.3)
       mediabunny:
         specifier: 1.56.1
-        version: 1.56.1
+        version: 1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45)
       next:
         specifier: 16.1.6
         version: 16.1.6(@babel/core@7.29.0)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -7262,17 +7265,17 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@mediabunny/aac-encoder@1.56.1(mediabunny@1.56.1)':
+  '@mediabunny/aac-encoder@1.56.1(mediabunny@1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45))':
     dependencies:
-      mediabunny: 1.56.1
+      mediabunny: 1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45)
 
-  '@mediabunny/flac-encoder@1.56.1(mediabunny@1.56.1)':
+  '@mediabunny/flac-encoder@1.56.1(mediabunny@1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45))':
     dependencies:
-      mediabunny: 1.56.1
+      mediabunny: 1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45)
 
-  '@mediabunny/mp3-encoder@1.56.1(mediabunny@1.56.1)':
+  '@mediabunny/mp3-encoder@1.56.1(mediabunny@1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45))':
     dependencies:
-      mediabunny: 1.56.1
+      mediabunny: 1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45)
 
   '@mediapipe/tasks-vision@0.10.17': {}
 
@@ -7630,14 +7633,14 @@ snapshots:
 
   '@remotion/media-utils@4.0.527(react-dom@19.2.3(react@19.2.3))(react@19.2.3)':
     dependencies:
-      mediabunny: 1.56.1
+      mediabunny: 1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45)
       react: 19.2.3
       react-dom: 19.2.3(react@19.2.3)
       remotion: 4.0.527(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
 
   '@remotion/media@4.0.527(react-dom@19.2.3(react@19.2.3))(react@19.2.3)':
     dependencies:
-      mediabunny: 1.56.1
+      mediabunny: 1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45)
       react: 19.2.3
       react-dom: 19.2.3(react@19.2.3)
       remotion: 4.0.527(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -7764,7 +7767,7 @@ snapshots:
       '@remotion/web-renderer': 4.0.527(patch_hash=717092f9a274bbba2482818003728fa21a3a240dff04be677bea9f6082a0f6b6)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@remotion/zod-types': 4.0.527(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@tanstack/react-virtual': 3.14.9(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
-      mediabunny: 1.56.1
+      mediabunny: 1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45)
       memfs: 3.4.3
       open: 8.4.2
       prismjs: 1.30.0
@@ -7787,7 +7790,7 @@ snapshots:
 
   '@remotion/timeline-utils@4.0.527(react-dom@19.2.3(react@19.2.3))(react@19.2.3)':
     dependencies:
-      mediabunny: 1.56.1
+      mediabunny: 1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45)
       remotion: 4.0.527(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
     transitivePeerDependencies:
       - react
@@ -7806,11 +7809,11 @@ snapshots:
 
   '@remotion/web-renderer@4.0.527(patch_hash=717092f9a274bbba2482818003728fa21a3a240dff04be677bea9f6082a0f6b6)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)':
     dependencies:
-      '@mediabunny/aac-encoder': 1.56.1(mediabunny@1.56.1)
-      '@mediabunny/flac-encoder': 1.56.1(mediabunny@1.56.1)
-      '@mediabunny/mp3-encoder': 1.56.1(mediabunny@1.56.1)
+      '@mediabunny/aac-encoder': 1.56.1(mediabunny@1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45))
+      '@mediabunny/flac-encoder': 1.56.1(mediabunny@1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45))
+      '@mediabunny/mp3-encoder': 1.56.1(mediabunny@1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45))
       '@remotion/licensing': 4.0.527
-      mediabunny: 1.56.1
+      mediabunny: 1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45)
       react: 19.2.3
       react-dom: 19.2.3(react@19.2.3)
       remotion: 4.0.527(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -10903,7 +10906,7 @@ snapshots:
 
   media-typer@1.1.0: {}
 
-  mediabunny@1.56.1:
+  mediabunny@1.56.1(patch_hash=fc876b073e2229da01b9bd454265ec63c65b17dd724b0994cf40156790f78c45):
     dependencies:
       '@types/dom-mediacapture-transform': 0.1.11
       '@types/dom-webcodecs': 0.1.13

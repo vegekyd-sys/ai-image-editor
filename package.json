@@ -180,7 +180,8 @@
       "@ai-sdk/deepseek@3.0.42": "patches/@ai-sdk__deepseek@3.0.42.patch",
       "@remotion/renderer@4.0.527": "patches/@remotion__renderer@4.0.527.patch",
       "@remotion/web-renderer@4.0.527": "patches/@remotion__web-renderer@4.0.527.patch",
-      "gesto@1.19.4": "patches/gesto@1.19.4.patch"
+      "gesto@1.19.4": "patches/gesto@1.19.4.patch",
+      "mediabunny@1.56.1": "patches/mediabunny@1.56.1.patch"
     }
   }
 }
