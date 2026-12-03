@@ -5,6 +5,7 @@ import type { SkillContext, SkillResult } from './index';
 import { ProviderImageInputError } from '../provider-image-preflight';
 import { FalImage25RequestError } from '../models/fal-image25';
 import { NanoBanana21RequestError } from '../models/nano-banana-21';
+import { Flux31ImageError } from '../models/flux31-image';
 import { KlingImage4RequestError } from '../models/kling-image4';
 import { Seedream55RequestError } from '../models/seedream55';
 import { ZImageTurboRequestError } from '../models/fal-z-image-turbo';
@@ -15,6 +16,8 @@ import { ImageCapabilityError, planImageGeneration } from '../image-model-capabi
 export interface EditImageInput extends ImageGenerationOptions {
   editPrompt: string;
   midjourney?: Omit<MidjourneyRequest, 'prompt' | 'aspectRatio' | 'imageUrls'>;
+  flux31BoundingBoxes?: GenerateImageRequest['flux31BoundingBoxes'];
+  flux31Journal?: GenerateImageRequest['flux31Journal'];
   beforeKlingImage4Submit?: GenerateImageRequest['beforeKlingImage4Submit'];
   onKlingImage4Receipt?: GenerateImageRequest['onKlingImage4Receipt'];
   onSeedream55Receipt?: import('../models/types').GenerateImageRequest['onSeedream55Receipt'];
@@ -72,6 +75,7 @@ export async function editImage(
     aspectRatio, imageResolution, background, isNsfw,
     benignCharacterContent: input.benignCharacterContent, beforeImageRecovery: input.beforeImageRecovery, signal: input.signal, deadlineMs: input.deadlineMs,
     imageQuality: input.imageQuality, imageReasoningEffort: input.imageReasoningEffort, outputFormat: input.outputFormat, frameCount: input.frameCount, frameDurationMs: input.frameDurationMs, gifFrameSize: input.gifFrameSize,
+    flux31BoundingBoxes: input.flux31BoundingBoxes, flux31Journal: input.flux31Journal,
     beforeKlingImage4Submit: input.beforeKlingImage4Submit, onKlingImage4Receipt: input.onKlingImage4Receipt,
     onSeedream55Receipt: input.onSeedream55Receipt, midjourney: input.midjourney, onMidjourneyReceipt: input.onMidjourneyReceipt,
     thinkingEffort: 'minimal' as const,
@@ -88,7 +92,7 @@ export async function editImage(
     if (result.fallbackUsed) message += ` Generated with ${result.model} after a completed provider refusal; do not repeat the generation.`;
     return { success: true, message, image: result.image, images: result.images, taskId: result.taskId, usedModel: result.model, provider: result.provider, contentBlocked: result.contentBlocked, usage: result.usage, recovery: result.recovery };
   } catch (error) {
-    if (error instanceof KlingImage4RequestError || error instanceof MidjourneyRequestError || error instanceof Seedream55RequestError) return { success: false, taskId: error.taskId, message: `${error.message}${error.taskId ? ` Task: ${error.taskId}. Query this accepted task; do not submit again.` : ''}` };
+    if (error instanceof Flux31ImageError || error instanceof KlingImage4RequestError || error instanceof MidjourneyRequestError || error instanceof Seedream55RequestError) return { success: false, taskId: error.taskId, message: `${error.message}${error.taskId ? ` Task: ${error.taskId}. Query this accepted task; do not submit again.` : ''}` };
     if (error instanceof ZImageTurboRequestError) return { success: false, message: error.message };
     if (error instanceof ImageProviderRefusalError || error instanceof ImageCapabilityError || error instanceof NanoBanana21RequestError || error instanceof ProviderImageInputError || error instanceof WanImageRequestError || error instanceof FalImage25RequestError) {
 

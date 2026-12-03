@@ -885,6 +885,8 @@ const zh = {
   'model.zImageTurbo.name': 'Z-Image Turbo',
   'model.zImageTurbo.desc': '极速 1K 文生图与单图重绘',
   'model.zImageTurbo.badge': '极速',
+  'model.flux31Image.name': 'FLUX 3.1 Image',
+  'model.flux31Image.desc': '1K–4K 生成和参考图编辑，支持按框定位物体',
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K–8K 图片与参考编辑，最多 10 张输入图',
   'model.seedream55.name': 'Seedream 5.5',

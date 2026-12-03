@@ -1,4 +1,7 @@
 import { zImageTurboEndpoint } from './models/fal-z-image-turbo';
+import { flux31BoundingBoxesSchema } from './flux31-layout';
+import { Flux31ImageError, flux31Endpoint, type Flux31ImageReceipt } from './models/flux31-image';
+import { createImageSubmissionJournal } from './models/image-submission-journal';
 import { createKlingImage4Journal } from './models/kling-image4-journal';
 import { createModelPriceTool } from './model-price-tool';
 import { validatePrimaryVideoFraming } from './composition-video-framing';
@@ -1495,6 +1498,7 @@ function createGenerateImageTool(
       imageResolution: z.string().optional().describe('Output resolution preference; Kling Image 4.0 uses exact 2K/4K/8K (default 2K), 1K/2K/4K for other models, or Seedream 5.5 1K/1.5K/2K/3K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Use larger tiers only when requested. Unsupported preferences relax before submission, including NSFW Spicy requests.'),
         aspectRatio: z.string().optional().describe('Target aspect ratio e.g. "4:5", "1:1", "16:9". For a pure existing-image cutout, omit this field to preserve the source canvas. If the user explicitly requests a new transparent layout/canvas ratio, pass it.'),
         background: z.enum(['auto', 'opaque', 'transparent']).optional().describe('Output background preference. Set "transparent" for transparent/no background, background removal, 抠图/抠像/去背景 or reusable alpha assets. Also pass media_index for source-image cutout. Conflicts are resolved to deliver an image; see the capability table.'),
+        flux31BoundingBoxes: flux31BoundingBoxesSchema.optional().describe('FLUX 3.1 Image layout for explicit model flux-3.1-image. Add at most 32 boxes with normalized 0–1 edges. Use box for placement. To move or remove a reference object use its zero-based source_image_index, source_box and optional target_box. Refer to a labeled object as <label> in editPrompt.'),
         midjourney: z.object({
           speed: z.enum(['fast', 'draft']).optional(),
           quality: z.enum(['standard', 'hd']).optional(),
@@ -1508,7 +1512,7 @@ function createGenerateImageTool(
         media_index: z.number().optional().describe('1-based index of the snapshot to edit (<<<media_1>>> = 1, <<<media_2>>> = 2, ...). Omit the field entirely for text-to-image (no photo sent); never send 0. For most edits, pass the current snapshot index.'),
         reference_media_indices: z.array(z.number()).optional().describe('1-based indices of snapshots to use as reference images (e.g. [1, 3] to reference <<<media_1>>> and <<<media_3>>>). Use when combining elements from multiple snapshots — e.g. "use the person from media_1 and the background from media_2". The editPrompt should describe how to combine them (e.g. "Place the person from Media 2 into the scene of Media 1").'),
       }),
-      execute: async ({ editPrompt, skill, model, isNsfw, benignCharacterContent, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat: requestedFormat, frameCount, frameDurationMs, gifFrameSize, midjourney, style_reference_media_indices, media_index, reference_media_indices, retake_source }, executionOptions) => {
+      execute: async ({ editPrompt, skill, model, isNsfw, benignCharacterContent, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat: requestedFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, midjourney, style_reference_media_indices, media_index, reference_media_indices, retake_source }, executionOptions) => {
         const outputFormat = requestedFormat === 'auto' ? undefined : requestedFormat;
         if (isNsfw) ctx.isNsfw = true;
         // GPT-5.6 currently fills omitted optional numeric tool fields with 0.
@@ -1564,7 +1568,7 @@ function createGenerateImageTool(
         let billingModel: ImageGenerationPlan['model'];
         let imagePlan: ImageGenerationPlan;
         try {
-          imagePlan = planImageGeneration({ image: editTarget, references: resolvedRefs.map(url => ({ url, role: 'reference' })), prompt: editPrompt, model: resolvedModel, category: skill, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, midjourney: mjOptions, isNsfw: ctx.isNsfw });
+          imagePlan = planImageGeneration({ image: editTarget, references: resolvedRefs.map(url => ({ url, role: 'reference' })), prompt: editPrompt, model: resolvedModel, category: skill, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, midjourney: mjOptions, isNsfw: ctx.isNsfw });
           billingModel = imagePlan.model;
         } catch (error) {
           return { success: false, message: error instanceof Error ? error.message : 'The selected image model is unavailable.', error: error instanceof ImageCapabilityError ? error.code : 'model_retired', ...(error instanceof ImageCapabilityError ? { conflicts: error.conflicts, compatibleModels: error.compatibleModels } : {}) };
@@ -1605,9 +1609,15 @@ function createGenerateImageTool(
         if (billingModel === 'kling-image-4.0' && (!ctx.supabase || !ctx.userId || !executionOptions?.toolCallId)) return { success: false, terminal: true, message: 'Kling Image 4.0 needs an authenticated durable request before submission.' };
         const klingJournal = billingModel === 'kling-image-4.0'
           ? createKlingImage4Journal(ctx.userId!, `${ctx.projectId}:${executionOptions!.toolCallId}`) : undefined;
+        if (billingModel === 'flux-3.1-image' && (!ctx.supabase || !ctx.userId || !executionOptions?.toolCallId)) {
+          return { success: false, terminal: true, message: 'FLUX 3.1 Image requires an authenticated durable request.' };
+        }
+        const flux31Journal = billingModel === 'flux-3.1-image'
+          ? createImageSubmissionJournal<Flux31ImageReceipt>('flux31-image', ctx.userId!, `${ctx.projectId}:${executionOptions!.toolCallId}`,
+            (message, taskId) => new Flux31ImageError(message, taskId)) : undefined;
         const imageStartedAt = Date.now();
         const skillResult = await editImage(
-          { editPrompt, ...klingJournal, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: resolvedModel, isNsfw: ctx.isNsfw,
+          { editPrompt, ...klingJournal, flux31Journal, flux31BoundingBoxes, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: resolvedModel, isNsfw: ctx.isNsfw,
             benignCharacterContent, signal: executionOptions?.abortSignal,
             beforeImageRecovery: request => authorizeImageRecovery(ctx.userId, request),
           },
@@ -1624,6 +1634,15 @@ function createGenerateImageTool(
             'zh-Hant': 'Nano Banana 2.1 的圖片服務傳回計費錯誤（402），這次未傳回圖片。',
             en: 'The Nano Banana 2.1 image service returned a billing error (402). No image was returned for this request.',
             ja: 'Nano Banana 2.1 の画像サービスで課金エラー（402）が発生し、今回は画像が返されませんでした。',
+          },
+        };
+        if (billingModel === 'flux-3.1-image' && !skillResult.success) return {
+          success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message,
+          userMessage: {
+            zh: 'FLUX 3.1 Image 这次未交付图片。若已有任务编号，请先查该任务。',
+            'zh-Hant': 'FLUX 3.1 Image 這次未交付圖片。若已有任務編號，請先查詢該任務。',
+            en: 'FLUX 3.1 Image did not deliver an image. Check the existing task if you have a task ID.',
+            ja: '今回は FLUX 3.1 Image の画像を取得できませんでした。タスク ID がある場合は、そのタスクを確認してください。',
           },
         };
         if (billingModel === 'kling-image-4.0' && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };
@@ -1687,8 +1706,9 @@ function createGenerateImageTool(
           provider: skillResult.provider,
           ...(billingModel === 'z-image-turbo' ? { providerModel: zImageTurboEndpoint(imageInputCount) } : {}),
           ...(billingModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
+          ...(billingModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imageInputCount) } : {}),
           ...(billingModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),
-          imageResolution: imagePlan.request.imageResolution ?? (billingModel === 'kling-image-4.0' ? '2K' : undefined),
+          imageResolution: imagePlan.request.imageResolution ?? (billingModel === 'kling-image-4.0' ? '2K' : billingModel === 'flux-3.1-image' ? '1K' : undefined),
           aspectRatio: imagePlan.request.aspectRatio,
           background: imagePlan.request.background,
           // Recovery uses Nano native tuning, not the refused GPT tuning.
@@ -1746,6 +1766,7 @@ function createGenerateImageTool(
           usedModel: skillResult.usedModel,
           ...(skillResult.usedModel === 'z-image-turbo' ? { providerModel: zImageTurboEndpoint(imageInputCount) } : {}),
           ...(skillResult.usedModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
+          ...(skillResult.usedModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imageInputCount) } : {}),
           ...(skillResult.usedModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),
           contentBlocked: skillResult.contentBlocked,
         };

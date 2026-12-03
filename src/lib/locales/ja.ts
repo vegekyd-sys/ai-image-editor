@@ -1115,6 +1115,8 @@ const ja = {
   'model.zImageTurbo.name': 'Z-Image Turbo',
   'model.zImageTurbo.desc': '高速 1K テキスト画像生成・1 枚の画像から描き直し',
   'model.zImageTurbo.badge': '最速',
+  'model.flux31Image.name': 'FLUX 3.1 Image',
+  'model.flux31Image.desc': '1K〜4K の画像生成と参照編集。範囲指定でオブジェクトを配置',
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K〜8K の画像生成・参照編集、入力は最大 10 枚',
   'model.seedream55.name': 'Seedream 5.5',

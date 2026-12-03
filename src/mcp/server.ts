@@ -1,3 +1,6 @@
+import { flux31BoundingBoxesSchema } from '../lib/flux31-layout';
+import { Flux31ImageError, flux31Endpoint, type Flux31ImageReceipt } from '../lib/models/flux31-image';
+import { createImageSubmissionJournal } from '../lib/models/image-submission-journal';
 import { zImageTurboEndpoint } from '../lib/models/fal-z-image-turbo';
 import { imagePricingInput, type ImagePricingInput } from '../lib/billing/image-pricing-policy';
 import { createKlingImage4Journal } from '../lib/models/kling-image4-journal';
@@ -81,7 +84,7 @@ function formatResult(image: string, message: string, prefix: string, saveToDisk
 export interface McpServerOptions {
   authenticateStdioAudio?: () => Promise<{ userId: string; keyId: string }>;
   /** Store hosted originals before billing, keeping large base64 payloads out of JSON responses. */
-  publishImageOriginal?: (image: string, taskId: string, model: 'kling-image-4.0' | 'seedream-5.5') => Promise<string>;
+  publishImageOriginal?: (image: string, taskId: string, model: 'kling-image-4.0' | 'seedream-5.5' | 'flux-3.1-image') => Promise<string>;
   /** HTTP user workspace receipt; saved before polling an accepted Seedream task. */
   onSeedream55Receipt?: import('../lib/models/types').GenerateImageRequest['onSeedream55Receipt'];
   /** HTTP clients receive original media bytes; stdio may save to disk. */
@@ -145,7 +148,7 @@ export function createMakaronMcpServer(options?: McpServerOptions) {
 ${formatImageCapabilitiesForAgent()}
 
 When skill is set, the caller reads the skill prompt and supplies its instructions in editPrompt.
-Input image can be a local file path (stdio), URL, or base64 data URL. Kling Image 4.0 and Seedream 5.5 require uploaded public HTTPS originals (the CLI uploads local files automatically). Omit image for text-to-image generation.
+Input image can be a local file path (stdio), URL, or base64 data URL. Kling Image 4.0, Seedream 5.5 and FLUX 3.1 Image require uploaded public HTTPS originals (the CLI uploads local files automatically). Omit image for text-to-image generation.
 Generation timing varies; report actual completion. Unknown submissions are never repeated. An independently assessed benign-character request may use one compatible alternate after a terminal provider refusal; callers must not add retries.`,
     {
       image: z.string().nullish().describe('Input image: local file path, URL, or base64 data URL. Omit for text-to-image generation.'),
@@ -169,12 +172,13 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         seed: z.number().int().min(0).max(4294967295).optional(), raw: z.boolean().optional(),
       }).nullish().describe('Only for explicit mj-v8.2. Fast 4 / Draft 24 / HD 4 candidates. Style references require public HTTPS URLs. HD regenerates, not lossless upscaling. The natural-language brief is converted automatically.'),
       aspectRatio: z.string().nullish().describe('Target aspect ratio e.g. "4:5", "1:1", "16:9"'),
-      imageRequestId: z.string().uuid().optional().describe('Required for Kling Image 4.0: stable UUID per generation. Reuse on retry; the server never repeats an accepted or uncertain paid POST.'),
+      flux31BoundingBoxes: flux31BoundingBoxesSchema.optional().describe('FLUX 3.1 Image layout for explicit model flux-3.1-image. Add at most 32 boxes with normalized 0–1 edges. Use box for placement. To move or remove a reference object use its zero-based source_image_index, source_box and optional target_box. Refer to a labeled object as <label> in editPrompt.'),
+      imageRequestId: z.string().uuid().optional().describe('Required for Kling Image 4.0 and FLUX 3.1 Image: stable UUID per generation. Reuse on retry; the server never repeats an accepted or uncertain paid POST.'),
       background: z.enum(['auto', 'opaque', 'transparent']).nullish().describe('Output background preference. Set transparent for cutout/alpha assets. Explicit Kling Image 4.0 rejects transparent backgrounds and unsupported resolutions without fallback; see the capability table.'),
     },
     async (params) => {
       try {
-        const plan = planImageGeneration({ image: params.image ?? undefined, references: params.referenceImages?.map(url => ({ url, role: 'reference' })), prompt: params.editPrompt, model: params.model ?? undefined, background: params.background ?? undefined, category: params.skill ?? undefined, aspectRatio: params.aspectRatio ?? undefined, imageResolution: params.imageResolution ?? undefined, imageQuality: params.imageQuality ?? undefined, imageReasoningEffort: params.imageReasoningEffort ?? undefined, outputFormat: params.outputFormat ?? undefined, frameCount: params.frameCount ?? undefined, frameDurationMs: params.frameDurationMs ?? undefined, gifFrameSize: params.gifFrameSize ?? undefined, isNsfw: params.isNsfw ?? undefined, midjourney: params.midjourney ?? undefined });
+        const plan = planImageGeneration({ image: params.image ?? undefined, references: params.referenceImages?.map(url => ({ url, role: 'reference' })), prompt: params.editPrompt, model: params.model ?? undefined, background: params.background ?? undefined, category: params.skill ?? undefined, aspectRatio: params.aspectRatio ?? undefined, imageResolution: params.imageResolution ?? undefined, imageQuality: params.imageQuality ?? undefined, imageReasoningEffort: params.imageReasoningEffort ?? undefined, outputFormat: params.outputFormat ?? undefined, frameCount: params.frameCount ?? undefined, frameDurationMs: params.frameDurationMs ?? undefined, gifFrameSize: params.gifFrameSize ?? undefined, flux31BoundingBoxes: params.flux31BoundingBoxes, isNsfw: params.isNsfw ?? undefined, midjourney: params.midjourney ?? undefined });
         const imageInputCount = (plan.request.image ? 1 : 0) + (plan.request.references?.length ?? 0);
         const imagePricing = imagePricingInput(plan.request);
         // Credit check before execution
@@ -185,6 +189,12 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         if (plan.model === 'kling-image-4.0' && (!options?.userId || !params.imageRequestId || !options.publishImageOriginal)) return { isError: true, content: [{ type: 'text' as const, text: 'Kling Image 4.0 requires an authenticated hosted user and a stable imageRequestId UUID. Nothing was submitted.' }] };
         const klingJournal = plan.model === 'kling-image-4.0'
           ? createKlingImage4Journal(options!.userId!, params.imageRequestId!) : undefined;
+        if (plan.model === 'flux-3.1-image' && (!options?.userId || !params.imageRequestId || !options.publishImageOriginal)) {
+          return { isError: true, content: [{ type: 'text' as const, text: 'FLUX 3.1 Image requires an authenticated hosted user and a stable imageRequestId UUID.' }] };
+        }
+        const flux31Journal = plan.model === 'flux-3.1-image'
+          ? createImageSubmissionJournal<Flux31ImageReceipt>('flux31-image', options!.userId!, params.imageRequestId!,
+            (message, taskId) => new Flux31ImageError(message, taskId)) : undefined;
         const t0 = Date.now();
         const allowBareBase64 = plan.model === 'gemini-2.1';
         const image = params.image ? resolveImage(params.image, allowBareBase64) : undefined;
@@ -199,6 +209,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
           {
             editPrompt: wrappedPrompt,
             ...klingJournal,
+            flux31Journal, flux31BoundingBoxes: params.flux31BoundingBoxes,
             midjourney: params.midjourney ?? undefined,
             skill: params.skill ?? undefined,
             preferredModel: params.model ?? undefined,
@@ -220,7 +231,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         }
         // Leave headroom for the MCP envelope under the 4.5 MB hosted response limit.
         const originalModel = result.usedModel;
-        const publishOriginal = originalModel === 'kling-image-4.0'
+        const publishOriginal = originalModel === 'kling-image-4.0' || originalModel === 'flux-3.1-image'
           || (originalModel === 'seedream-5.5' && result.image.length > 4_000_000);
         const originalUrl = publishOriginal && options?.publishImageOriginal && result.taskId
           ? await options.publishImageOriginal(result.image, result.taskId, originalModel)
@@ -228,13 +239,14 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         await options?.onToolComplete?.('makaron_edit_image', result.usedModel, Date.now() - t0, result.usage, { imagePricing });
         const receiptInfo = result.usedModel === 'z-image-turbo' && result.taskId
           ? ` Provider: fal; provider model: ${zImageTurboEndpoint(imageInputCount)}; request: ${result.taskId}.`
+          : result.usedModel === 'flux-3.1-image' && result.taskId ? ` Provider: fal; provider model: ${flux31Endpoint(imageInputCount)}; task: ${result.taskId}.`
           : result.usedModel === 'kling-image-4.0' && result.taskId ? ` Provider: fal; provider model: kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}; task: ${result.taskId}.` : result.usedModel === 'seedream-5.5' && result.taskId ? ` Provider: evolink; provider model: doubao-seedream-5.5; task: ${result.taskId}.` : '';
         const msg = (result.usedModel
           ? `${result.message} (model: ${result.usedModel})`
           : result.message) + receiptInfo;
         if (originalUrl) {
           const jpeg = result.image.startsWith('data:image/jpeg;');
-          const prefix = result.usedModel === 'kling-image-4.0' ? 'kling-image4' : 'seedream55';
+          const prefix = result.usedModel === 'kling-image-4.0' ? 'kling-image4' : result.usedModel === 'flux-3.1-image' ? 'flux31-image' : 'seedream55';
           return { content: [
             { type: 'text' as const, text: msg },
             { type: 'resource_link' as const, name: `${prefix}-${result.taskId}.${jpeg ? 'jpg' : 'png'}`, uri: originalUrl, mimeType: jpeg ? 'image/jpeg' : 'image/png' },

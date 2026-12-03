@@ -806,6 +806,9 @@ are different from Makaron credits. Native 4K uses EvoLink, never Eco enhancemen
 
 Kling Image 4.0 (`--image-model kling-image-4.0`) generates or edits one native PNG at `--image-resolution 2K|4K|8K` (default 2K) on fal. You can include up to 10 ordered reference images, counting the source image. The CLI uploads local files automatically. Each input must be at most 30 MiB, at least 300 pixels on both sides, with an aspect ratio from 0.4 to 2.5. Refer to them as `@Image1`, `@Image2`. Keep the image request UUID printed by the CLI. If the response is uncertain, pass the same UUID with `--image-request-id <uuid>` to check the existing receipt without a second submission or charge. Hosted MCP requires `imageRequestId`. Pick a model with native transparency for cutouts. Kling Image 4.0 uses prompt-guided edits, so areas outside the requested edit can change.
 
+FLUX 3.1 Image (`--image-model flux-3.1-image`) supports 1K, 2K and 4K JPEG/PNG and up to ten ordered edit inputs. Pass `--bounding-boxes <json-file>` to place an object using `description` and normalized `box` edges (`x_min`, `y_min`, `x_max`, `y_max`). For a move, use `source_image_index` (zero-based), `source_box` and `target_box`. Omit `target_box` to remove the object. Keep the printed request ID for recovery.
+
+
 
 ### Director private preview
 

@@ -886,6 +886,8 @@ const en = {
   'model.zImageTurbo.name': 'Z-Image Turbo',
   'model.zImageTurbo.desc': 'Fast 1K text-to-image and single-image restyling',
   'model.zImageTurbo.badge': 'Fastest',
+  'model.flux31Image.name': 'FLUX 3.1 Image',
+  'model.flux31Image.desc': '1K–4K generation and reference editing with object placement boxes',
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K–8K generation and reference editing, up to 10 inputs',
   'model.seedream55.name': 'Seedream 5.5',

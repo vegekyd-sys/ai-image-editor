@@ -2094,8 +2094,9 @@ Usage:
 Options:
   --image <file|url>        Base image to edit. Omit for text-to-image.
   --ref <file|url>          Additional reference image. Repeatable; model-specific limit (Nano Banana 2.1: 14 total inputs).
-  --image-request-id <uuid> Stable Kling Image 4.0 generation ID; reuse to inspect a repeated attempt.
-  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or z-image-turbo. Legacy qwen maps to qwen-spicy.
+  --image-request-id <uuid> Stable generation ID for Kling Image 4.0 or FLUX 3.1 Image.
+  --bounding-boxes <path>   FLUX 3.1 Image layout as a JSON file (or - for stdin).
+  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, z-image-turbo, or flux-3.1-image. Legacy qwen maps to qwen-spicy.
   --skill <id>              enhance, creative, wild, or captions.
   --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. Z-Image Turbo supports 1K. Auto remains Flare-first.
   --nsfw                  Route NSFW directly to Qwen Spicy.
@@ -3346,6 +3347,15 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       editSourceFile = args[++i];
       editArgs.image = imageToArg(editSourceFile);
     }
+    else if (args[i] === '--bounding-boxes') {
+      const path = args[++i];
+      if (!path || path.startsWith('--')) { console.error('--bounding-boxes requires a JSON file or - for stdin.'); process.exit(1); }
+      try {
+        const boxes = readJsonInput(path);
+        if (!Array.isArray(boxes) || !boxes.length || boxes.length > 32) throw new Error('expected an array of 1–32 boxes');
+        editArgs.flux31BoundingBoxes = boxes;
+      } catch (error) { console.error(`Invalid --bounding-boxes: ${error.message}`); process.exit(1); }
+    }
     else if (args[i] === '--image-request-id' && args[i + 1]) editArgs.imageRequestId = args[++i];
     else if (args[i] === '--image-model' && args[i + 1]) editArgs.model = args[++i];
     else if (args[i] === '--model' && args[i + 1]) {
@@ -3416,16 +3426,20 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     editArgs.midjourney = mjArgs;
   }
   editArgs.editPrompt = promptParts.join(' ');
-  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|z-image-turbo] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
+  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|z-image-turbo|flux-3.1-image] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
   if (editArgs.model === 'z-image-turbo' && Number(Boolean(editSourceFile)) + editReferenceFiles.length > 1) {
     console.error('Z-Image Turbo accepts one total input. Pass one --image or one --ref.');
     process.exit(1);
   }
-  if (editArgs.model === 'kling-image-4.0') {
+  if (editArgs.flux31BoundingBoxes && editArgs.model !== 'flux-3.1-image') {
+    console.error('--bounding-boxes requires --image-model flux-3.1-image.');
+    process.exit(1);
+  }
+  if (['kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
     editArgs.imageRequestId ||= randomUUID();
     process.stderr.write(`Image request ID: ${editArgs.imageRequestId} (retain it; never repeat an uncertain paid submission with a new ID)\n`);
   }
-  if (['seedream-5.5', 'kling-image-4.0'].includes(editArgs.model)) {
+  if (['seedream-5.5', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
     const sources = [...(editSourceFile ? [editSourceFile] : []), ...editReferenceFiles];
     if (sources.length > 10) { console.error('This model accepts at most 10 inputs including the base.'); process.exit(1); }
     const localFiles = sources.filter(source => !isHttpUrl(source));

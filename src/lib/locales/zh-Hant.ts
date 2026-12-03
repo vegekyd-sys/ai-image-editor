@@ -1113,6 +1113,8 @@ const zhHant = {
   'model.zImageTurbo.name': 'Z-Image Turbo',
   'model.zImageTurbo.desc': '極速 1K 文字生圖與單圖重繪',
   'model.zImageTurbo.badge': '極速',
+  'model.flux31Image.name': 'FLUX 3.1 Image',
+  'model.flux31Image.desc': '1K–4K 生成和參考圖編輯，支援用邊界框定位物件',
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K–8K 圖片與參考編輯，最多 10 張輸入圖',
   'model.seedream55.name': 'Seedream 5.5',
