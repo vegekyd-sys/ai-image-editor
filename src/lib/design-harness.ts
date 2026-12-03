@@ -8,6 +8,7 @@ import { parse } from '@babel/parser';
 import traverse from '@babel/traverse';
 import { transform as sucraseTransform } from 'sucrase';
 import type { EditableField } from '@/types';
+import { unboundRemotionClipSourceMessage } from './remotion-clip-source-validation';
 import {
   type EditableCoverage,
 } from './editor/editable-manifest';
@@ -144,6 +145,8 @@ export function validateDesignReport(result: DesignResult): DesignValidationRepo
   // Check 5: Image URLs valid
   const urlError = checkImageUrls(result.code);
   if (urlError) blocking.push(urlError);
+  const clipSourceError = unboundRemotionClipSourceMessage(authoredCode);
+  if (clipSourceError) blocking.push(clipSourceError);
 
   // Check 6: Editable metadata is best-effort. A bad or stale field must never
   // make an otherwise playable composition fail publication or ask the Agent
