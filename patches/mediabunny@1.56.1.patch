@@ -1,0 +1,56 @@
+diff --git a/dist/bundles/mediabunny.cjs b/dist/bundles/mediabunny.cjs
+index dd9340dc60300538704f81ca6dc900233de48f91..e9235797f1fd778fb4cfc73a5943d4a472d483d6 100644
+--- a/dist/bundles/mediabunny.cjs
++++ b/dist/bundles/mediabunny.cjs
+@@ -7250,7 +7250,8 @@ var Mediabunny = (() => {
+             const matrixCoefficients = readU16Be(slice);
+             let fullRange = void 0;
+             if (colourType === "nclx") {
+-              fullRange = Boolean(readU8(slice) & 128);
++              // Some older MP4 muxers omit the nclx range flag. Assume limited range.
++              fullRange = slice.filePos < boxEndPos && Boolean(readU8(slice) & 128);
+             }
+             track.info.colorSpace = {
+               primaries: COLOR_PRIMARIES_MAP_INVERSE[colourPrimaries],
+diff --git a/dist/bundles/mediabunny.node.cjs b/dist/bundles/mediabunny.node.cjs
+index 9c8a50d4345a8ea579589bf9882f02f2017dff75..19995d1795e281e93a156e769be367ab9aca935f 100644
+--- a/dist/bundles/mediabunny.node.cjs
++++ b/dist/bundles/mediabunny.node.cjs
+@@ -7247,7 +7247,8 @@ var Mediabunny = (() => {
+             const matrixCoefficients = readU16Be(slice);
+             let fullRange = void 0;
+             if (colourType === "nclx") {
+-              fullRange = Boolean(readU8(slice) & 128);
++              // Some older MP4 muxers omit the nclx range flag. Assume limited range.
++              fullRange = slice.filePos < boxEndPos && Boolean(readU8(slice) & 128);
+             }
+             track.info.colorSpace = {
+               primaries: COLOR_PRIMARIES_MAP_INVERSE[colourPrimaries],
+diff --git a/dist/modules/src/isobmff/isobmff-demuxer.js b/dist/modules/src/isobmff/isobmff-demuxer.js
+index 575d5ed03a4f39d149089e67cb6c47e59ee7408e..3022e22ce257a226ee3d77c767cca8d6e35fd320 100644
+--- a/dist/modules/src/isobmff/isobmff-demuxer.js
++++ b/dist/modules/src/isobmff/isobmff-demuxer.js
+@@ -1124,7 +1124,8 @@ export class IsobmffDemuxer extends Demuxer {
+                     const matrixCoefficients = readU16Be(slice);
+                     let fullRange = undefined;
+                     if (colourType === 'nclx') {
+-                        fullRange = Boolean(readU8(slice) & 0x80);
++                        // Some older MP4 muxers omit the nclx range flag. Assume limited range.
++                        fullRange = slice.filePos < boxEndPos && Boolean(readU8(slice) & 0x80);
+                     }
+                     track.info.colorSpace = {
+                         primaries: COLOR_PRIMARIES_MAP_INVERSE[colourPrimaries],
+diff --git a/src/isobmff/isobmff-demuxer.ts b/src/isobmff/isobmff-demuxer.ts
+index 347461b470b28eac8f8997a77e4c29331cc92c31..3cf3810050912f4728f184bbbadab54763a181db 100644
+--- a/src/isobmff/isobmff-demuxer.ts
++++ b/src/isobmff/isobmff-demuxer.ts
+@@ -1516,7 +1516,8 @@ export class IsobmffDemuxer extends Demuxer {
+ 
+ 				let fullRange: boolean | undefined = undefined;
+ 				if (colourType === 'nclx') {
+-					fullRange = Boolean(readU8(slice) & 0x80);
++					// Some older MP4 muxers omit the nclx range flag. Assume limited range.
++					fullRange = slice.filePos < boxEndPos && Boolean(readU8(slice) & 0x80);
+ 				}
+ 
+ 				track.info.colorSpace = {
