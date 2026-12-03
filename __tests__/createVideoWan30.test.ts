@@ -61,6 +61,27 @@ describe('Wan 3.0 MuleRouter integration', () => {
     expect(validateVideoModelRequest({ model: 'wan-3.0-prime', operation: 'edit' })).toContain('does not expose typed video edit')
   })
 
+  it.each(['wan-3.0', 'wan-3.0-prime'])('rejects fractional output before reserving or submitting for %s', async videoModel => {
+    const submit = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toMatchObject({ duration: 17 })
+      return taskCreated('11111111-1111-4111-8111-111111111111')
+    })
+    const reserve = vi.fn(async () => {})
+    vi.stubGlobal('fetch', submit)
+    const { createVideo } = await import('@/lib/skills/create-video')
+    const input = { script: 'A paper planet turns slowly.', images: [], videoModel, onBeforeProviderSubmit: reserve }
+
+    expect(await createVideo({ ...input, duration: 16.5 })).toMatchObject({
+      success: false, message: expect.stringContaining('a whole number of seconds'),
+    })
+    expect(reserve).not.toHaveBeenCalled()
+    expect(submit).not.toHaveBeenCalled()
+
+    expect(await createVideo({ ...input, duration: 17 })).toMatchObject({ success: true })
+    expect(reserve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ durationSec: 17 }))
+    expect(submit).toHaveBeenCalledOnce()
+  })
+
   it('rejects Wan reference-plus-output requests before calling MuleRouter', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)

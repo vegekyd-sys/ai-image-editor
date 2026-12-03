@@ -10,7 +10,7 @@ import {
   refundCredits,
   requireCredits,
 } from '@/lib/billing/credits'
-import { getVideoModelRetirementError, getVideoModelCapability, resolveProductVideoModelId, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo } from '@/lib/video-model-capabilities'
+import { getVideoModelRetirementError, getVideoModelCapability, resolveProductVideoModelId, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo, validateVideoModelRequest } from '@/lib/video-model-capabilities'
 import { native4kQuoteResult, native4kNeedsDisclosure } from '@/lib/billing/seedance25-native4k'
 import { isSeedance25Native4k } from '@/lib/video-model-capabilities'
 import { quoteVideo } from '@/lib/billing/media-pricing'
@@ -96,6 +96,10 @@ export async function POST(req: NextRequest) {
       model: selectedVideoModel,
       operation: videoOperation,
     })
+    if (videoRoute.provider === 'mulerouter') {
+      const modelError = validateVideoModelRequest({ model: selectedVideoModel, outputDuration: effectiveDuration })
+      if (modelError) return NextResponse.json({ error: modelError }, { status: 400 })
+    }
     let providerAutoVideoUrls = autoVideoUrls
     if (autoVideoUrls.length > 0) {
       const { prepareProviderVideoReferences } = await import('@/lib/provider-video-reference')

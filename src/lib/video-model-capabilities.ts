@@ -1279,8 +1279,13 @@ export function validateVideoModelRequest(options: {
     }
   }
 
-  if ((normalizedModel === 'wan-3.0' || normalizedModel === 'wan-3.0-prime') && options.operation && options.operation !== 'generate') {
-    return 'Wan 3.0 supports generation with multimodal references, but does not expose typed video edit or extend operations. Use video_operation="generate" with feature references.'
+  if (normalizedModel === 'wan-3.0' || normalizedModel === 'wan-3.0-prime') {
+    if (options.operation && options.operation !== 'generate') {
+      return 'Wan 3.0 supports generation with multimodal references, but does not expose typed video edit or extend operations. Use video_operation="generate" with feature references.'
+    }
+    if (options.outputDuration != null && !Number.isInteger(options.outputDuration)) {
+      return `${capability.label} output duration must be a whole number of seconds from ${capability.minOutputDuration} to ${capability.maxOutputDuration}. Choose an integer that fits the reference video budget.`
+    }
   }
 
   if (options.operation === 'edit' && ['seedance-2.5', 'seedance-2.5-eco'].includes(normalizeVideoModelId(options.model)) && options.outputDuration !== -1) {
