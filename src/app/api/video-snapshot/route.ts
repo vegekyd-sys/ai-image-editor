@@ -9,7 +9,7 @@ import {
   reserveFixedCredits,
 } from '@/lib/billing/credits'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
-import { getVideoModelCapability, resolveProductVideoModelId, resolvePersistedVideoDuration, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo } from '@/lib/video-model-capabilities'
+import { getVideoModelCapability, resolveProductVideoModelId, resolvePersistedVideoDuration, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo, validateVideoEditAudio } from '@/lib/video-model-capabilities'
 import { native4kQuoteResult, native4kNeedsDisclosure } from '@/lib/billing/seedance25-native4k'
 import { isSeedance25Native4k } from '@/lib/video-model-capabilities'
 import { quoteVideo } from '@/lib/billing/media-pricing'
@@ -102,6 +102,9 @@ export async function POST(req: NextRequest) {
     const dbSnaps = snapshotsResult.data
 
     if (!project) return NextResponse.json({ error: 'Project not found' }, { status: 404 })
+
+    const editAudioError = validateVideoEditAudio({ model: selectedVideoModel, operation: videoOperation, generateAudio, keepOriginalSound })
+    if (editAudioError) return NextResponse.json({ error: editAudioError }, { status: 400 })
     if (project.user_id !== userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
     // Save original imageUrls before mutation (for detail view display)

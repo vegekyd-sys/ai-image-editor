@@ -369,7 +369,6 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   };
   const isKling4Family = isKling4FamilyModel(provider);
   if (isKling4Family && motionControl) return { success: false, message: `${route.label} does not expose motion control through this adapter. No fallback submitted.` };
-  if (isKling4Family && videoOperation === 'edit' && (generateAudio === true || keepOriginalSound === false)) return { success: false, message: `${route.label} video edit preserves source audio; generated replacement audio is not supported.` };
   const capability = getVideoModelCapability(provider);
   const providerVideoUrls = [...(videoUrl ? [videoUrl] : []), ...(videoUrls || [])].filter(Boolean);
   const modelError = validateVideoModelRequest({
@@ -384,6 +383,8 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
     audioReferenceCount: audioUrls?.length || 0,
     imageWorkflow,
     operation: videoOperation,
+    generateAudio,
+    keepOriginalSound,
   });
 
   if (modelError) return { success: false, message: modelError, ...(isMagi2 ? { retryable: false, submissionUncertain: false } : {}) };
