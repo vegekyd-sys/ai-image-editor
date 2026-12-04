@@ -246,7 +246,9 @@ export function planImageGeneration(req: GenerateImageRequest): ImageGenerationP
   const normalized = normalizeImageModelId(req.model);
   if (isMioQwenImage(normalized) || (req.isNsfw && normalized !== 'qwen-spicy')) {
     const model = DEFAULT_NSFW_IMAGE_MODEL;
-    const plan = isMioQwenImage(normalized) ? { model, request: req, adjustments: [] } : prepareImageModelRequest(req, model);
+    const plan: ImageGenerationPlan = isMioQwenImage(normalized)
+      ? { model, request: req, adjustments: [] }
+      : prepareImageModelRequest(req, model);
     validateImageModelRequest(plan.request, model);
     return { ...plan, request: { ...plan.request, model, imageResolution: plan.request.imageResolution ?? '1K', outputFormat: 'png' } };
   }
