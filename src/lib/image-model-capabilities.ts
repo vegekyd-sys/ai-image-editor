@@ -244,14 +244,6 @@ export function prepareImageModelRequest(req: GenerateImageRequest, model: Activ
 /** Prefer delivering an image. Capabilities guide tradeoffs instead of blocking users. */
 export function planImageGeneration(req: GenerateImageRequest): ImageGenerationPlan {
   const normalized = normalizeImageModelId(req.model);
-  if (isMioQwenImage(normalized) || (req.isNsfw && normalized !== 'qwen-spicy')) {
-    const model = DEFAULT_NSFW_IMAGE_MODEL;
-    const plan: ImageGenerationPlan = isMioQwenImage(normalized)
-      ? { model, request: req, adjustments: [] }
-      : prepareImageModelRequest(req, model);
-    validateImageModelRequest(plan.request, model);
-    return { ...plan, request: { ...plan.request, model, imageResolution: plan.request.imageResolution ?? '1K', outputFormat: 'png' } };
-  }
   if (normalized === 'z-image-turbo') {
     validateImageModelRequest(req, normalized);
     return { model: normalized, request: { ...req, model: normalized, imageResolution: '1K', outputFormat: req.outputFormat ?? Z_IMAGE_TURBO_DEFAULT_FORMAT }, adjustments: [] };
@@ -260,7 +252,9 @@ export function planImageGeneration(req: GenerateImageRequest): ImageGenerationP
     validateImageModelRequest(req, normalized);
     return { model: normalized, request: { ...req, model: normalized }, adjustments: [] };
   }
-  if (req.outputFormat || req.imageQuality || req.imageReasoningEffort || req.frameCount !== undefined || req.frameDurationMs !== undefined || req.gifFrameSize !== undefined) {
+  const exactOutput = req.outputFormat || req.imageQuality || req.imageReasoningEffort
+    || req.frameCount !== undefined || req.frameDurationMs !== undefined || req.gifFrameSize !== undefined;
+  if (exactOutput && !isMioQwenImage(normalized) && (!req.isNsfw || normalized)) {
     const selected = resolveImageModel(req.model, req.background) ?? DEFAULT_IMAGE_MODEL;
     validateImageModelRequest(req, selected);
     return { model: selected, request: { ...req, model: selected }, adjustments: [] };
@@ -274,6 +268,14 @@ export function planImageGeneration(req: GenerateImageRequest): ImageGenerationP
   if (normalized === 'mj-v8.2') {
     validateImageModelRequest(req, normalized);
     return { model: normalized, request: { ...req, model: normalized }, adjustments: [] };
+  }
+  if (isMioQwenImage(normalized) || (req.isNsfw && normalized !== 'qwen-spicy')) {
+    const model = DEFAULT_NSFW_IMAGE_MODEL;
+    const plan: ImageGenerationPlan = isMioQwenImage(normalized)
+      ? { model, request: req, adjustments: [] }
+      : prepareImageModelRequest(req, model);
+    validateImageModelRequest(plan.request, model);
+    return { ...plan, request: { ...plan.request, model, imageResolution: plan.request.imageResolution ?? '1K', outputFormat: 'png' } };
   }
   const explicit = resolveImageModel(req.model, req.background);
   const ranked = listImageModelCapabilities().filter(c => c.autoPriority !== undefined)
