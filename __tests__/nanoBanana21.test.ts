@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
-import { buildNanoBanana21Request, nanoBanana21Backend } from '@/lib/models/nano-banana-21';
+import { buildNanoBanana21Request, nanoBanana21Backend, NanoBanana21RequestError, NanoBanana21SubmissionError } from '@/lib/models/nano-banana-21';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
@@ -31,7 +31,10 @@ describe('Nano Banana 2.1 OpenRouter contract', () => {
   it('rejects unrecognizable inline bytes before a paid POST', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'test');
     const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
-    await expect(nanoBanana21Backend.generate({ image: 'data:image/png;base64,aW52YWxpZA==', prompt: 'Edit' })).rejects.toThrow('Unsupported input image format');
+    const request = nanoBanana21Backend.generate({ image: 'data:image/png;base64,aW52YWxpZA==', prompt: 'Edit' });
+    await expect(request).rejects.toThrow(NanoBanana21RequestError);
+    await expect(request).rejects.not.toThrow(NanoBanana21SubmissionError);
+    await expect(request).rejects.toThrow('Unsupported input image format');
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -70,7 +73,9 @@ describe('Nano Banana 2.1 OpenRouter contract', () => {
     if (mode === 'timeout') fetch.mockRejectedValue(new Error('timeout'));
     else if (mode === 'http') fetch.mockResolvedValue(Response.json({ error: {} }, { status: 503 }));
     else fetch.mockResolvedValue(Response.json({ data: mode === 'empty' ? [] : [{ b64_json: 'aW52YWxpZA==', media_type: 'image/png' }], usage: { prompt_tokens: 1, completion_tokens: 1, ...(mode === 'no-cost' ? {} : { cost: 0.04 }) } }));
-    await expect(nanoBanana21Backend.generate({ prompt: 'Scene' })).rejects.toThrow('No automatic retry');
+    const request = nanoBanana21Backend.generate({ prompt: 'Scene' });
+    await expect(request).rejects.toThrow(NanoBanana21SubmissionError);
+    await expect(request).rejects.toThrow('No automatic retry');
     expect(fetch).toHaveBeenCalledTimes(1);
   });
   it.each([

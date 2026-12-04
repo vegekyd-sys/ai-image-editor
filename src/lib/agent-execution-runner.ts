@@ -3,6 +3,7 @@ import { canRunAgentExecution, resolveAgentExecutionWorkerOrigin } from './agent
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { prefetchAgentPrompt, runMakaronAgent, type AgentStreamEvent } from './agent';
 import { AgentDualWriter } from './agentDualWriter';
+import { isTerminalImageProviderErrorCode } from './agent-terminal';
 import { AgentPerf } from './agent-perf';
 import { buildAgentRecoveryContext, buildPromptContext } from './agent-context';
 import { loadInterruptedAgentCheckpoint } from './agent-interruption-checkpoint';
@@ -1044,16 +1045,15 @@ export async function runAgentExecutionAttempt(
       total_output_tokens: (run.total_output_tokens || 0) + outputTokens,
     }).eq('id', runId).eq('lease_token', claim.lease_token);
 
-    const paymentError = terminal?.code === 'image_provider_payment_required' ? terminal : undefined;
-    if (paymentError) {
+    if (terminal && isTerminalImageProviderErrorCode(terminal.code)) {
       const snapshot = await buildHandoffSnapshot({ store: executionStore, run, claim, attemptText, providerCompaction });
       const decision = await writer.finalizeImageProviderRejection({
         leaseToken: claim.lease_token, attemptId, inputEpoch: inputVersionAtAttemptStart,
         appliedInputIds: pendingInputs.map(input => input.id),
-        terminal: paymentError, inputTokens, outputTokens, attemptMetadata: attemptSafetyMetadata(),
+        terminal, inputTokens, outputTokens, attemptMetadata: attemptSafetyMetadata(),
         handoffSnapshot: {
           ...snapshot,
-          nextAction: 'Handle the newly accepted user input. The previous image request was rejected with HTTP 402; do not resubmit it without an explicit new request.',
+          nextAction: 'Handle the newly accepted user input. The previous image submission did not deliver an image; do not resubmit it without an explicit new request.',
         },
       });
       if (decision === 'handed_off') {
@@ -1062,7 +1062,7 @@ export async function runAgentExecutionAttempt(
       if (decision !== 'aborted') noteSubscriptionRelayAttempt(resolvedModel.provider, { reachable: true });
       return {
         claimed: true, runId, attemptId, attemptNo: claim.attempt_no, status: decision,
-        ...(decision === 'aborted' ? {} : { terminalCode: decision === 'handed_off' ? 'agent_input_received' : paymentError.code }),
+        ...(decision === 'aborted' ? {} : { terminalCode: decision === 'handed_off' ? 'agent_input_received' : terminal.code }),
       };
     }
 

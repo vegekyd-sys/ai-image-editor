@@ -4,7 +4,7 @@ import { ImageProviderRefusalError } from '../models/image-provider-refusal';
 import type { SkillContext, SkillResult } from './index';
 import { ProviderImageInputError } from '../provider-image-preflight';
 import { FalImage25RequestError } from '../models/fal-image25';
-import { NanoBanana21RequestError } from '../models/nano-banana-21';
+import { NanoBanana21RequestError, NanoBanana21SubmissionError } from '../models/nano-banana-21';
 import { KlingImage4RequestError } from '../models/kling-image4';
 import { Seedream55RequestError } from '../models/seedream55';
 import { ZImageTurboRequestError } from '../models/fal-z-image-turbo';
@@ -94,7 +94,9 @@ export async function editImage(
 
       return {
         success: false,
-        ...(error instanceof NanoBanana21RequestError && error.payment ? { errorCode: 'image_provider_payment_required' as const } : {}),
+        ...(error instanceof NanoBanana21SubmissionError
+          ? { errorCode: error.payment ? 'image_provider_payment_required' : 'image_provider_submission_failed' }
+          : {}),
         message: `${error.message} Do not bypass a failed required image edit by sending the unedited original into dependent video generation.`,
       };
     }

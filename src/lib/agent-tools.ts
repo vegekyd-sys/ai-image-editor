@@ -1614,13 +1614,18 @@ function createGenerateImageTool(
             referenceImages: resolvedRefs.length ? resolvedRefs : undefined,
           },
         );
-        if (skillResult.errorCode === 'image_provider_payment_required') return {
+        if (skillResult.errorCode) return {
           success: false, terminal: true, errorCode: skillResult.errorCode, message: skillResult.message,
-          userMessage: {
+          userMessage: skillResult.errorCode === 'image_provider_payment_required' ? {
             zh: 'Nano Banana 2.1 的图片服务返回了计费错误（402），这次未返回图片。',
             'zh-Hant': 'Nano Banana 2.1 的圖片服務傳回計費錯誤（402），這次未傳回圖片。',
             en: 'The Nano Banana 2.1 image service returned a billing error (402). No image was returned for this request.',
             ja: 'Nano Banana 2.1 の画像サービスで課金エラー（402）が発生し、今回は画像が返されませんでした。',
+          } : {
+            zh: '这次未能从 Nano Banana 2.1 获取图片。',
+            'zh-Hant': '這次未能從 Nano Banana 2.1 取得圖片。',
+            en: 'Nano Banana 2.1 could not deliver an image for this request.',
+            ja: '今回は Nano Banana 2.1 の画像を取得できませんでした。',
           },
         };
         if (billingModel === 'kling-image-4.0' && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };

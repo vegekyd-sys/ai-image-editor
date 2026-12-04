@@ -24,11 +24,12 @@ CREATE PUBLICATION supabase_realtime;
 \ir ../migrations/20260722000000_agent_run_inputs.sql
 \ir ../migrations/20260905190237_isolate_agent_execution_origins.sql
 \ir ../migrations/20261116091132_finalize_image_provider_rejection.sql
+\ir ../migrations/20261204111334_extend_image_provider_rejection_to_submission_failures.sql
 
-CREATE FUNCTION pg_temp.reject_image(r uuid, a uuid, lease uuid, m uuid, loaded uuid[])
+CREATE FUNCTION pg_temp.reject_image(r uuid, a uuid, lease uuid, m uuid, loaded uuid[], terminal_code text)
 RETURNS text LANGUAGE sql AS $$
-  SELECT finalize_image_provider_rejection(r, a, lease, 1, loaded, m, 'Starting. Provider 402.',
-    false, 1, '{"type":"error","code":"image_provider_payment_required","message":"Provider 402."}',
+  SELECT finalize_image_provider_rejection(r, a, lease, 1, loaded, m, 'Starting. Image request failed.',
+    false, 1, jsonb_build_object('type', 'error', 'code', terminal_code, 'message', 'Image request failed.', 'recoverable', false),
     17, 3, '{"inputEpoch":1}', '{"nextAction":"Handle new input"}', 5, 1)
 $$;
 
@@ -36,11 +37,15 @@ DO $$
 DECLARE
   u uuid := gen_random_uuid(); p uuid := gen_random_uuid();
   r uuid; a uuid; lease uuid; m uuid; first_input uuid; next_input uuid;
-  scenario text; outcome text;
+  scenario text; outcome text; rejection_code text;
 BEGIN
   INSERT INTO auth.users VALUES (u);
   INSERT INTO projects VALUES (p, u);
-  FOREACH scenario IN ARRAY ARRAY['same version','new input','cancelled','lease taken'] LOOP
+  FOR rejection_code, scenario IN
+    SELECT code, test_case
+    FROM unnest(ARRAY['image_provider_payment_required', 'image_provider_submission_failed']) AS code
+    CROSS JOIN unnest(ARRAY['same version', 'new input', 'cancelled', 'lease taken']) AS test_case
+  LOOP
     r := gen_random_uuid(); a := gen_random_uuid(); lease := gen_random_uuid(); m := gen_random_uuid();
     INSERT INTO agent_runs(id, project_id, user_id, lease_token, attempt_count, execution_policy)
       VALUES (r, p, u, lease, 1, '{"durable":true,"maxAttempts":1}');
@@ -54,7 +59,7 @@ BEGIN
       ELSE NULL;
     END CASE;
 
-    outcome := pg_temp.reject_image(r,a,lease,m,ARRAY[first_input]);
+    outcome := pg_temp.reject_image(r,a,lease,m,ARRAY[first_input],rejection_code);
     IF scenario IN ('cancelled','lease taken') THEN
       ASSERT outcome = 'aborted';
       ASSERT (SELECT status = 'running' AND terminal_code IS NULL FROM agent_attempts WHERE id = a);
@@ -66,16 +71,18 @@ BEGIN
     END IF;
 
     -- Reconcile a lost response by returning the durable receipt.
-    ASSERT pg_temp.reject_image(r,a,lease,m,ARRAY[first_input]) = outcome;
-    ASSERT (SELECT content = 'Starting. Provider 402.' FROM messages WHERE id = m);
+    ASSERT pg_temp.reject_image(r,a,lease,m,ARRAY[first_input],rejection_code) = outcome;
+    ASSERT (SELECT content = 'Starting. Image request failed.' FROM messages WHERE id = m);
     ASSERT (SELECT status = 'applied' AND applied_attempt_id = a FROM agent_run_inputs WHERE id = first_input);
     ASSERT (SELECT status = outcome AND input_tokens = 17 FROM agent_attempts WHERE id = a);
     IF scenario = 'same version' THEN
       ASSERT outcome = 'failed';
-      ASSERT (SELECT status = 'failed' AND lease_token IS NULL FROM agent_runs WHERE id = r);
-      ASSERT (SELECT count(*) = 1 FROM agent_events WHERE run_id = r AND type = 'error');
+      ASSERT (SELECT status = 'failed' AND lease_token IS NULL AND metadata->'terminal'->>'code' = rejection_code FROM agent_runs WHERE id = r);
+      ASSERT (SELECT terminal_code = rejection_code FROM agent_attempts WHERE id = a);
+      ASSERT (SELECT count(*) = 1 FROM agent_events WHERE run_id = r AND type = 'error' AND data->>'code' = rejection_code);
     ELSE
       ASSERT outcome = 'handed_off';
+      ASSERT (SELECT terminal_code = 'agent_input_received' FROM agent_attempts WHERE id = a);
       ASSERT (SELECT status = 'running' AND next_attempt_at IS NOT NULL FROM agent_runs WHERE id = r);
       ASSERT (SELECT status = 'pending' FROM agent_run_inputs WHERE id = next_input);
       ASSERT (SELECT count(*) = 1 FROM agent_context_snapshots WHERE run_id = r);

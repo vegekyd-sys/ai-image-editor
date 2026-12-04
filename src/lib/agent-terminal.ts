@@ -25,6 +25,12 @@ export interface ModelTerminationAssessment {
   detail?: string;
 }
 
+export type TerminalImageProviderErrorCode = 'image_provider_payment_required' | 'image_provider_submission_failed';
+
+export function isTerminalImageProviderErrorCode(code: unknown): code is TerminalImageProviderErrorCode {
+  return code === 'image_provider_payment_required' || code === 'image_provider_submission_failed';
+}
+
 export function shouldStopAfterTerminalToolFailure(input: {
   toolResults?: ReadonlyArray<{ toolName?: string; output?: unknown }>;
 }): boolean {

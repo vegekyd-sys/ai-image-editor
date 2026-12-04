@@ -30,6 +30,7 @@ import {
 import {
   classifyModelTermination,
   describeModelStreamError,
+  isTerminalImageProviderErrorCode,
   shouldStopAfterTerminalToolFailure,
 } from './agent-terminal';
 import {
@@ -730,7 +731,7 @@ export async function* runMakaronAgent(
       let finalStepDeliveredArtifact = false;
       let attemptDeliveredArtifact = false;
       const attemptCommittedTools = new Set<string>();
-      let providerPaymentError: Extract<AgentStreamEvent, { type: 'error' }> | undefined;
+      let imageProviderError: Extract<AgentStreamEvent, { type: 'error' }> | undefined;
       let nonRetryableToolFailure: { message: string; code?: string } | undefined;
       let streamError: unknown;
       let lastTool = '';
@@ -1335,9 +1336,9 @@ export async function* runMakaronAgent(
               message: rawMessage,
               code: typeof outputRecord.errorCode === 'string' ? outputRecord.errorCode : undefined,
             };
-            if (outputRecord.errorCode === 'image_provider_payment_required') {
+            if (isTerminalImageProviderErrorCode(outputRecord.errorCode)) {
               // Drain the current SDK step for token usage before closing the run.
-              providerPaymentError = { type: 'error', code: outputRecord.errorCode, recoverable: false, message: userFacingMessage };
+              imageProviderError = { type: 'error', code: outputRecord.errorCode, recoverable: false, message: userFacingMessage };
             }
             finalStepTextChars += userFacingMessage.trim().length;
             yield { type: 'content', text: `\n\n${userFacingMessage}` };
@@ -1595,10 +1596,10 @@ export async function* runMakaronAgent(
         return;
       }
 
-      if (providerPaymentError) {
+      if (imageProviderError) {
         const usageEvent = buildUsageEvent();
         if (usageEvent) yield usageEvent;
-        yield providerPaymentError;
+        yield imageProviderError;
         return;
       }
       if (compactionFailed) {

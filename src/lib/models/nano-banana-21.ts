@@ -16,7 +16,14 @@ function paymentRejection(metadata?: Record<string, unknown>) {
 }
 
 export class NanoBanana21RequestError extends Error {
-  constructor(message: string, public readonly contentBlocked = false, public readonly payment?: ReturnType<typeof paymentRejection>) { super(message); }
+  constructor(message: string, public readonly contentBlocked = false) { super(message); }
+}
+
+// A POST was attempted. Transport and output failures can leave the outcome unknown.
+export class NanoBanana21SubmissionError extends NanoBanana21RequestError {
+  constructor(message: string, contentBlocked: boolean, public readonly payment?: ReturnType<typeof paymentRejection>) {
+    super(message, contentBlocked);
+  }
 }
 
 async function resolveNanoBanana21Reference(url: string): Promise<string> {
@@ -148,10 +155,10 @@ export const nanoBanana21Backend: ModelBackend = {
         errorType: error instanceof Error ? error.name : 'unknown', code: error instanceof RangeError && error.message === 'Maximum call stack size exceeded' ? 'stack_overflow' : code && /^[A-Z0-9_]+$/.test(code) ? code : undefined });
       if (payment) {
         const detail = payment.reason ? `${payment.limitSource}, reason: ${payment.reason}` : payment.limitSource;
-        throw new NanoBanana21RequestError(`OpenRouter rejected the Nano Banana 2.1 image request (${status === 402 ? 'HTTP 402' : 'provider code 402'}, limit source: ${detail}).${requestId ? ` Request: ${requestId}.` : ''} No automatic retry or model fallback.`, error instanceof NanoBanana21RequestError && error.contentBlocked, payment);
+        throw new NanoBanana21SubmissionError(`OpenRouter rejected the Nano Banana 2.1 image request (${status === 402 ? 'HTTP 402' : 'provider code 402'}, limit source: ${detail}).${requestId ? ` Request: ${requestId}.` : ''} No automatic retry or model fallback.`, error instanceof NanoBanana21RequestError && error.contentBlocked, payment);
       }
       const reason = error instanceof NanoBanana21RequestError ? error.message : `Nano Banana 2.1 request did not complete during ${stage}; provider outcome may be unknown.`;
-      throw new NanoBanana21RequestError(`${reason}${requestId ? ` Request: ${requestId}.` : ''} No automatic retry or model fallback.`, error instanceof NanoBanana21RequestError && error.contentBlocked);
+      throw new NanoBanana21SubmissionError(`${reason}${requestId ? ` Request: ${requestId}.` : ''} No automatic retry or model fallback.`, error instanceof NanoBanana21RequestError && error.contentBlocked);
     }
   },
 };

@@ -1,4 +1,5 @@
 import type { ModelId, TokenUsage } from '../models/types';
+import type { TerminalImageProviderErrorCode } from '../agent-terminal';
 
 export interface SkillContext {
   currentImage?: string;       // Supabase URL or base64 data URL. Omit for text-to-image.
@@ -9,7 +10,7 @@ export interface SkillContext {
 export interface SkillResult {
   success: boolean;
   message: string;
-  errorCode?: 'image_provider_payment_required';
+  errorCode?: TerminalImageProviderErrorCode;
   images?: string[];
   taskId?: string;
   image?: string;              // base64 result image (data URL)
