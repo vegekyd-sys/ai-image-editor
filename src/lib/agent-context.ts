@@ -21,6 +21,8 @@ import * as workspace from './workspace';
 import { buildModelHistoryFromRows, type DbToolHistoryRow } from './agentToolHistory';
 import { formatVideoMediaSpec } from './media-aspect';
 import { loadCompositionDraft } from './composition-draft';
+import { createProjectAudioUrlChecker } from './composition-audio.server';
+import { projectAudioIdPattern } from './composition-audio';
 import { loadInterruptedAgentCheckpoint } from './agent-interruption-checkpoint';
 import { resolveExplicitTurnMediaIndices } from './media-provenance';
 import { formatSourceRangeHint, sourceRangeFromVideoMeta } from './media-source-range';
@@ -38,6 +40,7 @@ import {
 
 export interface AudioAttachmentContext {
   audioUrl: string;
+  compositionAudioId?: string;
   title?: string;
   duration?: number;
   trackIndex?: number;
@@ -302,6 +305,7 @@ async function loadAllToolHistory(
 }
 
 interface DbProjectMusic {
+  id?: string;
   audio_url?: string | null;
   suno_audio_url?: string | null;
   stream_audio_url?: string | null;
@@ -321,10 +325,11 @@ function getUsableAudioUrl(row: DbProjectMusic): string {
   return row.audio_url || row.suno_audio_url || row.stream_audio_url || '';
 }
 
-function normalizeAudioAttachment(audio: AudioAttachmentContext): AudioAttachmentContext | null {
+function normalizeAudioAttachment(audio: AudioAttachmentContext, projectRecord: boolean): AudioAttachmentContext | null {
   if (!audio.audioUrl || !/^https?:\/\//.test(audio.audioUrl)) return null;
   return {
     audioUrl: audio.audioUrl,
+    ...(projectRecord && audio.compositionAudioId ? { compositionAudioId: audio.compositionAudioId } : {}),
     title: audio.title,
     duration: typeof audio.duration === 'number' && Number.isFinite(audio.duration) ? audio.duration : undefined,
     trackIndex: typeof audio.trackIndex === 'number' && Number.isFinite(audio.trackIndex) ? audio.trackIndex : undefined,
@@ -338,8 +343,8 @@ function mergeAudioAttachments(
 ): AudioAttachmentContext[] {
   const merged: AudioAttachmentContext[] = [];
   const seen = new Set<string>();
-  for (const audio of [...projectAudios, ...(turnAudios || [])]) {
-    const normalized = normalizeAudioAttachment(audio);
+  for (const [index, audio] of [...projectAudios, ...(turnAudios || [])].entries()) {
+    const normalized = normalizeAudioAttachment(audio, index < projectAudios.length);
     if (!normalized) continue;
     const key = normalized.audioUrl.trim();
     if (seen.has(key)) continue;
@@ -485,7 +490,7 @@ export async function buildPromptContext(
     loadAllToolHistory(supabase, projectId, userId),
     supabase
       .from('project_music')
-      .select('audio_url, suno_audio_url, stream_audio_url, duration, title, track_index, status, tags')
+      .select('id, audio_url, suno_audio_url, stream_audio_url, duration, title, track_index, status, tags')
       .eq('project_id', projectId)
       .eq('user_id', userId)
       .in('status', ['completed', 'streaming'])
@@ -512,11 +517,16 @@ export async function buildPromptContext(
   const snapshots: DbSnapshot[] = snapshotsRes.data ?? [];
   const currentSnapshotIndex = options.currentSnapshotIndex ?? Math.max(0, snapshots.length - 1);
   const originMessage = messages[0];
+  let isManagedAudio: ReturnType<typeof createProjectAudioUrlChecker> | undefined;
   const projectAudios: AudioAttachmentContext[] = ((musicRes.data ?? []) as DbProjectMusic[])
     .map((row) => {
       const audioUrl = getUsableAudioUrl(row);
+      const compositionAudioId = row.status === 'completed' && row.id && projectAudioIdPattern.test(row.id)
+        && audioUrl === row.audio_url && (isManagedAudio ??= createProjectAudioUrlChecker({ supabase, projectId, userId }))(audioUrl)
+        ? row.id : undefined;
       return {
         audioUrl,
+        compositionAudioId,
         title: row.title || undefined,
         duration: typeof row.duration === 'number' ? row.duration : undefined,
         trackIndex: typeof row.track_index === 'number' ? row.track_index : undefined,
@@ -810,7 +820,7 @@ export async function buildPromptContext(
         const track = typeof audio.trackIndex === 'number' ? `, project_music track_index=${audio.trackIndex}` : '';
         const kind = audio.kind ? `, generated kind=${audio.kind}` : '';
         return `<<<${label}>>> [audio] — ${title}${duration}${kind}${track}, ${audio.audioUrl}`;
-      }).join('\n')}\nUse these as music/audio references. For same-speaker translation, pass one label to generate_audio as source_voice {type:"audio_index",ref:"audio_1"}; MP3 and WAV are supported. To use one in video generation, mention its marker in story_prompt and pass audio_refs, e.g. story_prompt includes <<<audio_1>>> and audio_refs is ["audio_1"]. Audio markers are not Timeline Media Index items and must not be referenced as <<<media_N>>>.\n\n`
+      }).join('\n')}\nFor Remotion compositions, put the chosen marker in a source prop (e.g. { narrationSrc: "<<<audio_1>>>" }) and use that prop in <Audio>. Keep existing source props when only editing timing or mixing. For same-speaker translation, pass one label to generate_audio as source_voice {type:"audio_index",ref:"audio_1"}; MP3 and WAV are supported. To use one in video generation, mention its marker in story_prompt and pass audio_refs, e.g. story_prompt includes <<<audio_1>>> and audio_refs is ["audio_1"]. Audio markers are not Timeline Media Index items and must not be referenced as <<<media_N>>>.\n\n`
     : '';
 
   // Assemble

@@ -33,7 +33,7 @@ function harness(dimensions = [[1280, 720], [1280, 720]]) {
   }));
   const query = { select: vi.fn(() => query), eq: vi.fn(() => query),
     then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: rows }).then(resolve) };
-  const persist = vi.fn(async () => ({ success: true, path: 'test/drafts/current.json' }));
+  const persist = vi.fn(async ({ design }) => ({ success: true, path: 'test/drafts/current.json', draft: design }));
   const ctx = { projectId: 'test', userId: 'test', supabase: { from: vi.fn(() => query) },
     snapshotImages: rows.map(r => r.video_meta.videoUrl), generatedImages: [] };
   const scope = vm.createContext({ z, Buffer, console: { log: vi.fn(), warn: vi.fn(), error: vi.fn() },

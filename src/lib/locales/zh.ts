@@ -770,6 +770,7 @@ const zh = {
   'editor.saving': '保存中…',
   'editor.saveRendering': '正在渲染视频…',
   'editor.saveRenderingProgress': (percent: number) => `正在渲染视频 ${percent}%`,
+  'editor.compositionAudioUnavailable': '部分项目音频无法加载。请重试，或替换缺失的音轨。',
   'editor.saveToPhotosProgress': '正在保存到相册…',
   'editor.saveToPhotos': '存到相册',
   'editor.savePhotosHint': '在系统分享菜单里选择「保存图像」或「保存视频」。',

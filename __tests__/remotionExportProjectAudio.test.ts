@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveExportProjectAudioProps } from '@/lib/audio-url-resolver'
+import { projectAudioRef } from '@/lib/composition-audio'
 import { runRemotionExportJob, type RemotionExportJob } from '@/lib/remotion-export'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { renderDesignVideo } from '@/lib/remotion-server'
@@ -23,13 +24,14 @@ const oldVoice = `${root}old-owner/project/${voice}`
 const oldMusic = `${root}old-owner/project/${music}`
 const voiceUrl = `${root}owner/project/${voice}`
 const musicUrl = `${root}owner/project/${music}`
+const voiceId = '132ac14c-6eda-4fca-9e5e-4f1c9093ee12'
 const props = { narrationSrc: oldVoice, soundtrack: [{ src: oldMusic, volume: 0.35 }] }
 
 const track = (audio_url: string) => ({ project_id: 'project', user_id: 'owner', status: 'completed', audio_url })
 const missing = () => Response.json({ statusCode: '404', code: 'NoSuchKey' }, { status: 400 })
 
 function fixture(options: {
-  tracks?: ReturnType<typeof track>[]
+  tracks?: (ReturnType<typeof track> & { id?: string })[]
   owner?: string
   media?: Record<string, () => Response>
   job?: RemotionExportJob
@@ -44,9 +46,13 @@ function fixture(options: {
           && searchParams.get('user_id') === `eq.${options.owner ?? 'owner'}` ? [{ id: 'project' }] : [])
       case '/rest/v1/project_music': {
         const tracks = options.tracks ?? [track(voiceUrl), track(musicUrl)]
-        return Response.json(tracks.filter(row => Object.entries(row)
-          .every(([key, value]) => searchParams.get(key) === `eq.${value}`))
-          .slice(0, Number(searchParams.get('limit'))))
+        const filtered = tracks.filter(row => [...searchParams].every(([key, filter]) => {
+          const value = row[key as keyof typeof row]
+          if (filter.startsWith('eq.')) return filter === `eq.${value}`
+          if (filter.startsWith('in.(')) return filter.slice(4, -1).split(',').includes(String(value))
+          return true
+        }))
+        return Response.json(filtered.slice(0, Number(searchParams.get('limit') ?? filtered.length)))
       }
       case '/rest/v1/rpc/claim_remotion_export_job_with_capacity':
         return Response.json([options.job])
@@ -69,6 +75,7 @@ function fixture(options: {
     }
     throw new Error(`Unexpected fixture request ${pathname}`)
   })
+
   const media = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
     const custom = options.media?.[url]
@@ -143,6 +150,28 @@ describe('project audio recovery at the export worker', () => {
     expect(workspace.writeFile).toHaveBeenCalledWith(expect.stringMatching(/^project\/media\/.+\.mp4$/), expect.any(Buffer), expect.anything(), 'owner', 'video/mp4')
   })
 
+  it('resolves a stable ID and a stale legacy URL in the same export', async () => {
+    const design = {
+      code: 'function Design({ audio, soundtrack }) { return <><Audio src={audio}/><Audio src={soundtrack}/></>; }',
+      width: 320, height: 240, props: { audio: projectAudioRef(voiceId), soundtrack: oldMusic },
+      animation: { fps: 24, durationInSeconds: 1 },
+    }
+    const job: RemotionExportJob = {
+      id: 'fixture-mixed', project_id: 'project', user_id: 'owner', status: 'rendering',
+      output_type: 'video', publish: false, metadata: { design },
+    }
+    const { media } = fixture({ job, tracks: [{ ...track(voiceUrl), id: voiceId }, track(musicUrl)] })
+    vi.stubEnv('REMOTION_RENDERER', 'local')
+    vi.mocked(workspace.writeFile).mockResolvedValue({ success: true, storageUrl: `${root}owner/output.mp4` })
+    vi.mocked(renderDesignVideo).mockResolvedValue(Buffer.from('fixture output'))
+    const result = await runRemotionExportJob(job.id)
+    expect(result.job.status).toBe('completed')
+    expect(renderDesignVideo).toHaveBeenCalledWith(expect.objectContaining({
+      props: { audio: voiceUrl, soundtrack: musicUrl },
+    }), expect.anything())
+    expect(media.mock.calls.map(([url]) => url)).toEqual([oldMusic, musicUrl])
+    expect(design.props.audio).toBe(projectAudioRef(voiceId))
+  })
   it('keeps good, external and cross-project references without probing them', async () => {
     const { client, db, media } = fixture()
     const input = { voice: voiceUrl, outside: 'https://external.example.test/old-owner/project/audio/voice.wav',

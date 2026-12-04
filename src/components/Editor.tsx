@@ -619,12 +619,12 @@ const isTipsFetchingRef = useRef(isTipsFetching);
     if (!draftDesign) { setDraftDesignPoster(''); return; }
     let cancelled = false;
     import('@/components/RemotionRenderer').then(({ captureDesignPoster }) =>
-      captureDesignPoster(draftDesign).then(poster => {
+      captureDesignPoster(draftDesign, projectId ?? undefined).then(poster => {
         if (!cancelled && poster) setDraftDesignPoster(poster);
       })
     ).catch(() => {});
     return () => { cancelled = true; };
-  }, [draftDesign]);
+  }, [draftDesign, projectId]);
 
   // Timeline: committed snapshots with the virtual draft inserted right after its parent
   // v1: + optional video sentinel at the end (when ANY animation exists)
@@ -1858,7 +1858,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
         if (!design) { console.warn('⚠️ captureDesignFrame: no active design'); return; }
         try {
           const { captureDesignFrame: capture } = await import('@/components/RemotionRenderer');
-          const blob = await capture(design, frame);
+          const blob = await capture(design, frame, projectId ?? undefined);
           if (!blob) throw new Error('capture returned null');
           const supabase = (await import('@/lib/supabase/client')).createClient();
           const userId = (await supabase.auth.getUser()).data.user?.id;
@@ -3092,8 +3092,9 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       showSaveToast: () => { if (isCurrentSave()) showSaveToast(); },
       t,
       projectTitle: initialTitle,
+      projectId: projectId ?? undefined,
     };
-  }, [timeline, viewIndex, isViewingVideo, selectedSaveVideoUrl, offerShare, isCurrentSave, setCurrentSaveStatus, showSaveToast, t, initialTitle]);
+  }, [timeline, viewIndex, isViewingVideo, selectedSaveVideoUrl, offerShare, isCurrentSave, setCurrentSaveStatus, showSaveToast, t, initialTitle, projectId]);
   useEffect(() => {
     if (inactive || (viewMode !== 'gui' && !isDesktop) || (currentSnap?.design && !isViewingVideo)
       || !canPrepareWebPhotoShare() || isWatermarkSaveFlowEnabled()) return;
@@ -3496,13 +3497,13 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       if (snap.design && !snap.image && !posterCapturedRef.current.has(snap.id)) {
         posterCapturedRef.current.add(snap.id);
         import('@/components/RemotionRenderer').then(({ captureDesignPoster }) =>
-          captureDesignPoster(snap.design!).then(poster => {
+          captureDesignPoster(snap.design!, projectId ?? undefined).then(poster => {
             if (poster) handleDesignPoster(snap.messageId, poster);
           })
         ).catch(() => {});
       }
     }
-  }, [snapshots, handleDesignPoster, inactive]);
+  }, [snapshots, handleDesignPoster, inactive, projectId]);
 
   const videoStartTimeRef = useRef<number>(0);
   const handleVideoTap = useCallback((videoRect?: DOMRect, posterSrc?: string, animId?: string, startTime?: number) => {
@@ -4710,7 +4711,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
             try {
               const { captureDesignPoster } = await import('@/components/RemotionRenderer');
               await new Promise(r => setTimeout(r, 500)); // wait for fonts/images
-              posterImage = await captureDesignPoster(currentDesign) || '';
+              posterImage = await captureDesignPoster(currentDesign, projectId ?? undefined) || '';
             } catch (e) {
               console.warn('[design] poster capture failed:', e);
             }

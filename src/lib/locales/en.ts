@@ -771,6 +771,7 @@ const en = {
   'editor.saving': 'Saving…',
   'editor.saveRendering': 'Rendering video…',
   'editor.saveRenderingProgress': (percent: number) => `Rendering video ${percent}%`,
+  'editor.compositionAudioUnavailable': 'Some project audio could not be loaded. Retry or replace the missing track.',
   'editor.saveToPhotosProgress': 'Saving to Photos…',
   'editor.saveToPhotos': 'Save to Photos',
   'editor.savePhotosHint': 'Choose Save Image or Save Video in the share sheet.',
