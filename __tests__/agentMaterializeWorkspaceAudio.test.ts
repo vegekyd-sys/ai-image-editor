@@ -1,0 +1,320 @@
+// @vitest-environment node
+import { createClient } from '@supabase/supabase-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { after, NextRequest } from 'next/server'
+import { POST } from '@/app/api/remotion/export/route'
+import { createTools, type AgentContext } from '@/lib/agent-tools'
+import { projectAudioRef } from '@/lib/composition-audio'
+import { createRemotionExportJob, runRemotionExportJob, type RemotionExportJob } from '@/lib/remotion-export'
+import { renderDesignVideoLambdaToUrl } from '@/lib/remotion-lambda-renderer'
+import { getSupabaseAdmin } from '@/lib/supabase/service'
+
+const files = vi.hoisted(() => new Map<string, string>())
+vi.mock('@/lib/api-auth', () => ({ authenticateRequest: async () => ({ auth: { userId: 'fixture-owner' } }) }))
+vi.mock('next/server', async importOriginal => ({
+  ...await importOriginal<typeof import('next/server')>(),
+  after: vi.fn(),
+}))
+vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: vi.fn() }))
+vi.mock('@/lib/ffmpeg-runtime', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/ffmpeg-runtime')>(), measureAudioLoudness: vi.fn(),
+}))
+vi.mock('@/lib/remotion-lambda-renderer', () => ({ renderDesignVideoLambdaToUrl: vi.fn() }))
+vi.mock('@/lib/workspace', () => ({
+  readFile: vi.fn(async (path: string) => files.has(path) ? { content: files.get(path) } : null),
+  writeFile: vi.fn(async (path: string, content: string) => {
+    files.set(path, content)
+    return { success: true, storageUrl: 'https://storage.example.test/draft.json' }
+  }),
+}))
+
+const origin = 'https://storage.example.test'
+const userId = 'fixture-owner'
+const projectId = 'fixture-project'
+const root = `${origin}/storage/v1/object/public/images/${userId}/workspace/${projectId}/media/`
+const missing = root + 'missing.wav'
+const readable = root + 'readable.wav'
+const code = 'function Design(props) { return <AbsoluteFill><Audio src={props.audioSrc} /></AbsoluteFill>; }'
+const design = { code, width: 320, height: 180, props: { audioSrc: missing } }
+const call = { toolCallId: 'fixture-tool', messages: [], context: {} }
+
+const trackId = '132ac14c-6eda-4fca-9e5e-4f1c9093ee12'
+
+function fixture(response: () => Response | Promise<Response> = () =>
+  Response.json({ statusCode: '404', code: 'NoSuchKey' }, { status: 400 }), tracks: { id: string; audio_url: string }[] = []) {
+  const jobs: RemotionExportJob[] = []
+  const publish = vi.fn()
+  const db: typeof fetch = async (input, init) => {
+    const url = new URL(String(input))
+    switch (url.pathname) {
+      case '/rest/v1/projects': return Response.json({ id: projectId, user_id: userId })
+      case '/rest/v1/project_music': return Response.json(tracks.filter(track =>
+        ['id', 'audio_url'].some(field => url.searchParams.get(field)?.includes(track[field as keyof typeof track]))))
+      case '/rest/v1/rpc/claim_remotion_export_job_with_capacity': return Response.json([{ ...jobs[0], status: 'rendering' }])
+      case '/rest/v1/rpc/next_sort_order': return Response.json(1)
+      case '/rest/v1/snapshots':
+        if (!init?.method || init.method === 'GET') return Response.json([])
+        publish(JSON.parse(String(init?.body)))
+        return new Response(null, { status: 201 })
+      case '/rest/v1/remotion_export_jobs': {
+        if (init?.method === 'POST') {
+          const job = { ...JSON.parse(String(init.body)), id: 'fixture-export', status: 'queued' }
+          jobs.push(job)
+          return Response.json(job)
+        }
+        if (init?.method === 'PATCH') return Response.json(Object.assign(jobs[0], JSON.parse(String(init.body))))
+        return Response.json(jobs.filter(job =>
+          url.searchParams.get('metadata->>fingerprint') === `eq.${job.metadata?.fingerprint}`))
+      }
+      default: throw new Error(`Unexpected fixture request ${url.pathname}`)
+    }
+  }
+  const media = vi.fn(async (url: string, _options?: RequestInit) => {
+    if (url === readable) return new Response(new Uint8Array([0x52]), { status: 206 })
+    return response()
+  })
+  vi.stubEnv('REMOTION_RENDERER', 'lambda')
+  vi.stubGlobal('fetch', media)
+  const supabase = createClient(origin, 'fixture-key', { global: { fetch: db }, auth: { persistSession: false } })
+  vi.mocked(getSupabaseAdmin).mockReturnValue(supabase)
+  const ctx: AgentContext = {
+    userId, projectId, supabase, snapshotImages: [], currentSnapshotIndex: -1,
+    currentImage: '', generatedImages: [], explicitMediaIndices: [],
+    audioAttachments: [{ audioUrl: readable }],
+  }
+  const tools = createTools(ctx, { spec: { provider: 'test', supportsImageInput: true } } as never)
+  return { ctx, jobs, media, publish, run: tools.run_code.execute!, materialize: tools.materialize_media.execute! }
+}
+
+afterEach(() => {
+  files.clear()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.resetAllMocks()
+})
+
+describe('workspace audio at the shared export entry point', () => {
+  it('rejects before queuing or publishing and lets the Agent patch and resubmit the same draft', async () => {
+    const { run, materialize, jobs, media, publish, ctx } = fixture()
+    const saved = await run({ runtime: 'composition', composition: design }, call)
+    const design_path = (saved as { code_path: string }).code_path
+    expect(design_path).toBeTruthy()
+    expect(JSON.parse(files.get(design_path)!).props.audioSrc).toBe(missing)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await materialize({ design_path, publish: true }, call)).toMatchObject({
+        success: false, error: expect.stringMatching(/audioSrc.*run_code/),
+      })
+    }
+    expect(jobs).toHaveLength(0)
+    expect(ctx.pendingVideoSnapshot).toBeUndefined()
+    expect(publish).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
+    expect(renderDesignVideoLambdaToUrl).not.toHaveBeenCalled()
+    expect(media).toHaveBeenCalledWith(missing, expect.objectContaining({
+      headers: { Range: 'bytes=0-0' }, redirect: 'error',
+    }))
+
+    const patched = await run({
+      runtime: 'composition', code_path: design_path,
+      code: "return { type: 'patch', props: { audioSrc: '<<<audio_1>>>' } };",
+    }, call)
+    expect(patched).toMatchObject({ code_path: design_path })
+    expect(JSON.parse(files.get(design_path)!).props.audioSrc).toBe(readable)
+    expect(await materialize({ design_path, publish: true }, call)).toMatchObject({
+      success: true, jobId: 'fixture-export', status: 'queued',
+    })
+    expect(jobs).toHaveLength(1)
+    expect(media).toHaveBeenLastCalledWith(readable, expect.anything())
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(after).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns a client error through the HTTP entry point for a Storage 404', async () => {
+    const { jobs } = fixture(() => Response.json({ code: 'NoSuchKey' }, { status: 404 }))
+    const response = await POST(new NextRequest('http://localhost/api/remotion/export', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, design, publish: true }),
+    }))
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining('audioSrc') })
+    expect(jobs).toHaveLength(0)
+    expect(after).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['auth', () => Response.json({ code: 'AccessDenied' }, { status: 403 })],
+    ['auth with HTTP 404', () => Response.json({ code: 'AccessDenied', statusCode: 404, message: 'Object not found' }, { status: 404 })],
+    ['throttle', () => new Response(null, { status: 429 })],
+    ['unknown edge response', () => new Response('edge not found', { status: 404 })],
+    ['timeout', () => Promise.reject(new DOMException('Timed out', 'TimeoutError'))],
+  ])('does not mistake %s for a missing object', async (_name, response) => {
+    const { jobs, media } = fixture(response)
+    await expect(createRemotionExportJob({ userId, projectId, design })).resolves.toMatchObject({ status: 'queued' })
+    expect(jobs).toHaveLength(1)
+    expect(media).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks the trusted CDN URL used by the composition', async () => {
+    const cdnSource = missing.replace(origin, 'https://cdn.makaron.app')
+    const { media, jobs } = fixture(() =>
+      Response.json({ statusCode: '404', error: 'not_found', message: 'Object not found' }, { status: 400 }))
+    await expect(createRemotionExportJob({
+      userId, projectId, design: { ...design, props: { audioSrc: cdnSource } },
+    })).rejects.toThrow('Workspace audio is missing for props.audioSrc.')
+    expect(media).toHaveBeenCalledExactlyOnceWith(cdnSource, expect.anything())
+    expect(jobs).toHaveLength(0)
+  })
+
+  it.each([
+    ['external', design.code, missing.replace(origin, 'https://external.example.test')],
+    ['other owner', design.code, missing.replace(userId, 'other-owner')],
+    ['other project', design.code, missing.replace(projectId, 'other-project')],
+    ['query variant', design.code, missing + '?variant=a'],
+    ['legacy project audio', design.code, `${origin}/storage/v1/object/public/images/${userId}/${projectId}/audio/voice.wav`],
+    ['stable audio ID', design.code, projectAudioRef('132ac14c-6eda-4fca-9e5e-4f1c9093ee12')],
+    ['unused prop', 'function Design() { return <AbsoluteFill />; }', missing],
+    ['different component props', 'function Voice(props) { return <Audio src={props.audioSrc} />; } function Design(props) { return <Voice audioSrc={props.replacement} />; }', missing],
+    ['overridden prop', 'function Design(props) { return <Audio src={props.audioSrc} {...{ src: props.other }} />; }', missing],
+  ])('leaves %s to the existing export path', async (_name, code, audioSrc) => {
+    const { media } = fixture()
+    await expect(createRemotionExportJob({
+      userId, projectId, design: { ...design, code, props: { audioSrc } },
+    })).resolves.toMatchObject({ status: 'queued' })
+    expect(media).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['literal from the chat music action', `function Design(){return <Audio src="${missing}" />}`, {}],
+    ['nested destructured prop', 'function Design({soundtrack}){const src=soundtrack[0].src; return <Audio src={src}/>}', { soundtrack: [{ src: missing }] }],
+    ['forwarded component prop', 'function Voice({src}){return <Html5Audio src={src}/>} function Design({audioSrc}){return <AbsoluteFill><Voice src={audioSrc}/></AbsoluteFill>}', { audioSrc: missing }],
+    ['standard Remotion module', "import React from 'react'; import {AbsoluteFill, Audio} from 'remotion'; export default ({audioSrc}) => <AbsoluteFill><Audio src={audioSrc}/></AbsoluteFill>", { audioSrc: missing }],
+    ['known enabled narration', 'function Design({audioSrc}){return <>{audioSrc && <Audio src={audioSrc}/>}</>}', { audioSrc: missing }],
+    ['React factory', 'const h=React.createElement; function Design({audioSrc:src}){return h(Audio,{src, startFrom:2})}', { audioSrc: missing }],
+  ])('rejects a confirmed missing %s through HTTP', async (_case, code, props) => {
+    const { jobs, media } = fixture()
+    const response = await POST(new NextRequest('http://localhost/api/remotion/export', {
+      method: 'POST', body: JSON.stringify({ projectId, design: { ...design, code, props } }),
+    }))
+    expect(response.status).toBe(422)
+    expect(media).toHaveBeenCalledExactlyOnceWith(missing, expect.anything())
+    expect(jobs).toHaveLength(0)
+  })
+
+  it.each([
+    "function Design(props){const track=Object.assign(props,{audioSrc:'https://example.test/good.wav'}); return <Audio src={props.audioSrc}/>}",
+    'function Design(props){return <Audio src={props.audioSrc} muted/>}',
+    'function Design(props){return <Audio src={props.audioSrc} volume={0}/>}',
+    'function Design(props){ return false && <Audio src={props.audioSrc}/> }',
+    'function Design(props){ const unused=<Audio src={props.audioSrc}/>; return <AbsoluteFill/> }',
+    'function Design(props){ return <Sequence from={9000}><Audio src={props.audioSrc}/></Sequence> }',
+    'function Ignore(){return null} function Design(props){return <Ignore><Audio src={props.audioSrc}/></Ignore>}',
+    'function Audio(){return null} function Design(props){return <Audio src={props.audioSrc}/>}',
+    'function Design(props){return props.enabled ? <Audio src={props.audioSrc}/> : null}',
+  ])('keeps unreachable or unproven audio out of the preflight (%s)', async code => {
+    const { media } = fixture()
+    await expect(createRemotionExportJob({ userId, projectId, design: { ...design, code } })).resolves.toMatchObject({ status: 'queued' })
+    expect(media).not.toHaveBeenCalled()
+  })
+
+  it('checks the workspace object behind a saved stable ID on draft restore', async () => {
+    const { run, materialize, jobs } = fixture(undefined, [{ id: trackId, audio_url: missing }])
+    const saved = await run({ runtime: 'composition', composition: design }, call) as { code_path: string }
+    expect(JSON.parse(files.get(saved.code_path)!).props.audioSrc).toBe(projectAudioRef(trackId))
+    expect(await materialize({ design_path: saved.code_path }, call)).toMatchObject({ success: false, error: expect.stringContaining('audioSrc') })
+    expect(jobs).toHaveLength(0)
+  })
+
+  it('retains the checked video composition when the same draft path is edited after admission', async () => {
+    const { run, materialize, jobs } = fixture()
+    const saved = await run({ runtime: 'composition', composition: { ...design, props: { audioSrc: readable } } }, call) as { code_path: string }
+    await materialize({ design_path: saved.code_path, publish: false }, call)
+    await run({ runtime: 'composition', code_path: saved.code_path,
+      code: `return { type: 'patch', props: { audioSrc: '${missing}' } };` }, call)
+    expect(JSON.parse(files.get(saved.code_path)!).props.audioSrc).toEqual(missing)
+    vi.mocked(renderDesignVideoLambdaToUrl).mockResolvedValue({
+      url: 'https://fixture.test/render/video.mp4', bucketName: 'fixture-bucket', renderId: 'fixture-render',
+    } as Awaited<ReturnType<typeof renderDesignVideoLambdaToUrl>>)
+    const result = await runRemotionExportJob(jobs[0].id)
+    expect(result.job).toMatchObject({ design_path: saved.code_path, status: 'completed' })
+    expect(renderDesignVideoLambdaToUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ props: { audioSrc: readable } }), expect.anything())
+  })
+
+  it('checks a queued export before re-attaching to it', async () => {
+    const { jobs, media } = fixture()
+    media.mockImplementationOnce(async () => new Response(null, { status: 206 }))
+    const input = { userId, projectId, design }
+    await createRemotionExportJob(input)
+    await expect(createRemotionExportJob(input)).rejects.toThrow('Workspace audio is missing')
+    expect(jobs).toHaveLength(1)
+    media.mockImplementationOnce(async () => new Response(null, { status: 206 }))
+    await expect(createRemotionExportJob(input)).resolves.toMatchObject({ id: jobs[0].id })
+    expect(jobs).toHaveLength(1)
+  })
+
+  it('deduplicates URLs and bounds concurrent Storage reads across a multi-track composition', async () => {
+    let active = 0
+    let peak = 0
+    const { media } = fixture(async () => {
+      peak = Math.max(peak, ++active)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      active--
+      return new Response(null, { status: 206 })
+    })
+    const props = Object.fromEntries(Array.from({length: 12}, (_, i) => ['track' + i, root + (i % 10) + '.wav']))
+    const code = 'function Design(props){return <>' + Object.keys(props).map(key => '<Audio src={props.' + key + '}/>').join('') + '</>}'
+    await createRemotionExportJob({ userId, projectId, design: { ...design, props, code } })
+    expect(media).toHaveBeenCalledTimes(10)
+    expect(peak).toBeLessThanOrEqual(4)
+  })
+
+  it('stops reading an oversized gateway error body', async () => {
+    let chunks = 0
+    const { jobs } = fixture(() => new Response(new ReadableStream({
+      pull(controller) {
+        if (++chunks > 50) controller.close()
+        else controller.enqueue(new Uint8Array(4096))
+      },
+    }), { status: 404 }))
+    await createRemotionExportJob({ userId, projectId, design })
+    expect(jobs).toHaveLength(1)
+    expect(chunks).toBeLessThan(10)
+  })
+
+  it('renders standalone Html5Audio again when a pre-fix completed MP4 was encoded muted', async () => {
+    const { jobs } = fixture()
+    vi.stubEnv('REMOTION_RENDERER', 'local')
+    vi.stubEnv('REMOTION_EXPORT_PREPARE_MEDIA', 'false')
+    const input = { userId, projectId, design: { ...design,
+      code: 'function Design(props){return <Html5Audio src={props.audioSrc}/>}', props: { audioSrc: readable },
+    } }
+    // Produced by 04e0ca0b for these exact settings and design.
+    jobs.push({ id: 'old-silent-job', user_id: userId, project_id: projectId, output_type: 'video',
+      publish: false, status: 'completed', storage_url: root + 'silent.mp4',
+      metadata: { fingerprint: 'ad1073d6da26ec7fab0a2b275ee1ab4e2a0b465b371eaa458ec7a490c546a37d' },
+    })
+    await expect(createRemotionExportJob(input)).resolves.toMatchObject({ status: 'queued' })
+    expect(jobs).toHaveLength(2)
+  })
+
+  it('reuses a finished export even after its source disappears', async () => {
+    const { jobs, media } = fixture()
+    const input = { userId, projectId, design }
+    // Seed a completed row using a known-good video submission's fingerprint.
+    media.mockImplementationOnce(async () => new Response(null, { status: 206 }))
+    const videoJob = await createRemotionExportJob(input)
+    Object.assign(jobs[0], { status: 'completed', storage_url: `${root}completed.mp4` })
+    media.mockClear()
+    await expect(createRemotionExportJob(input)).resolves.toMatchObject({
+      id: videoJob.id, status: 'completed', storage_url: `${root}completed.mp4`,
+    })
+    expect(media).not.toHaveBeenCalled()
+  })
+
+  it('keeps still exports independent of audio availability', async () => {
+    const { media } = fixture()
+    await expect(createRemotionExportJob({ userId, projectId, design, outputType: 'image' }))
+      .resolves.toMatchObject({ output_type: 'image', status: 'queued' })
+    expect(media).not.toHaveBeenCalled()
+  })
+})

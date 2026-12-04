@@ -63,6 +63,7 @@ import { formatAspectRatio } from './media-aspect';
 import { filterWorkspaceFilesForAgentScope } from './agent-workspace-scope';
 import { normalizeCompositionAnimation } from './composition-duration';
 import { createRemotionExportJob } from '@/lib/remotion-export';
+import { MissingWorkspaceAudioError } from '@/lib/audio-url-resolver';
 import { materializeStatus } from './agent-materialize-status';
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations';
 import {
@@ -4048,6 +4049,10 @@ For Studio Run, first preview and patch the Remotion source until it is satisfac
             studioRunPending: Boolean(studioCheckpoint.studioRunId) && job.status !== 'completed' && job.status !== 'failed',
           };
         } catch (err) {
+          if (err instanceof MissingWorkspaceAudioError) {
+            // A corrected draft can be submitted at the same path without spending a render attempt.
+            attempts.set(sourceKey, Math.max(0, (attempts.get(sourceKey) || 0) - 1));
+          }
           return { success: false, error: err instanceof Error ? err.message : String(err) };
         }
       },

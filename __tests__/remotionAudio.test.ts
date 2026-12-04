@@ -10,6 +10,10 @@ describe('Remotion audio detection', () => {
     expect(hasRemotionAudioSources('return React.createElement(Audio, { src })')).toBe(true)
   })
 
+  it('keeps audio enabled for a standalone Html5Audio narration', () => {
+    expect(hasRemotionAudioSources('return <Html5Audio src={src}/>')).toBe(true)
+  })
+
   it('keeps audio enabled for namespaced Remotion components', () => {
     expect(hasRemotionAudioSources('return React.createElement(Remotion.Audio, { src })')).toBe(true)
     expect(hasRemotionAudioSources('return <Remotion.Video src="clip.mp4" />')).toBe(true)
