@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { toPublicStorageUrl } from '@/lib/supabase/storage'
 
 interface ResolveResult {
   code: string
@@ -76,4 +77,86 @@ export async function resolveExportAudioProp(
   if (!data?.contentType?.startsWith('audio/')) return props
   source.pathname = `/storage/v1/object/public/images/${workspaceKey}`
   return { ...props, audio: source.href }
+}
+
+const projectMediaPath = /^\/storage\/v1\/object\/public\/images\/([\w-]+)\/([\w-]+)\/((?:[\w-][\w.-]*\/)*[\w-][\w.-]*)$/
+const audioExtension = /\.(?:wav|mp3|m4a|aac|ogg|opus|flac|pcm)$/i
+
+function mapPropStrings<T>(value: T, map: (value: string) => string): T {
+  if (typeof value === 'string') return map(value) as T
+  if (Array.isArray(value)) return value.map(item => mapPropStrings(item, map)) as T
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPropStrings(item, map)])) as T
+  }
+  return value
+}
+
+async function hasVerifiedAudioReplacement(original: string, replacement: string): Promise<boolean> {
+  // Probe the public object URLs without forwarding Storage credentials or following redirects.
+  const options = { redirect: 'error', cache: 'no-store' } as const
+  try {
+    const source = await fetch(original, {
+      ...options,
+      headers: { Range: 'bytes=0-0' },
+      signal: AbortSignal.timeout(5000),
+    })
+    if (source.status === 400) {
+      const body = await source.json()
+      if (body?.code !== 'NoSuchKey' && !(String(body?.statusCode) === '404' && body?.message === 'Object not found')) return false
+    } else {
+      await source.body?.cancel()
+      if (source.status !== 404) return false
+    }
+
+    const target = await fetch(replacement, { ...options, method: 'HEAD', signal: AbortSignal.timeout(5000) })
+    return target.ok && /^audio\//i.test(target.headers.get('content-type') || '')
+  } catch {
+    return false
+  }
+}
+
+/** Repair missing public project audio in the worker's copy using the owner's completed tracks. */
+export async function resolveExportProjectAudioProps(
+  props: Record<string, unknown> | undefined,
+  projectId: string,
+  userId: string,
+  supabase: SupabaseClient,
+): Promise<Record<string, unknown> | undefined> {
+  if (!props || !/^[\w-]+$/.test(projectId) || !/^[\w-]+$/.test(userId)) return props
+  const root = new URL(supabase.storage.from('images').getPublicUrl('').data.publicUrl)
+  const origins = new Set([root.origin, 'https://cdn.makaron.app'])
+  const candidates = new Map<string, string>()
+  mapPropStrings(props, value => {
+    if (!URL.canParse(value)) return value
+    const url = new URL(value)
+    if (value !== url.origin + url.pathname) return value
+    const path = projectMediaPath.exec(url.pathname)
+    if (!path || path[1] === userId || path[2] !== projectId || !audioExtension.test(path[3])) return value
+    if (!origins.has(url.origin) && !origins.has(new URL(toPublicStorageUrl(value)).origin)) return value
+
+    const [, , , suffix] = path
+    candidates.set(value, `${url.origin}/storage/v1/object/public/images/${userId}/${projectId}/${suffix}`)
+    return value
+  })
+  if (!candidates.size) return props
+
+  const { data: project, error: projectError } = await supabase.from('projects')
+    .select('id').eq('id', projectId).eq('user_id', userId).maybeSingle()
+  if (projectError || project?.id !== projectId) return props
+
+  const replacements = new Map<string, string>()
+  await Promise.all([...candidates].map(async ([original, replacement]) => {
+    const { data, error } = await supabase.from('project_music')
+      .select('audio_url')
+      .eq('project_id', projectId)
+      .eq('user_id', userId)
+      .eq('status', 'completed')
+      .eq('audio_url', replacement)
+      .limit(2)
+    if (!error && data?.length === 1 && data[0].audio_url === replacement
+      && await hasVerifiedAudioReplacement(original, replacement)) {
+      replacements.set(original, replacement)
+    }
+  }))
+  return replacements.size ? mapPropStrings(props, value => replacements.get(value) ?? value) : props
 }
