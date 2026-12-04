@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { createClient } from '@supabase/supabase-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveExportProjectAudioProps } from '@/lib/audio-url-resolver'
@@ -82,7 +81,10 @@ function fixture(options: {
     return missing()
   })
   vi.stubGlobal('fetch', media)
-  const client = createClient(origin, 'fixture-key', { global: { fetch: db } })
+  const client = createClient(origin, 'fixture-key', {
+    global: { fetch: db },
+    auth: { storageKey: `export-audio-fixture-${crypto.randomUUID()}`, persistSession: false },
+  })
   vi.mocked(getSupabaseAdmin).mockReturnValue(client)
   return { db, media, client, patchJob, published }
 }
