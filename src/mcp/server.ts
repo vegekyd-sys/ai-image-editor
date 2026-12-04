@@ -1,3 +1,5 @@
+import { mioQwenProviderModel } from '../lib/models/miorouter-qwen-image';
+import { isMioQwenImage, type MioQwenImageId } from '../lib/models/types';
 import { zImageTurboEndpoint } from '../lib/models/fal-z-image-turbo';
 import { imagePricingInput, type ImagePricingInput } from '../lib/billing/image-pricing-policy';
 import { createKlingImage4Journal } from '../lib/models/kling-image4-journal';
@@ -81,8 +83,9 @@ function formatResult(image: string, message: string, prefix: string, saveToDisk
 export interface McpServerOptions {
   authenticateStdioAudio?: () => Promise<{ userId: string; keyId: string }>;
   /** Store hosted originals before billing, keeping large base64 payloads out of JSON responses. */
-  publishImageOriginal?: (image: string, taskId: string, model: 'kling-image-4.0' | 'seedream-5.5') => Promise<string>;
+  publishImageOriginal?: (image: string, taskId: string, model: 'kling-image-4.0' | 'seedream-5.5' | MioQwenImageId) => Promise<string>;
   /** HTTP user workspace receipt; saved before polling an accepted Seedream task. */
+  onMioQwenImageReceipt?: import('../lib/models/types').GenerateImageRequest['onMioQwenImageReceipt'];
   onSeedream55Receipt?: import('../lib/models/types').GenerateImageRequest['onSeedream55Receipt'];
   /** HTTP clients receive original media bytes; stdio may save to disk. */
   returnImageContent?: boolean;
@@ -205,6 +208,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
             isNsfw: params.isNsfw ?? undefined,
             benignCharacterContent: params.benignCharacterContent ?? undefined,
             signal: options?.imageSignal,
+            onMioQwenImageReceipt: options?.onMioQwenImageReceipt,
             onSeedream55Receipt: options?.onSeedream55Receipt,
             beforeImageRecovery: async request => !options?.onToolStart || (await options.onToolStart('makaron_edit_image', request.model, imagePricingInput(request))).allowed,
             aspectRatio: params.aspectRatio ?? undefined,
@@ -221,12 +225,14 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         // Leave headroom for the MCP envelope under the 4.5 MB hosted response limit.
         const originalModel = result.usedModel;
         const publishOriginal = originalModel === 'kling-image-4.0'
-          || (originalModel === 'seedream-5.5' && result.image.length > 4_000_000);
+          || ((originalModel === 'seedream-5.5' || isMioQwenImage(originalModel)) && result.image.length > 4_000_000);
         const originalUrl = publishOriginal && options?.publishImageOriginal && result.taskId
           ? await options.publishImageOriginal(result.image, result.taskId, originalModel)
           : undefined;
         await options?.onToolComplete?.('makaron_edit_image', result.usedModel, Date.now() - t0, result.usage, { imagePricing });
-        const receiptInfo = result.usedModel === 'z-image-turbo' && result.taskId
+        const receiptInfo = isMioQwenImage(result.usedModel) && result.taskId
+          ? ` Provider: miorouter; provider model: ${mioQwenProviderModel(result.usedModel)}; task: ${result.taskId}.`
+          : result.usedModel === 'z-image-turbo' && result.taskId
           ? ` Provider: fal; provider model: ${zImageTurboEndpoint(imageInputCount)}; request: ${result.taskId}.`
           : result.usedModel === 'kling-image-4.0' && result.taskId ? ` Provider: fal; provider model: kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}; task: ${result.taskId}.` : result.usedModel === 'seedream-5.5' && result.taskId ? ` Provider: evolink; provider model: doubao-seedream-5.5; task: ${result.taskId}.` : '';
         const msg = (result.usedModel
@@ -234,7 +240,8 @@ Generation timing varies; report actual completion. Unknown submissions are neve
           : result.message) + receiptInfo;
         if (originalUrl) {
           const jpeg = result.image.startsWith('data:image/jpeg;');
-          const prefix = result.usedModel === 'kling-image-4.0' ? 'kling-image4' : 'seedream55';
+          const prefix = isMioQwenImage(result.usedModel) ? result.usedModel
+            : result.usedModel === 'kling-image-4.0' ? 'kling-image4' : 'seedream55';
           return { content: [
             { type: 'text' as const, text: msg },
             { type: 'resource_link' as const, name: `${prefix}-${result.taskId}.${jpeg ? 'jpg' : 'png'}`, uri: originalUrl, mimeType: jpeg ? 'image/jpeg' : 'image/png' },

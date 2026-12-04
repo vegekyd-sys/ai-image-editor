@@ -75,10 +75,16 @@ async function handleMcp(req: Request): Promise<Response> {
     publishImageOriginal: auth.type === 'user' ? async (image, taskId, model) => {
       const { uploadImage } = await import('@/lib/supabase/storage');
       const { getSupabaseAdmin } = await import('@/lib/supabase/service');
-      const folder = model === 'kling-image-4.0' ? 'mcp-kling-image4' : 'mcp-seedream55';
+      const folder = `mcp-${model === 'kling-image-4.0' ? 'kling-image4' : model === 'seedream-5.5' ? 'seedream55' : 'miorouter'}`;
       const url = await uploadImage(getSupabaseAdmin(), auth.userId!, folder, `${taskId}.png`, image);
       if (!url) throw new Error(`${model} original could not be saved. Retain task ${taskId} and do not regenerate. No image credits were deducted.`);
       return url;
+    } : undefined,
+    onMioQwenImageReceipt: auth.type === 'user' ? async receipt => {
+      const { writeFile } = await import('@/lib/workspace');
+      const { getSupabaseAdmin } = await import('@/lib/supabase/service');
+      const saved = await writeFile(`miorouter/${receipt.taskId}.json`, JSON.stringify(receipt), getSupabaseAdmin(), auth.userId!, 'application/json');
+      if (!saved.success) throw new Error('MioRouter receipt persistence failed');
     } : undefined,
     onSeedream55Receipt: auth.type === 'user' ? async receipt => {
       const { writeFile } = await import('@/lib/workspace');

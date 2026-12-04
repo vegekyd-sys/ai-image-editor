@@ -1,3 +1,5 @@
+import { mioQwenProviderModel } from './models/miorouter-qwen-image';
+import { isMioQwenImage } from './models/types';
 import { zImageTurboEndpoint } from './models/fal-z-image-turbo';
 import { createKlingImage4Journal } from './models/kling-image4-journal';
 import { createModelPriceTool } from './model-price-tool';
@@ -1602,12 +1604,18 @@ function createGenerateImageTool(
               const saved = await writeFile(receiptPath, JSON.stringify({ ...receipt, createdAt: new Date().toISOString(), resolution: imagePlan.request.imageResolution ?? '1K', inputCount: imageInputCount }), ctx.supabase!, ctx.userId!, 'application/json');
               if (!saved.success) throw new Error('Receipt persistence failed');
             } : undefined;
+        const onMioQwenImageReceipt = isMioQwenImage(billingModel) && ctx.supabase && ctx.userId
+          ? async (receipt: import('./models/miorouter-qwen-image').MioQwenImageReceipt) => {
+              const { writeFile } = await import('./workspace');
+              const saved = await writeFile(`${ctx.projectId}/miorouter/${receipt.taskId}.json`, JSON.stringify(receipt), ctx.supabase!, ctx.userId!, 'application/json');
+              if (!saved.success) throw new Error('MioRouter receipt persistence failed');
+            } : undefined;
         if (billingModel === 'kling-image-4.0' && (!ctx.supabase || !ctx.userId || !executionOptions?.toolCallId)) return { success: false, terminal: true, message: 'Kling Image 4.0 needs an authenticated durable request before submission.' };
         const klingJournal = billingModel === 'kling-image-4.0'
           ? createKlingImage4Journal(ctx.userId!, `${ctx.projectId}:${executionOptions!.toolCallId}`) : undefined;
         const imageStartedAt = Date.now();
         const skillResult = await editImage(
-          { editPrompt, ...klingJournal, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: resolvedModel, isNsfw: ctx.isNsfw,
+          { editPrompt, ...klingJournal, onMioQwenImageReceipt, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: resolvedModel, isNsfw: ctx.isNsfw,
             benignCharacterContent, signal: executionOptions?.abortSignal,
             beforeImageRecovery: request => authorizeImageRecovery(ctx.userId, request),
           },
@@ -1626,7 +1634,7 @@ function createGenerateImageTool(
             ja: 'Nano Banana 2.1 の画像サービスで課金エラー（402）が発生し、今回は画像が返されませんでした。',
           },
         };
-        if (billingModel === 'kling-image-4.0' && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };
+        if ((billingModel === 'kling-image-4.0' || isMioQwenImage(billingModel)) && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };
         if (billingModel === 'z-image-turbo' && !skillResult.success) return {
           success: false, terminal: true, message: skillResult.message,
           userMessage: {
@@ -1686,6 +1694,7 @@ function createGenerateImageTool(
           model: skillResult.usedModel || billingModel,
           provider: skillResult.provider,
           ...(billingModel === 'z-image-turbo' ? { providerModel: zImageTurboEndpoint(imageInputCount) } : {}),
+          ...(isMioQwenImage(billingModel) ? { providerModel: mioQwenProviderModel(billingModel) } : {}),
           ...(billingModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
           ...(billingModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),
           imageResolution: imagePlan.request.imageResolution ?? (billingModel === 'kling-image-4.0' ? '2K' : undefined),
@@ -1745,6 +1754,7 @@ function createGenerateImageTool(
           provider: skillResult.provider,
           usedModel: skillResult.usedModel,
           ...(skillResult.usedModel === 'z-image-turbo' ? { providerModel: zImageTurboEndpoint(imageInputCount) } : {}),
+          ...(isMioQwenImage(skillResult.usedModel) ? { providerModel: mioQwenProviderModel(skillResult.usedModel) } : {}),
           ...(skillResult.usedModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
           ...(skillResult.usedModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),
           contentBlocked: skillResult.contentBlocked,

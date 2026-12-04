@@ -54,6 +54,8 @@ beforeEach(() => {
 describe('R16–R19: MCP HTTP → shared image Skill → selected provider → billing', () => {
   it.each([
     [{}, 'gpt-image-2.6-flare', 6],
+    [{ model: 'qwen-image-3.0', imageResolution: '2K' }, 'qwen-image-3.0', 5],
+    [{ model: 'qwen-image-3.0-pro', imageResolution: '2K', referenceImages: ['https://example.org/reference.png'] }, 'qwen-image-3.0-pro', 12],
     [{ model: 'seedream-5.5', outputFormat: 'png', background: 'transparent' }, 'seedream-5.5', 4],
     [{ model: 'seedream-5.5', imageResolution: '2K' }, 'seedream-5.5', 6],
     [{ model: 'seedream-5.5', imageResolution: '3K', aspectRatio: '16:9' }, 'seedream-5.5', 13],
@@ -168,4 +170,19 @@ it.each(['png', 'jpeg'])('returns a link for a large Seedream %s original before
   expect(failed.payload.result.isError).toBe(true);
   expect(failed.payload.result.content[0].text).toContain('accepted-55');
   expect(state.tokenDebit).not.toHaveBeenCalled();
+});
+
+it('returns large MioRouter originals by link and settles one metered image', async () => {
+  const original = `data:image/png;base64,${'A'.repeat(4_000_000)}`;
+  state.generate.mockResolvedValue({
+    image: original, taskId: 'task_mio', provider: 'miorouter',
+    usage: { modelId: 'qwen-image-3.0-pro', inputTokens: 0, outputTokens: 0, providerCostUsd: 0.05625 },
+  });
+  state.upload.mockResolvedValue('https://example.org/mio.png');
+  const { payload } = await callImage({ model: 'qwen-image-3.0-pro', imageResolution: '2K' });
+  expect(payload.result.content[0].text).toContain('mtree/Quenepa_image_3.0_pro; task: task_mio');
+  expect(payload.result.content[1]).toMatchObject({ type: 'resource_link', mimeType: 'image/png', uri: 'https://example.org/mio.png' });
+  expect(state.upload).toHaveBeenCalledExactlyOnceWith({}, 'test-user', 'mcp-miorouter', 'task_mio.png', original);
+  expect(state.tokenDebit).toHaveBeenCalledTimes(1);
+  expect(state.upload.mock.invocationCallOrder[0]).toBeLessThan(state.tokenDebit.mock.invocationCallOrder[0]);
 });

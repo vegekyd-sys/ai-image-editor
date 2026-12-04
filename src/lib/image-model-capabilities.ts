@@ -1,4 +1,4 @@
-import type { GenerateImageRequest, ImageBackground, ModelId } from './models/types';
+import { isMioQwenImage, type GenerateImageRequest, type ImageBackground, type ModelId } from './models/types';
 
 export const Z_IMAGE_TURBO_DEFAULT_FORMAT = 'webp';
 
@@ -37,6 +37,13 @@ const FLARE: ImageModelCapability = {
   notes: 'Primary image model, including product, text, layout, face restoration and director storyboards. Pass the original user brief with prior feedback verbatim. Native 2K up to 2048 long edge; 4K uses 3840 long edge, <=8294400 pixels, so requires 16:9 through 3:1 landscape or portrait. 4K without a ratio defaults to 16:9. Square 4K requires Nano Banana 2.1; transparent square 4K relaxes to 2K. Default low quality and high reasoning. Administrator Codex Subscription Agents use this same image tool; image API usage is billed separately.',
 };
 
+const MIO_QWEN = {
+  maxInputImages: 3, aspectRatio: { kind: 'range', min: 1 / 8, max: 8 },
+  resolutions: ['1K', '2K'], supportsTransparency: false, supportsNsfw: false,
+  promptMode: 'context', provider: 'miorouter',
+  notes: 'Explicit MioRouter model for text-to-image and editing. Default 1K, with 2K selectable. Keep the base first and up to two references afterward. Still JPEG/PNG/WebP input, 384–2048 pixels per side and at most 10 MB each. Without an explicit ratio, edits use the first image ratio. PNG output. Each input is metered. Query the accepted task after a timeout.',
+} as const;
+
 /** Current Makaron adapter contracts, not every capability advertised upstream. */
 const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
   'gpt-image-2.6-flare': {
@@ -53,6 +60,8 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
     supportsTransparency: false, supportsNsfw: false, promptMode: 'edit', provider: 'openrouter',
     notes: 'Panoramic generation and reference editing. Default 1K; request 2K/4K only when asked. Native aspect-ratio presets do not promise exact mathematical ratios or user pixel dimensions (8:1 at 1K currently yields 2928x352).',
   },
+  'qwen-image-3.0': { ...MIO_QWEN, id: 'qwen-image-3.0', label: 'Qwen Image 3.0' },
+  'qwen-image-3.0-pro': { ...MIO_QWEN, id: 'qwen-image-3.0-pro', label: 'Qwen Image 3.0 Pro' },
   'qwen-spicy': {
     id: 'qwen-spicy', label: 'Qwen Spicy', autoPriority: 3, maxInputImages: 3,
     textToImageSize: { longSide: 1536, minShortSide: 256 },
@@ -128,7 +137,7 @@ export function listImageModelCapabilities(): ImageModelCapability[] {
 /** Preserve the existing transparent-output override, including selected Sunburst. */
 export function resolveImageModel(model?: string, background?: ImageBackground): ActiveImageModelId | undefined {
   const id = normalizeImageModelId(model);
-  return background === 'transparent' && id !== 'kling-image-4.0' && id !== 'z-image-turbo' && (!id || !getImageModelCapability(id).supportsTransparency)
+  return background === 'transparent' && id !== 'kling-image-4.0' && id !== 'z-image-turbo' && !isMioQwenImage(id) && (!id || !getImageModelCapability(id).supportsTransparency)
     ? DEFAULT_IMAGE_MODEL : id;
 }
 
@@ -143,7 +152,7 @@ export function getImageRequestConflicts(req: GenerateImageRequest, capability: 
   const format = req.outputFormat ?? 'png';
   const is26 = capability.id.startsWith('gpt-image-2.6-');
   const acceptsRasterFormat = (capability.id === 'seedream-5.5' && ['png', 'jpeg'].includes(format))
-    || (capability.id === 'kling-image-4.0' && format === 'png')
+    || ((capability.id === 'kling-image-4.0' || isMioQwenImage(capability.id)) && format === 'png')
     || (capability.id === 'z-image-turbo' && ['png', 'jpeg', 'webp'].includes(format));
   if (!is26 && ((req.outputFormat && !acceptsRasterFormat) || req.imageQuality || req.imageReasoningEffort
     || req.frameCount !== undefined || req.frameDurationMs !== undefined || req.gifFrameSize !== undefined)) {
@@ -236,6 +245,10 @@ export function prepareImageModelRequest(req: GenerateImageRequest, model: Activ
 /** Prefer delivering an image. Capabilities guide tradeoffs instead of blocking users. */
 export function planImageGeneration(req: GenerateImageRequest): ImageGenerationPlan {
   const normalized = normalizeImageModelId(req.model);
+  if (isMioQwenImage(normalized)) {
+    validateImageModelRequest(req, normalized);
+    return { model: normalized, request: { ...req, model: normalized, imageResolution: req.imageResolution ?? '1K', outputFormat: 'png' }, adjustments: [] };
+  }
   if (normalized === 'z-image-turbo') {
     validateImageModelRequest(req, normalized);
     return { model: normalized, request: { ...req, model: normalized, imageResolution: '1K', outputFormat: req.outputFormat ?? Z_IMAGE_TURBO_DEFAULT_FORMAT }, adjustments: [] };
