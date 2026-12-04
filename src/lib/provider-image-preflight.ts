@@ -24,7 +24,6 @@ export async function readProviderImage(source: string, limit: number, options?:
   falAsset?: boolean;
   evolinkAsset?: boolean;
   muleAsset?: boolean;
-  mioAsset?: boolean;
   xaiAsset?: boolean;
   wavespeedAsset?: boolean;
   mediaType?: 'video';
@@ -50,7 +49,6 @@ export async function readProviderImage(source: string, limit: number, options?:
     const managedStorageHost = !options?.externalImport && (host === 'cdn.makaron.app'
       || (options?.falAsset === true && (host === 'fal.media' || host.endsWith('.fal.media')))
       || (options?.evolinkAsset === true && host === 'files.evolink.ai')
-      || (options?.mioAsset === true && host === 'files.miorouter.com')
       || (options?.muleAsset === true && host === 'mule-router-assets.muleusercontent.com')
       || (options?.wavespeedAsset === true && (host === 'wavespeed.ai' || host.endsWith('.wavespeed.ai')))
       || (options?.xaiAsset === true && host === 'vidgen.x.ai'));

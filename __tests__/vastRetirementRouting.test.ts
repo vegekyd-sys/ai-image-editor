@@ -4,8 +4,7 @@ vi.mock('@/lib/models', () => ({ getBackend: vi.fn() }));
 vi.mock('@/lib/gemini', () => ({ ContentBlockedError: class extends Error {} }));
 import { getBackend } from '@/lib/models';
 import { generateImage, resolveModelChain } from '@/lib/model-router';
-import { IMAGE_MODEL_IDS, IMAGE_MODEL_INPUT_IDS } from '@/lib/models/types';
-import { resolveImageModel } from '@/lib/image-model-capabilities';
+import { IMAGE_MODEL_IDS, IMAGE_MODEL_INPUT_IDS, resolveImageModel } from '@/lib/models/types';
 import { editImage } from '@/lib/skills/edit-image';
 
 beforeEach(() => vi.mocked(getBackend).mockReset());
@@ -24,14 +23,11 @@ describe('Vast retirement image routing', () => {
     expect(resolveModelChain({ prompt: 'Anime', model: 'wai' })).toEqual(['gpt-image-2.6-flare']);
   });
 
-  it('routes NSFW to Qwen Image 3.0 while honoring explicit Spicy aliases', () => {
-    for (const model of ['pony', 'wai', 'gemini', 'gpt-image-2.6-flare'] as const) {
-      expect(resolveModelChain({ prompt: 'Sensitive edit', model, isNsfw: true })).toEqual(['qwen-image-3.0']);
-    }
-    for (const model of ['qwen', 'qwen-spicy'] as const) {
+  it('routes NSFW exclusively to Spicy, including explicit legacy/Fal/Gemini selections', () => {
+    for (const model of ['qwen', 'pony', 'wai', 'gemini', 'gpt-image-2.6-flare'] as const) {
       expect(resolveModelChain({ prompt: 'Sensitive edit', model, isNsfw: true })).toEqual(['qwen-spicy']);
     }
-    expect(resolveModelChain({ prompt: 'Cutout', isNsfw: true, background: 'transparent' })).toEqual(['qwen-image-3.0']);
+    expect(resolveModelChain({ prompt: 'Cutout', isNsfw: true, background: 'transparent' })).toEqual(['qwen-spicy']);
   });
 
   it('never repeats a paid NSFW submission after a null result or unknown outcome', async () => {

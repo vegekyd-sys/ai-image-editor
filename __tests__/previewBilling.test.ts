@@ -23,7 +23,7 @@ vi.mock('@/lib/billing/credits', () => ({
   deductCredits: mocks.deductCredits,
   isBillingEnabled: mocks.isBillingEnabled,
 }))
-vi.mock('@/lib/billing/token-rates', async original => ({ ...await original<typeof import('@/lib/billing/token-rates')>(), getTokenRate: mocks.getTokenRate }))
+vi.mock('@/lib/billing/token-rates', () => ({ getTokenRate: mocks.getTokenRate }))
 vi.mock('@/lib/billing/pricing', () => ({ getToolPrice: mocks.getToolPrice }))
 
 import { POST } from '@/app/api/preview/route'
@@ -53,31 +53,20 @@ describe('Tips preview billing', () => {
     mocks.isBillingEnabled.mockResolvedValue(true)
   })
 
-  it('keeps the existing Spicy preflight for ordinary Enhance Tips', async () => {
-    const response = await POST(request({ category: 'enhance' }))
+  it.each([
+    { category: 'enhance' },
+    { isNsfw: true },
+    { isNsfw: true, background: 'transparent', aspectRatio: '8:1' },
+  ])('quotes Spicy and bypasses Lite for $category', async fields => {
+    const response = await POST(request(fields))
     expect(response.status).toBe(200)
     expect((await response.json()).image).toBe('spicy-image')
     expect(mocks.getToolPrice).toHaveBeenCalledWith('edit_image_qwen-spicy')
     expect(mocks.requireCredits).toHaveBeenCalledWith('user-1', 8)
     expect(mocks.generateLite).not.toHaveBeenCalled()
     expect(mocks.deductCredits).toHaveBeenCalledWith('user-1', null, 'edit_image_qwen-spicy')
+    if (fields.isNsfw) expect(mocks.generateImage).toHaveBeenCalledWith(expect.objectContaining({ model: 'qwen-spicy', aspectRatio: undefined }))
   })
-
-  it.each([{}, { background: 'transparent', aspectRatio: '8:1' }])('quotes and settles default NSFW previews through MioRouter %j', async fields => {
-    mocks.getTokenRate.mockResolvedValue({ model_id: 'qwen-image-3.0', markup: 2 });
-    mocks.generateImage.mockResolvedValue({ image: 'qwen-image', model: 'qwen-image-3.0', usage: {
-      modelId: 'qwen-image-3.0', inputTokens: 0, outputTokens: 0, providerCostUsd: 0.02475,
-    } });
-    const response = await POST(request({ ...fields, isNsfw: true }));
-    expect(response.status).toBe(200);
-    expect(mocks.requireCredits).toHaveBeenCalledExactlyOnceWith('user-1', 5);
-    expect(mocks.generateLite).not.toHaveBeenCalled();
-    expect(mocks.generateImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      model: 'qwen-image-3.0', isNsfw: true, imageResolution: '1K', aspectRatio: fields.aspectRatio,
-    }));
-    expect(mocks.deductByTokens).toHaveBeenCalledExactlyOnceWith('user-1', 'preview', 'qwen-image-3.0', 0, 0, undefined, undefined, undefined, 0.02475);
-    expect(mocks.deductCredits).not.toHaveBeenCalled();
-  });
 
   it('quotes and delivers Nano for transparent 8:1, keeping the ratio instead of failing', async () => {
     mocks.generateImage.mockResolvedValue({ image: 'panorama-image', model: 'gemini-2.1', usage: { modelId: 'google/gemini-nano-banana-2.1', inputTokens: 10, outputTokens: 20, providerCostUsd: 0.04 } })

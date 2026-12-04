@@ -1,15 +1,11 @@
-export const MIO_QWEN_IMAGE_ID = 'qwen-image-3.0';
-export type MioQwenImageId = typeof MIO_QWEN_IMAGE_ID;
-export function isMioQwenImage(model?: string | null): model is MioQwenImageId {
-  return model === MIO_QWEN_IMAGE_ID;
-}
-
 /** Models offered to new Agent and MCP requests. */
-export const IMAGE_MODEL_IDS = ['gemini', 'gemini-2.1', 'gemini-lite', 'qwen-spicy', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'wan2.7-image', 'mj-v8.2', 'seedream-5.5', 'kling-image-4.0', 'z-image-turbo', MIO_QWEN_IMAGE_ID] as const;
+export const IMAGE_MODEL_IDS = ['gemini', 'gemini-2.1', 'gemini-lite', 'qwen-spicy', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'wan2.7-image', 'mj-v8.2', 'seedream-5.5', 'kling-image-4.0', 'z-image-turbo'] as const;
 /** Accept the old Qwen ID at API/tool boundaries; it is normalized before routing and billing. */
 export const IMAGE_MODEL_INPUT_IDS = [...IMAGE_MODEL_IDS, 'openai', 'qwen', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'] as const;
 /** Keep old IDs at the input boundary so existing clients get a capability-aware migration. */
 export type ModelId = typeof IMAGE_MODEL_IDS[number] | 'openai' | 'qwen' | 'pony' | 'wai' | 'gpt-image-2.5-flare' | 'gpt-image-2.5-sunburst';
+/** Default for ordinary photo edits and image generation; legacy gemini remains selectable. */
+export { DEFAULT_IMAGE_MODEL, resolveImageModel } from '../image-model-capabilities';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
 export type ImageQuality = 'auto' | 'low' | 'medium' | 'high';
 export type ImageReasoningEffort = 'low' | 'medium' | 'high';
@@ -39,8 +35,6 @@ export interface GenerateImageRequest extends ImageGenerationOptions {
   onKlingImage4Receipt?: (receipt: import('./kling-image4').KlingImage4Receipt) => Promise<void>;
   /** Persist accepted EvoLink receipt before polling; server-side only. */
   onSeedream55Receipt?: (receipt: import('./seedream55').Seedream55Receipt) => Promise<void>;
-  /** Persist the accepted MioRouter task before polling. */
-  onMioQwenImageReceipt?: (receipt: import('./miorouter-qwen-image').MioQwenImageReceipt) => Promise<void>;
   isNsfw?: boolean;         // project-level NSFW flag — skip Gemini entirely when true
   /** Independent caller assessment: harmless nonsexual fictional-character artwork.
    * Omit for harmful/uncertain content or a user requiring only one model.
