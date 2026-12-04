@@ -97,7 +97,7 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
     aspectRatio: { kind: 'enum', values: [...STANDARD_RATIOS, '2:1', '1:2', '7:5', '5:7'] },
     resolutions: ['1K', '2K', '4K'], supportsTransparency: false, supportsNsfw: false,
     promptMode: 'context', provider: 'fal',
-    notes: 'Explicit selection for text-to-image or reference editing. JPEG by default, optional PNG. Supports up to 32 normalized placement or source/target boxes via flux31BoundingBoxes and up to ten ordered HTTPS images. Each input must be at least 256 pixels on both sides. Use <label> in the prompt to identify each box. No mask field or provider quality switch on this route. One authenticated request claim before the paid POST; settle actual fal image units.',
+    notes: 'Explicit selection for text-to-image or reference editing. JPEG by default, optional PNG. Supports up to 32 normalized placement or source/target boxes via flux31BoundingBoxes and up to ten ordered HTTPS images. Each input must be at least 256 pixels on both sides. Use <label> in the prompt to identify each box. Choose imageQuality=low for Fast or high for Quality (default); the two tiers have separate fal endpoints. Masks are unavailable on fal. One authenticated request claim before the paid POST; settle actual fal image units.',
   },
   'z-image-turbo': {
     id: 'z-image-turbo', label: 'Z-Image Turbo', maxInputImages: 1,
@@ -149,12 +149,16 @@ export function getImageRequestConflicts(req: GenerateImageRequest, capability: 
   const conflicts: string[] = [];
   const format = req.outputFormat ?? 'png';
   const is26 = capability.id.startsWith('gpt-image-2.6-');
+  const isFlux31 = capability.id === 'flux-3.1-image';
+  const acceptsFlux31Quality = isFlux31 && (req.imageQuality === 'low' || req.imageQuality === 'high');
   const acceptsRasterFormat = (['seedream-5.5', 'flux-3.1-image'].includes(capability.id) && ['png', 'jpeg'].includes(format))
     || (capability.id === 'kling-image-4.0' && format === 'png')
     || (capability.id === 'z-image-turbo' && ['png', 'jpeg', 'webp'].includes(format));
-  if (!is26 && ((req.outputFormat && !acceptsRasterFormat) || req.imageQuality || req.imageReasoningEffort
+  if (!is26 && ((req.outputFormat && !acceptsRasterFormat) || (req.imageQuality && !acceptsFlux31Quality) || req.imageReasoningEffort
     || req.frameCount !== undefined || req.frameDurationMs !== undefined || req.gifFrameSize !== undefined)) {
-    conflicts.push(capability.id === 'z-image-turbo' ? 'Z-Image Turbo accepts JPEG, PNG or WebP without quality, reasoning or frame controls' : 'explicit image format/quality/reasoning controls require GPT Image 2.6');
+    if (isFlux31) conflicts.push('FLUX 3.1 Image accepts JPEG or PNG and imageQuality low (Fast) or high (Quality), without reasoning or frame controls');
+    else if (capability.id === 'z-image-turbo') conflicts.push('Z-Image Turbo accepts JPEG, PNG or WebP without quality, reasoning or frame controls');
+    else conflicts.push('explicit image format/quality/reasoning controls require GPT Image 2.6');
   }
   if (!['png', 'jpeg', 'webp', 'gif', 'svg'].includes(format)) conflicts.push('unsupported outputFormat');
   if (format === 'svg' && (req.image || req.references?.length)) conflicts.push('SVG supports text-to-image only; omit source and references');

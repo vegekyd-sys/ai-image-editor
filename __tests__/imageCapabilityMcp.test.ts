@@ -95,24 +95,24 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     expect(state.tokenDebit.mock.calls.length + state.debit.mock.calls.length).toBe(1);
   });
 
-  it('delivers the explicitly selected FLUX original and settles only the declared fal cost', async () => {
+  it.each([[undefined, 6, .03], ['low', 3, .015]] as const)('delivers the explicit FLUX %s tier and settles the declared fal cost', async (imageQuality, credits, unitPrice) => {
     const model = 'flux-3.1-image';
     const taskId = 'flux-31-test';
     state.admin.mockReturnValue({ storage: { from: () => ({}) } });
     const flux31BoundingBoxes = [{ description: 'red ceramic mug', box: { x_min: .1, y_min: .2, x_max: .6, y_max: .8 } }];
     const original = 'data:image/jpeg;base64,YQ==';
     state.generate.mockResolvedValueOnce({ image: original, taskId, provider: 'fal',
-      usage: { modelId: model, inputTokens: 0, outputTokens: 0, providerCostUsd: .03 } });
+      usage: { modelId: model, inputTokens: 0, outputTokens: 0, providerCostUsd: unitPrice } });
     state.upload.mockResolvedValueOnce('https://cdn.makaron.app/test/flux-31-test.jpg');
 
-    const { payload } = await callImage({ model, flux31BoundingBoxes, imageRequestId: '72e821f0-d151-47b3-8f49-d22270e67950' });
-    expect(state.requireCredits).toHaveBeenCalledExactlyOnceWith('test-user', 6);
-    expect(state.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model, flux31BoundingBoxes,
+    const { payload } = await callImage({ model, imageQuality, flux31BoundingBoxes, imageRequestId: '72e821f0-d151-47b3-8f49-d22270e67950' });
+    expect(state.requireCredits).toHaveBeenCalledExactlyOnceWith('test-user', credits);
+    expect(state.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model, imageQuality, flux31BoundingBoxes,
       flux31Journal: expect.objectContaining({ claim: expect.any(Function), save: expect.any(Function) }) }));
     expect(state.tokenDebit).toHaveBeenCalledTimes(1);
-    expect(state.tokenDebit.mock.calls[0].at(-1)).toBe(.03);
+    expect(state.tokenDebit.mock.calls[0].at(-1)).toBe(unitPrice);
     expect(state.debit).not.toHaveBeenCalled();
-    expect(payload.result.content[0].text).toContain('blackforestlabs/flux-3.1/text-to-image');
+    expect(payload.result.content[0].text).toContain(imageQuality === 'low' ? 'blackforestlabs/flux-3.1/fast/text-to-image' : 'blackforestlabs/flux-3.1/text-to-image');
     expect(payload.result.content[1]).toMatchObject({ type: 'resource_link', mimeType: 'image/jpeg' });
   });
 

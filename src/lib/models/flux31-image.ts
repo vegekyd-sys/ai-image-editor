@@ -3,12 +3,13 @@ import { providerCostToCredits } from '../billing/token-rates';
 import { flux31BoundingBoxesSchema } from '../flux31-layout';
 import { validateImageModelRequest } from '../image-model-capabilities';
 import { readProviderImage } from '../provider-image-preflight';
-import type { ModelBackend, GenerateImageRequest } from './types';
+import type { ModelBackend, GenerateImageRequest, ImageGenerationOptions } from './types';
 
 export const FLUX31_IMAGE_MODEL = 'flux-3.1-image';
 const FAMILY = 'blackforestlabs/flux-3.1';
 const QUEUE = 'https://queue.fal.run';
-const UNIT_USD = 0.03;
+const QUALITY_UNIT_USD = 0.03;
+const FAST_UNIT_USD = 0.015;
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 
 export interface Flux31ImageReceipt {
@@ -26,10 +27,20 @@ export class Flux31ImageError extends Error {
   }
 }
 
-export const flux31Endpoint = (inputs: number) => `${FAMILY}/${inputs ? 'edit-image' : 'text-to-image'}`;
+function flux31Family(quality: ImageGenerationOptions['imageQuality']): string {
+  return quality === 'low' ? `${FAMILY}/fast` : FAMILY;
+}
 
-export function estimateFlux31ImageCredits(_input: unknown, markup: number): number {
-  return providerCostToCredits(UNIT_USD, markup);
+function flux31UnitPrice(quality: ImageGenerationOptions['imageQuality']): number {
+  return quality === 'low' ? FAST_UNIT_USD : QUALITY_UNIT_USD;
+}
+
+export function flux31Endpoint(inputs: number, quality?: ImageGenerationOptions['imageQuality']): string {
+  return `${flux31Family(quality)}/${inputs ? 'edit-image' : 'text-to-image'}`;
+}
+
+export function estimateFlux31ImageCredits(input: Pick<ImageGenerationOptions, 'imageQuality'>, markup: number): number {
+  return providerCostToCredits(flux31UnitPrice(input.imageQuality), markup);
 }
 
 export function buildFlux31ImageRequest(req: GenerateImageRequest) {
@@ -47,7 +58,7 @@ export function buildFlux31ImageRequest(req: GenerateImageRequest) {
     }
   }
   return {
-    endpoint: flux31Endpoint(sources.length),
+    endpoint: flux31Endpoint(sources.length, req.imageQuality),
     body: {
       prompt: req.prompt,
       resolution: (req.imageResolution ?? '1K').toLowerCase(),
@@ -69,6 +80,7 @@ export const flux31ImageBackend: ModelBackend = {
   canHandle: () => Boolean(process.env.FAL_KEY?.trim()),
   async generate(req) {
     const { endpoint, body } = buildFlux31ImageRequest(req);
+    const unitPrice = flux31UnitPrice(req.imageQuality);
     const journal = req.flux31Journal;
     if (!journal) throw new Flux31ImageError('An authenticated durable request is required.');
     const key = process.env.FAL_KEY?.trim();
@@ -85,7 +97,7 @@ export const flux31ImageBackend: ModelBackend = {
     const pricing = await fetchFal(`https://api.fal.ai/v1/models/pricing?endpoint_id=${encodeURIComponent(endpoint)}`, headers, req.signal);
     const { prices } = await pricing.json();
     if (!pricing.ok || !Array.isArray(prices) || !prices.some(rate =>
-      rate.endpoint_id === endpoint && rate.currency === 'USD' && rate.unit === 'images' && rate.unit_price === UNIT_USD)) {
+      rate.endpoint_id === endpoint && rate.currency === 'USD' && rate.unit === 'images' && rate.unit_price === unitPrice)) {
       throw new Flux31ImageError('Fal pricing could not be verified. Nothing was submitted.');
     }
     const deadline = Math.min(req.deadlineMs ?? Infinity, Date.now() + 240_000);
@@ -104,7 +116,7 @@ export const flux31ImageBackend: ModelBackend = {
       // Queue responses may normalize the path to the model family. The ID and origin remain fixed.
       const resultUrl = typeof accepted.response_url === 'string'
         ? new URL(accepted.response_url) : new URL(`${QUEUE}/${endpoint}/requests/${taskId}`);
-      const allowedResultPaths = [endpoint, FAMILY].map(path => `/${path}/requests/${taskId}`);
+      const allowedResultPaths = [endpoint, flux31Family(req.imageQuality), FAMILY].map(path => `/${path}/requests/${taskId}`);
       if (resultUrl.origin !== QUEUE || resultUrl.username || resultUrl.password || resultUrl.search || resultUrl.hash
         || !allowedResultPaths.includes(resultUrl.pathname)) throw new Flux31ImageError('Unexpected queue URL.', taskId);
       while (Date.now() < deadline && !req.signal?.aborted) {
@@ -119,7 +131,7 @@ export const flux31ImageBackend: ModelBackend = {
           const { images } = await response.json();
           const units = Number(response.headers.get('x-fal-billable-units'));
           if (!Number.isFinite(units) || units <= 0) throw new Flux31ImageError('Fal returned no valid billing receipt for this output.', taskId);
-          const providerCostUsd = Number((units * UNIT_USD).toFixed(8));
+          const providerCostUsd = Number((units * unitPrice).toFixed(8));
           await journal.save({ ...receipt, status: 'COMPLETED', billableUnits: units, providerCostUsd });
           if (!Array.isArray(images) || images.length !== 1 || typeof images[0]?.url !== 'string') {
             throw new Flux31ImageError('Fal returned an unexpected number of images.', taskId);

@@ -2102,7 +2102,7 @@ Options:
   --nsfw                  Route NSFW directly to Qwen Spicy.
   --aspect <ratio>          Output aspect ratio, for example 1:1, 16:9, or 9:16.
   --background <mode>       auto, opaque, or transparent.
-  --quality <tier>          auto, low, medium, high (2.6; default low).
+  --quality <tier>          GPT Image 2.6: auto, low, medium, high (default low). FLUX 3.1: low = Fast, high or omitted = Quality.
   --image-reasoning <tier>  low, medium, high (2.6; default high).
   --output-format <format> png, jpeg, webp, gif, svg (2.6 defaults to JPEG for opaque images, PNG with transparency).
   --frame-count <n>         GIF frames 2-16, default 9; 960px frames up to 9, 816px for 10-12, 720px for 13-16.

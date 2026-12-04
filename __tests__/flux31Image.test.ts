@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
-import { buildFlux31ImageRequest, flux31ImageBackend, flux31Endpoint } from '@/lib/models/flux31-image';
+import { buildFlux31ImageRequest, estimateFlux31ImageCredits, flux31ImageBackend, flux31Endpoint } from '@/lib/models/flux31-image';
 import { planImageGeneration } from '@/lib/image-model-capabilities';
 
 const readImage = vi.hoisted(() => vi.fn());
@@ -33,6 +33,18 @@ describe('FLUX 3.1 Image', () => {
     });
   });
 
+  it('offers the Fast endpoints explicitly and keeps Quality as the default', () => {
+    expect(flux31Endpoint(0)).toBe('blackforestlabs/flux-3.1/text-to-image');
+    expect(flux31Endpoint(1, 'high')).toBe('blackforestlabs/flux-3.1/edit-image');
+    const fastEdit = buildFlux31ImageRequest({ prompt: 'Move <cup>', image, imageQuality: 'low', flux31BoundingBoxes: [placement] });
+    expect(fastEdit.endpoint).toBe('blackforestlabs/flux-3.1/fast/edit-image');
+    expect(fastEdit.body).toMatchObject({ image_urls: [image], bounding_boxes: [placement] });
+    expect(fastEdit.body).not.toHaveProperty('quality');
+    expect(estimateFlux31ImageCredits({}, 2)).toBe(6);
+    expect(estimateFlux31ImageCredits({ imageQuality: 'low' }, 2)).toBe(3);
+    expect(() => planImageGeneration({ model, prompt: 'scene', imageQuality: 'medium' })).toThrow('imageQuality');
+  });
+
   it('fails closed for bad geometry, wrong routes and missing source indexes', () => {
     expect(() => planImageGeneration({ prompt: 'scene', flux31BoundingBoxes: [placement] })).toThrow('explicit FLUX');
     expect(() => planImageGeneration({ model, prompt: 'scene', background: 'transparent' })).toThrow('transparent output');
@@ -41,24 +53,26 @@ describe('FLUX 3.1 Image', () => {
     expect(() => buildFlux31ImageRequest({ prompt: 'scene', flux31BoundingBoxes: [{ description: 'cup', source_image_index: 0, source_box: target }] })).toThrow('existing input image');
   });
 
-  it('claims once and settles the exact fal billing receipt for a valid result', async () => {
-    const endpoint = flux31Endpoint(0);
+  it.each([[undefined, .03], ['low', .015]] as const)('claims once and settles the exact fal billing receipt for %s', async (imageQuality, unitPrice) => {
+    const endpoint = flux31Endpoint(0, imageQuality);
     const events: string[] = [];
     readImage.mockResolvedValue(await sharp({ create: { width: 1024, height: 1024, channels: 3, background: '#ff0000' } }).jpeg().toBuffer());
     const fetcher = vi.fn()
-      .mockResolvedValueOnce(Response.json({ prices: [{ endpoint_id: endpoint, unit_price: .03, unit: 'images', currency: 'USD' }] }))
+      .mockResolvedValueOnce(Response.json({ prices: [{ endpoint_id: endpoint, unit_price: unitPrice, unit: 'images', currency: 'USD' }] }))
       .mockImplementationOnce(async () => { events.push('POST'); return Response.json({ request_id: task }); })
       .mockResolvedValueOnce(Response.json({ status: 'COMPLETED', request_id: task }))
       .mockResolvedValueOnce(Response.json({ images: [{ url: 'https://v3.fal.media/test.jpg' }] }, { headers: { 'x-fal-billable-units': '1' } }));
     vi.stubGlobal('fetch', fetcher);
-    const result = await flux31ImageBackend.generate({ prompt: 'scene', flux31Journal: {
+    const result = await flux31ImageBackend.generate({ prompt: 'scene', imageQuality, flux31Journal: {
       claim: async () => { events.push('claim'); },
       save: async receipt => { events.push(receipt.status); },
     } });
     expect(events).toEqual(['claim', 'POST', 'IN_QUEUE', 'COMPLETED']);
-    expect(result).toMatchObject({ taskId: task, provider: 'fal', usage: { modelId: model, providerCostUsd: .03 } });
+    expect(result).toMatchObject({ taskId: task, provider: 'fal', usage: { modelId: model, providerCostUsd: unitPrice } });
     expect(result.image).toMatch(/^data:image\/jpeg;base64,/);
-    expect(fetcher.mock.calls.filter(call => call[1]?.method === 'POST')).toHaveLength(1);
+    const posts = fetcher.mock.calls.filter(call => call[1]?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0][0]).toBe(`https://queue.fal.run/${endpoint}`);
   });
 
   it('does not resubmit an ambiguous paid POST', async () => {

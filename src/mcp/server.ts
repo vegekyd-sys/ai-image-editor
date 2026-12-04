@@ -158,7 +158,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
       isNsfw: z.boolean().nullish().describe('Caller/Agent-assessed NSFW input; routes directly to Qwen Spicy.'),
       benignCharacterContent: z.boolean().nullish().describe('True only for independently assessed harmless nonsexual fictional-character artwork, including all supplied images. Enables one compatible alternate after a terminal refusal. Omit for unsafe/uncertain content, NSFW or a user requiring only one model. A refusal does not establish copyright or NSFW.'),
       referenceImages: z.array(z.string()).nullish().describe('Additional reference images (GPT Image 2.6 support up to 16 total inputs including the base). Put the original photo here when restoring face/color/details from it.'),
-      imageQuality: z.enum(['auto', 'low', 'medium', 'high']).nullish().describe('GPT Image 2.6 rendering quality. Default low; choose higher when the user asks for more visual detail.'),
+      imageQuality: z.enum(['auto', 'low', 'medium', 'high']).nullish().describe('GPT Image 2.6 rendering quality (default low). For explicit FLUX 3.1 Image, low selects Fast; high or omission selects Quality.'),
       imageReasoningEffort: z.enum(['low', 'medium', 'high']).nullish().describe('GPT Image 2.6 fal reasoning effort, separate from rendering quality. Default high.'),
       outputFormat: z.enum(['png', 'jpeg', 'webp', 'gif', 'svg']).nullish().describe('GPT Image 2.6 defaults to JPEG for fully opaque images and PNG for images with any transparency. Z-Image Turbo defaults to WebP (also PNG/JPEG). Seedream 5.5 supports PNG (default) and JPEG, with transparency in PNG only. GIF preserves animation. SVG is vector text-to-image only: omit source/references. Never substitute or flatten a requested format.'),
       frameCount: z.number().int().min(2).max(16).nullish().describe('GIF frames 2–16, default 9. Square frames are 960px up to 9 frames, 816px for 10–12, 720px for 13–16.'),
@@ -239,7 +239,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         await options?.onToolComplete?.('makaron_edit_image', result.usedModel, Date.now() - t0, result.usage, { imagePricing });
         const receiptInfo = result.usedModel === 'z-image-turbo' && result.taskId
           ? ` Provider: fal; provider model: ${zImageTurboEndpoint(imageInputCount)}; request: ${result.taskId}.`
-          : result.usedModel === 'flux-3.1-image' && result.taskId ? ` Provider: fal; provider model: ${flux31Endpoint(imageInputCount)}; task: ${result.taskId}.`
+          : result.usedModel === 'flux-3.1-image' && result.taskId ? ` Provider: fal; provider model: ${flux31Endpoint(imageInputCount, plan.request.imageQuality)}; task: ${result.taskId}.`
           : result.usedModel === 'kling-image-4.0' && result.taskId ? ` Provider: fal; provider model: kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}; task: ${result.taskId}.` : result.usedModel === 'seedream-5.5' && result.taskId ? ` Provider: evolink; provider model: doubao-seedream-5.5; task: ${result.taskId}.` : '';
         const msg = (result.usedModel
           ? `${result.message} (model: ${result.usedModel})`
