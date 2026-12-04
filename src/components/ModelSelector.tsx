@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import type { PreferredModel } from './AgentChatView';
 import type { VideoModel, VideoResolution } from '@/types';
 import { getAgentModels, getImageModels, getVideoModels, GROK_SUBSCRIPTION_AGENT_MODEL, type ModelInfo } from '@/lib/model-registry';
-import { DEFAULT_IMAGE_MODEL, resolveImageModel } from '@/lib/models/types';
+import { DEFAULT_IMAGE_MODEL, resolveImageModel } from '@/lib/image-model-capabilities';
 import {
   getCodexSubscriptionAgentModelPreference,
   isCodexSubscriptionAgentModelPreference,

@@ -5,8 +5,10 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
-import { IMAGE_MODEL_IDS, isFalGptImage, resolveImageModel, type ModelId } from '@/lib/models/types';
+import { IMAGE_MODEL_IDS, isFalGptImage, isMioQwenImage, type ModelId } from '@/lib/models/types';
+import { resolveImageModel } from '@/lib/image-model-capabilities';
 import { formatImageCapabilitiesForAgent, ImageCapabilityError, planImageGeneration, resolveImageModelChain as resolveModelChain } from '@/lib/image-model-capabilities';
+import { mioQwenProviderModel } from '@/lib/models/miorouter-qwen-image';
 import { RETAKE_MODELS, DEFAULT_RETAKE_MODEL } from '@/lib/video-retake-contract';
 import { normalizeGenerateImageMediaIndex } from '@/lib/generate-image-input';
 import { fixedImageBillingSku, imageAdmissionCredits } from '@/lib/billing/image-pricing';
@@ -37,7 +39,7 @@ function setup(provider = 'azure') {
   const isBillingEnabled = vi.fn().mockResolvedValue(true);
   const ctx = { supabase: {} as unknown, preferredModel: 'wan2.7-image' as ModelId | undefined, userId: 'test-user', projectId: 'test-project', currentImage: '', referenceImages: [] as string[], snapshotImages: [] as string[], generatedImages: [] as string[], lastUsedModel: undefined, isNsfw: false };
   const context = vm.createContext({
-    tool: (definition: unknown) => definition, z, RETAKE_MODELS, DEFAULT_RETAKE_MODEL, IMAGE_MODEL_IDS, isFalGptImage, resolveImageModel, resolveModelChain, imageAdmissionCredits, imagePricingInput, fixedImageBillingSku, normalizeImageModelId,
+    tool: (definition: unknown) => definition, z, RETAKE_MODELS, DEFAULT_RETAKE_MODEL, IMAGE_MODEL_IDS, isFalGptImage, isMioQwenImage, mioQwenProviderModel, resolveImageModel, resolveModelChain, imageAdmissionCredits, imagePricingInput, fixedImageBillingSku, normalizeImageModelId,
     createKlingImage4Journal: () => ({ beforeKlingImage4Submit: async () => {}, onKlingImage4Receipt: async () => {} }),
     generateImageToolPrompt: '', normalizeGenerateImageMediaIndex, formatImageCapabilitiesForAgent, ImageCapabilityError, planImageGeneration,
     validateImageIndex: (images: string[], index: number) => images[index - 1] ? { idx: index - 1 } : { error: 'Invalid media index' }, getToolPrice, isBillingEnabled,
@@ -267,11 +269,18 @@ describe('Image capability Agent integration cases', () => {
     expect(editImage).toHaveBeenCalledTimes(1);
   });
   it('R14/R06: Agent NSFW flag overrides app preference and stays active', async () => {
-    const { tool, ctx, getToolPrice, editImage } = setup();
+    const { tool, ctx, getTokenRate, requireCredits, editImage, deductByTokens } = setup();
     ctx.preferredModel = 'gpt-image-2.6-flare';
+    getTokenRate.mockResolvedValue({ model_id: 'qwen-image-3.0', markup: 2, is_active: true });
+    editImage.mockResolvedValue({
+      success: true, image: 'image', usedModel: 'qwen-image-3.0', provider: 'miorouter',
+      usage: { modelId: 'qwen-image-3.0', inputTokens: 0, outputTokens: 0, providerCostUsd: 0.0225 },
+    });
     await tool.execute({ editPrompt: 'Sensitive artwork.', isNsfw: true });
     expect(ctx.isNsfw).toBe(true);
-    expect(getToolPrice).toHaveBeenCalledWith('generate_image_qwen-spicy');
+    expect(getTokenRate).toHaveBeenCalledWith('qwen-image-3.0');
+    expect(requireCredits).toHaveBeenCalledWith('test-user', 5);
+    expect(deductByTokens).toHaveBeenCalledExactlyOnceWith('test-user', 'generate_image', 'qwen-image-3.0', 0, 0, undefined, undefined, undefined, 0.0225);
     expect(editImage.mock.calls[0][0]).toMatchObject({ isNsfw: true });
     await tool.execute({ editPrompt: 'Add lighting.', isNsfw: false });
     expect(editImage.mock.calls[1][0]).toMatchObject({ isNsfw: true });

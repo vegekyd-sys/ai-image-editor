@@ -1,3 +1,5 @@
+import { mioQwenProviderModel } from './models/miorouter-qwen-image';
+import { isMioQwenImage } from './models/types';
 import { zImageTurboEndpoint } from './models/fal-z-image-turbo';
 import { createKlingImage4Journal } from './models/kling-image4-journal';
 import { createModelPriceTool } from './model-price-tool';
@@ -1484,7 +1486,7 @@ function createGenerateImageTool(
         editPrompt: z.string().describe('For mj-v8.2, pass the original natural-language user brief verbatim; its adapter handles MJ scene conversion, so do not append source-preservation instructions. For design/product/layout tasks, pass the user request verbatim in its original language with concise prior feedback, without inventing layout or colors. For ordinary edits, write specific English instructions. When replacing lettering, keep the target strings verbatim in their requested language. Preserve requested fictional-character names and identity; do not disguise them as unnamed lookalikes. When skill is set, you must have read and internalized that skill prompt once in this conversation; write an editPrompt that follows those rules.'),
         skill: z.string().optional().describe('Activate a skill template (e.g. enhance, creative, wild, captions). See tool description and available skills.'),
         model: z.string().optional().describe('Explicit user/active Skill image model preference. Otherwise omit for capability-aware Auto; unknown IDs use Auto. See the generated Image Model Capability table.'),
-        isNsfw: z.boolean().optional().describe('The main Agent assesses NSFW from the request and supplied media. Set true for NSFW; routes directly to Qwen Spicy and keeps NSFW context active. Do not probe a different provider first.'),
+        isNsfw: z.boolean().optional().describe('The main Agent assesses NSFW from the request and supplied media. Set true for NSFW; defaults to Qwen Image 3.0 and keeps NSFW context active. Do not probe a different provider first.'),
         benignCharacterContent: z.boolean().describe('Required assessment before generation: true only for harmless nonsexual fictional-character artwork (e.g. an ordinary cartoon-character scene). Enables at most one compatible model recovery after a terminal provider refusal. Set false for other content, unsafe/uncertain content, NSFW, or when the user requires only the selected model. Never infer this assessment from a refusal, and never change isNsfw because of copyright or a provider error.'),
         imageQuality: z.enum(['auto', 'low', 'medium', 'high']).optional().describe('Only for GPT Image 2.6 rendering quality. Default low. Omit for other models, including Kling Image 4.0. For Kling, describe fine detail in the prompt.'),
       imageReasoningEffort: z.enum(['low', 'medium', 'high']).optional().describe('Only for GPT Image 2.6 fal reasoning effort, separate from rendering quality. Default high. Omit for Kling Image 4.0.'),
@@ -1492,7 +1494,7 @@ function createGenerateImageTool(
       frameCount: z.number().int().min(2).max(16).optional().describe('GIF frames 2–16, default 9. Frames share one native sheet: square frames are 960px up to 9 frames, 816px for 10–12, 720px for 13–16. Plan holds by repeating poses; see skills/gif-maker/SKILL.md.'),
       frameDurationMs: z.number().int().min(20).max(2000).multipleOf(10).optional().describe('GIF milliseconds per frame, default 200, in steps of 10.'),
       gifFrameSize: z.enum(['sticker', 'full']).optional().describe('GIF frame canvas. sticker = ~512px frames, about half the cost and faster: use for chat stickers, 表情包, emoji/reaction memes. full (default) = largest native frames for GIFs viewed large.'),
-      imageResolution: z.string().optional().describe('Output resolution preference; Kling Image 4.0 uses exact 2K/4K/8K (default 2K), 1K/2K/4K for other models, or Seedream 5.5 1K/1.5K/2K/3K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Use larger tiers only when requested. Unsupported preferences relax before submission, including NSFW Spicy requests.'),
+      imageResolution: z.string().optional().describe('Output resolution preference; Kling Image 4.0 uses exact 2K/4K/8K (default 2K), 1K/2K/4K for other models, or Seedream 5.5 1K/1.5K/2K/3K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Use larger tiers only when requested. Unsupported preferences relax before submission, including default NSFW image requests.'),
         aspectRatio: z.string().optional().describe('Target aspect ratio e.g. "4:5", "1:1", "16:9". For a pure existing-image cutout, omit this field to preserve the source canvas. If the user explicitly requests a new transparent layout/canvas ratio, pass it.'),
         background: z.enum(['auto', 'opaque', 'transparent']).optional().describe('Output background preference. Set "transparent" for transparent/no background, background removal, 抠图/抠像/去背景 or reusable alpha assets. Also pass media_index for source-image cutout. Conflicts are resolved to deliver an image; see the capability table.'),
         midjourney: z.object({
@@ -1602,12 +1604,18 @@ function createGenerateImageTool(
               const saved = await writeFile(receiptPath, JSON.stringify({ ...receipt, createdAt: new Date().toISOString(), resolution: imagePlan.request.imageResolution ?? '1K', inputCount: imageInputCount }), ctx.supabase!, ctx.userId!, 'application/json');
               if (!saved.success) throw new Error('Receipt persistence failed');
             } : undefined;
+        const onMioQwenImageReceipt = isMioQwenImage(billingModel) && ctx.supabase && ctx.userId
+          ? async (receipt: import('./models/miorouter-qwen-image').MioQwenImageReceipt) => {
+              const { writeFile } = await import('./workspace');
+              const saved = await writeFile(`${ctx.projectId}/miorouter/${receipt.taskId}.json`, JSON.stringify(receipt), ctx.supabase!, ctx.userId!, 'application/json');
+              if (!saved.success) throw new Error('MioRouter receipt persistence failed');
+            } : undefined;
         if (billingModel === 'kling-image-4.0' && (!ctx.supabase || !ctx.userId || !executionOptions?.toolCallId)) return { success: false, terminal: true, message: 'Kling Image 4.0 needs an authenticated durable request before submission.' };
         const klingJournal = billingModel === 'kling-image-4.0'
           ? createKlingImage4Journal(ctx.userId!, `${ctx.projectId}:${executionOptions!.toolCallId}`) : undefined;
         const imageStartedAt = Date.now();
         const skillResult = await editImage(
-          { editPrompt, ...klingJournal, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: resolvedModel, isNsfw: ctx.isNsfw,
+          { editPrompt, ...klingJournal, onMioQwenImageReceipt, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: resolvedModel, isNsfw: ctx.isNsfw,
             benignCharacterContent, signal: executionOptions?.abortSignal,
             beforeImageRecovery: request => authorizeImageRecovery(ctx.userId, request),
           },
@@ -1626,7 +1634,7 @@ function createGenerateImageTool(
             ja: 'Nano Banana 2.1 の画像サービスで課金エラー（402）が発生し、今回は画像が返されませんでした。',
           },
         };
-        if (billingModel === 'kling-image-4.0' && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };
+        if ((billingModel === 'kling-image-4.0' || isMioQwenImage(billingModel)) && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };
         if (billingModel === 'z-image-turbo' && !skillResult.success) return {
           success: false, terminal: true, message: skillResult.message,
           userMessage: {
@@ -1686,6 +1694,7 @@ function createGenerateImageTool(
           model: skillResult.usedModel || billingModel,
           provider: skillResult.provider,
           ...(billingModel === 'z-image-turbo' ? { providerModel: zImageTurboEndpoint(imageInputCount) } : {}),
+          ...(isMioQwenImage(billingModel) ? { providerModel: mioQwenProviderModel(billingModel) } : {}),
           ...(billingModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
           ...(billingModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),
           imageResolution: imagePlan.request.imageResolution ?? (billingModel === 'kling-image-4.0' ? '2K' : undefined),
@@ -1745,6 +1754,7 @@ function createGenerateImageTool(
           provider: skillResult.provider,
           usedModel: skillResult.usedModel,
           ...(skillResult.usedModel === 'z-image-turbo' ? { providerModel: zImageTurboEndpoint(imageInputCount) } : {}),
+          ...(isMioQwenImage(skillResult.usedModel) ? { providerModel: mioQwenProviderModel(skillResult.usedModel) } : {}),
           ...(skillResult.usedModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
           ...(skillResult.usedModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),
           contentBlocked: skillResult.contentBlocked,

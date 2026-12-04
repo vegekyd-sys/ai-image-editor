@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/lib/models', () => ({ getBackend: vi.fn() }));
 import { getBackend } from '@/lib/models';
 import { generateImage, resolveModelChain } from '@/lib/model-router';
-import { DEFAULT_IMAGE_MODEL, IMAGE_MODEL_IDS, type GenerateImageRequest } from '@/lib/models/types';
+import { IMAGE_MODEL_IDS, type GenerateImageRequest } from '@/lib/models/types';
+import { DEFAULT_IMAGE_MODEL } from '@/lib/image-model-capabilities';
 import { formatImageCapabilitiesForAgent, getImageModelCapability, planImageGeneration, listImageModelCapabilities, validateImageModelRequest } from '@/lib/image-model-capabilities';
 
 const refs = (count: number) => Array.from({ length: count }, () => ({ url: 'https://example.com/reference.jpg', role: 'reference' }));
@@ -44,15 +45,21 @@ describe('Image Model Capability acceptance matrix', () => {
     for (const model of ['pony', 'wai', 'unknown', 'constructor']) expect(route({ model })).toEqual(['gpt-image-2.6-flare']);
     expect(route({ model: 'unknown', aspectRatio: '8:1' })).toEqual(['gemini-2.1']);
   });
-  it.each([{}, { image: 'base' }, { image: 'base', references: refs(2) }, { model: 'gpt-image-2.6-flare' as const }])('R06: NSFW goes directly to Spicy: %j', req => {
-    expect(route({ ...req, isNsfw: true })).toEqual(['qwen-spicy']);
+  it('keeps the two standard Qwen tiers and the explicitly selected legacy NSFW image model', () => {
+    expect(planImageGeneration({ prompt: 'art', model: 'qwen-image-3.0' }).request.imageResolution).toBe('1K');
+    expect(planImageGeneration({ prompt: 'art', model: 'qwen-image-3.0', imageResolution: '2K', isNsfw: true }).request.imageResolution).toBe('2K');
+    expect(route({ isNsfw: true, model: 'qwen-spicy' })).toEqual(['qwen-spicy']);
+    expect(() => planImageGeneration({ prompt: 'art', model: 'qwen-image-3.0', imageResolution: '4K' })).toThrow();
+  });
+  it.each([{}, { image: 'base' }, { image: 'base', references: refs(2) }, { model: 'gpt-image-2.6-flare' as const }])('R06: NSFW defaults to Qwen Image 3.0: %j', req => {
+    expect(route({ ...req, isNsfw: true })).toEqual(['qwen-image-3.0']);
   });
   it.each([
-    { background: 'transparent' as const }, { imageResolution: '2K' as const },
-    { references: refs(4) }, { image: 'base', aspectRatio: '1:1' },
-  ])('R07: NSFW output conflicts still deliver through Spicy: %j', req => {
+    { background: 'transparent' as const }, { imageResolution: '4K' as const },
+    { references: refs(4) }, { image: 'base', aspectRatio: '1:9' },
+  ])('R07: default NSFW output conflicts relax before submission: %j', req => {
     const plan = planImageGeneration({ prompt: 'artwork', ...req, isNsfw: true });
-    expect(plan.model).toBe('qwen-spicy');
+    expect(plan.model).toBe('qwen-image-3.0');
     expect(plan.adjustments.length).toBeGreaterThan(0);
     expect(() => validateImageModelRequest(plan.request, plan.model)).not.toThrow();
   });
@@ -99,7 +106,7 @@ describe('Image Model Capability acceptance matrix', () => {
     expect(route({ model: 'qwen-spicy', aspectRatio: '6:1' })).toEqual(['qwen-spicy']);
     expect(route({ aspectRatio: '5:1' })).toEqual(['qwen-spicy']);
     const edit = planImageGeneration({ prompt: 'artwork', isNsfw: true, image: 'base', aspectRatio: '8:1', imageResolution: '4K', background: 'transparent' });
-    expect(edit).toMatchObject({ model: 'qwen-spicy', request: { aspectRatio: undefined, imageResolution: undefined, background: 'opaque' } });
+    expect(edit).toMatchObject({ model: 'qwen-image-3.0', request: { aspectRatio: '8:1', imageResolution: '1K', background: 'opaque' } });
   });
   it('R13: explicit Flare panorama uses Nano before submission, preserving all requirements', () => {
     expect(route({ model: 'gpt-image-2.6-flare', aspectRatio: '8:1', imageResolution: '4K', references: refs(14) })).toEqual(['gemini-2.1']);
@@ -121,7 +128,7 @@ describe('one selected paid submission', () => {
     vi.mocked(getBackend).mockReset().mockImplementation(id => ({ id, canHandle: () => true, generate }));
   });
   it.each([
-    [{}, 'gpt-image-2.6-flare'], [{ aspectRatio: '8:1' }, 'gemini-2.1'], [{ isNsfw: true }, 'qwen-spicy'],
+    [{}, 'gpt-image-2.6-flare'], [{ aspectRatio: '8:1' }, 'gemini-2.1'], [{ isNsfw: true }, 'qwen-image-3.0'],
   ] as const)('R18: executes the selected route once: %j', async (req, model) => {
     generate.mockResolvedValue({ image: 'decoded-artwork', provider: 'supplier', usage: { modelId: model, inputTokens: 4, outputTokens: 5, providerCostUsd: 0.05 } });
     await expect(generateImage({ prompt: 'artwork', ...req })).resolves.toMatchObject({ model, image: 'decoded-artwork', provider: 'supplier', fallbackUsed: false, usage: { providerCostUsd: 0.05 } });

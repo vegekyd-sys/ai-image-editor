@@ -15,7 +15,7 @@ describe('explicit Image 2.5 routing', () => {
   it('preserves Auto and transparent contracts but never switches an explicit Wan call', () => {
     expect(resolveModelChain({ prompt: 'A mug.' })).toEqual(['gpt-image-2.6-flare']);
     expect(resolveModelChain({ prompt: 'Enhance.', image: 'https://example.com/a.jpg', category: 'enhance' })).toEqual(['gpt-image-2.6-flare']);
-    expect(resolveModelChain({ prompt: 'Edit.', model: 'gpt-image-2.6-flare', isNsfw: true })).toEqual(['qwen-spicy']);
+    expect(resolveModelChain({ prompt: 'Edit.', model: 'gpt-image-2.6-flare', isNsfw: true })).toEqual(['qwen-image-3.0']);
     expect(resolveModelChain({ prompt: 'Cutout.', model: 'gpt-image-2.6-flare', background: 'transparent' })).toEqual(['gpt-image-2.6-flare']);
   });
 

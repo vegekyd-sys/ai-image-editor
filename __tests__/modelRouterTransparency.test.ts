@@ -96,7 +96,7 @@ describe('ordinary image defaults and paid fallback boundaries', () => {
   it('retains classic selection and special provider routes', () => {
     expect(resolveModelChain({ prompt: 'Scene', model: 'gemini' })).toEqual(['gemini']);
     expect(resolveModelChain({ prompt: 'Scene', image: 'photo', category: 'enhance' })).toEqual(['gpt-image-2.6-flare']);
-    expect(resolveModelChain({ prompt: 'Scene', isNsfw: true })).toEqual(['qwen-spicy']);
+    expect(resolveModelChain({ prompt: 'Scene', isNsfw: true })).toEqual(['qwen-image-3.0']);
     expect(resolveModelChain({ prompt: 'Scene', references: Array.from({length: 4}, () => ({url:'photo',role:'reference'})) })).toEqual(['gpt-image-2.6-flare']);
   });
   it.each([new Error('timeout'), new NanoBanana21RequestError('unknown'), null])('never switches auto models after an unknown outcome', async error => {

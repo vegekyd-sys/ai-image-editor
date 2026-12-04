@@ -2095,10 +2095,10 @@ Options:
   --image <file|url>        Base image to edit. Omit for text-to-image.
   --ref <file|url>          Additional reference image. Repeatable; model-specific limit (Nano Banana 2.1: 14 total inputs).
   --image-request-id <uuid> Stable Kling Image 4.0 generation ID; reuse to inspect a repeated attempt.
-  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or z-image-turbo. Legacy qwen maps to qwen-spicy.
+  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, qwen-image-3.0, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or z-image-turbo. Legacy qwen maps to qwen-spicy.
   --skill <id>              enhance, creative, wild, or captions.
-  --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. Z-Image Turbo supports 1K. Auto remains Flare-first.
-  --nsfw                  Route NSFW directly to Qwen Spicy.
+  --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. Qwen Image 3.0 supports 1K/2K (default 1K). Z-Image Turbo supports 1K. Auto remains Flare-first.
+  --nsfw                  Use the default NSFW image route (Qwen Image 3.0).
   --aspect <ratio>          Output aspect ratio, for example 1:1, 16:9, or 9:16.
   --background <mode>       auto, opaque, or transparent.
   --quality <tier>          auto, low, medium, high (2.6; default low).
@@ -2119,6 +2119,7 @@ Options:
   --help, -h                Show this help.
 
 Notes:
+  Qwen Image 3.0 returns PNG. Use up to three images total, including the base.
   Z-Image Turbo supports fast 1K text-to-image and single-image redraw. Pass one
   --image or one --ref for redraw. The short edge must be at least 512 pixels
   on the 1K canvas. Default WebP. PNG and JPEG are also available.
@@ -3416,7 +3417,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     editArgs.midjourney = mjArgs;
   }
   editArgs.editPrompt = promptParts.join(' ');
-  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|z-image-turbo] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
+  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|qwen-image-3.0|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|z-image-turbo] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
   if (editArgs.model === 'z-image-turbo' && Number(Boolean(editSourceFile)) + editReferenceFiles.length > 1) {
     console.error('Z-Image Turbo accepts one total input. Pass one --image or one --ref.');
     process.exit(1);
@@ -3425,9 +3426,11 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     editArgs.imageRequestId ||= randomUUID();
     process.stderr.write(`Image request ID: ${editArgs.imageRequestId} (retain it; never repeat an uncertain paid submission with a new ID)\n`);
   }
-  if (['seedream-5.5', 'kling-image-4.0'].includes(editArgs.model)) {
+  const isMioQwen = ['qwen-image-3.0', 'qwen-image-3.0-pro'].includes(editArgs.model);
+  if (isMioQwen || ['seedream-5.5', 'kling-image-4.0'].includes(editArgs.model)) {
     const sources = [...(editSourceFile ? [editSourceFile] : []), ...editReferenceFiles];
-    if (sources.length > 10) { console.error('This model accepts at most 10 inputs including the base.'); process.exit(1); }
+    const maxInputs = isMioQwen ? 3 : 10;
+    if (sources.length > maxInputs) { console.error(`This model accepts at most ${maxInputs} inputs including the base.`); process.exit(1); }
     const localFiles = sources.filter(source => !isHttpUrl(source));
     const uploaded = localFiles.length ? await uploadImageFilesViaSignedUrl(baseUrl, headers, undefined, localFiles) : [];
     const byPath = new Map(localFiles.map((source, index) => [source, uploaded[index]]));

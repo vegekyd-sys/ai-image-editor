@@ -46,7 +46,7 @@ beforeEach(() => {
   state.debit.mockResolvedValue({ charged: 3, remaining: 97 });
   state.tokenDebit.mockResolvedValue({ charged: 7, remaining: 93 });
   state.generate.mockImplementation(async req => ({ image: 'data:image/png;base64,YQ==', provider: 'supplier',
-    ...(req.model !== 'qwen-spicy' ? { usage: { modelId: req.model === 'gemini-2.1' ? 'google/gemini-nano-banana-2.1' : req.model, inputTokens: 4, outputTokens: 5, providerCostUsd: 0.0336 } } : {}),
+    ...(req.model !== 'qwen-spicy' ? { usage: { modelId: req.model === 'gemini-2.1' ? 'google/gemini-nano-banana-2.1' : req.model, inputTokens: 4, outputTokens: 5, providerCostUsd: req.model === 'qwen-image-3.0' ? 0.0225 : 0.0336 } } : {}),
   }));
   state.backend.mockImplementation(id => ({ id, canHandle: () => true, generate: state.generate }));
 });
@@ -54,6 +54,8 @@ beforeEach(() => {
 describe('R16–R19: MCP HTTP → shared image Skill → selected provider → billing', () => {
   it.each([
     [{}, 'gpt-image-2.6-flare', 6],
+    [{ model: 'qwen-image-3.0', imageResolution: '2K' }, 'qwen-image-3.0', 5],
+    [{ model: 'qwen-image-3.0', imageResolution: '2K', referenceImages: ['https://example.org/reference.png'] }, 'qwen-image-3.0', 5],
     [{ model: 'seedream-5.5', outputFormat: 'png', background: 'transparent' }, 'seedream-5.5', 4],
     [{ model: 'seedream-5.5', imageResolution: '2K' }, 'seedream-5.5', 6],
     [{ model: 'seedream-5.5', imageResolution: '3K', aspectRatio: '16:9' }, 'seedream-5.5', 13],
@@ -63,10 +65,11 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     [{ imageResolution: '4K' }, 'gpt-image-2.6-flare', 48],
     [{ imageResolution: '4K', aspectRatio: '1:1' }, 'gemini-2.1', 16],
     [{ imageResolution: '4K', aspectRatio: '1:1', background: 'transparent' }, 'gpt-image-2.6-flare', 24],
-    [{ model: 'gpt-image-2.6-flare', isNsfw: true }, 'qwen-spicy', 3],
+    [{ model: 'gpt-image-2.6-flare', isNsfw: true }, 'qwen-image-3.0', 5],
+    [{ model: 'qwen-spicy', isNsfw: true }, 'qwen-spicy', 3],
     [{ model: 'unknown-model' }, 'gpt-image-2.6-flare', 6],
     [{ background: 'transparent', aspectRatio: '8:1' }, 'gemini-2.1', 7],
-    [{ isNsfw: true, aspectRatio: '8:1', imageResolution: '8K', background: 'transparent' }, 'qwen-spicy', 3],
+    [{ isNsfw: true, aspectRatio: '8:1', imageResolution: '8K', background: 'transparent' }, 'qwen-image-3.0', 5],
     [{ imageResolution: '8K' }, 'gpt-image-2.6-flare', 6],
   ] as const)('keeps preflight and actual execution aligned for %j', async (args, model, quote) => {
     const { response, payload } = await callImage(args);
@@ -88,9 +91,9 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     expect(payload.result.isError).not.toBe(true);
     expect(state.requireCredits).toHaveBeenCalledTimes(1);
     expect(state.backend).toHaveBeenCalledTimes(1);
-    const expected = args.isNsfw ? 'qwen-spicy' : 'gemini-2.1';
+    const expected = args.isNsfw ? 'qwen-image-3.0' : 'gemini-2.1';
     expect(state.backend).toHaveBeenCalledWith(expected);
-    if (args.isNsfw) expect(state.generate.mock.calls[0][0].aspectRatio).toBeUndefined();
+    if (args.isNsfw) expect(state.generate.mock.calls[0][0].aspectRatio).toBe('1:1');
     expect(state.tokenDebit.mock.calls.length + state.debit.mock.calls.length).toBe(1);
   });
 
@@ -168,4 +171,19 @@ it.each(['png', 'jpeg'])('returns a link for a large Seedream %s original before
   expect(failed.payload.result.isError).toBe(true);
   expect(failed.payload.result.content[0].text).toContain('accepted-55');
   expect(state.tokenDebit).not.toHaveBeenCalled();
+});
+
+it('returns large MioRouter originals by link and settles one metered image', async () => {
+  const original = `data:image/png;base64,${'A'.repeat(4_000_000)}`;
+  state.generate.mockResolvedValue({
+    image: original, taskId: 'task_mio', provider: 'miorouter',
+    usage: { modelId: 'qwen-image-3.0', inputTokens: 0, outputTokens: 0, providerCostUsd: 0.0225 },
+  });
+  state.upload.mockResolvedValue('https://example.org/mio.png');
+  const { payload } = await callImage({ model: 'qwen-image-3.0', imageResolution: '2K' });
+  expect(payload.result.content[0].text).toContain('mtree/Quenepa_image_3.0; task: task_mio');
+  expect(payload.result.content[1]).toMatchObject({ type: 'resource_link', mimeType: 'image/png', uri: 'https://example.org/mio.png' });
+  expect(state.upload).toHaveBeenCalledExactlyOnceWith({}, 'test-user', 'mcp-miorouter', 'task_mio.png', original);
+  expect(state.tokenDebit).toHaveBeenCalledTimes(1);
+  expect(state.upload.mock.invocationCallOrder[0]).toBeLessThan(state.tokenDebit.mock.invocationCallOrder[0]);
 });
