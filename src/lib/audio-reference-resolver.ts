@@ -1,6 +1,9 @@
+import { projectAudioIdPattern, projectAudioRef } from './composition-audio'
+
 export interface ResolvableAudioReference {
   audioUrl: string
   title?: string
+  compositionAudioId?: string
 }
 
 export function resolveAudioRefs(
@@ -40,9 +43,12 @@ export function resolveCompositionAudioProps(
 ): unknown {
   if (!attachments?.length) return props
   if (typeof props === 'string') {
-    const label = /^<<<(audio_\d+)>>>$/i.exec(props)?.[1]
-    if (!label) return props
-    const { audioUrls: [url] } = resolveAudioRefs(attachments, [label])
+    const index = /^<<<audio_(\d+)>>>$/i.exec(props)?.[1]
+    if (!index) return props
+    const audio = attachments[Number(index) - 1]
+    const id = audio?.compositionAudioId
+    if (id && projectAudioIdPattern.test(id)) return projectAudioRef(id)
+    const url = audio?.audioUrl
     return url && /^https?:\/\//i.test(url) ? url : props
   }
   if (Array.isArray(props)) return props.map(value => resolveCompositionAudioProps(value, attachments))

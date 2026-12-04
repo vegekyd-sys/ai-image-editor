@@ -15,6 +15,7 @@ import {
 } from '@/lib/remotion-server'
 import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
 import { resolveAudioUrlsInCode, resolveExportAudioProp } from '@/lib/audio-url-resolver'
+import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
 import { normalizeCompositionAnimation } from '@/lib/composition-duration'
@@ -739,6 +740,7 @@ async function normalizeDesignForServer(
   userId: string,
   supabase: SupabaseClient,
 ): Promise<DesignPayload> {
+  design = await resolveCompositionAudioForRender(design, { projectId, userId, supabase })
   const videoResolved = await resolveVideoUrlsInCode(design.code, projectId, supabase)
   const audioResolved = await resolveAudioUrlsInCode(videoResolved.code, projectId, supabase)
   return {

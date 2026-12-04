@@ -601,7 +601,7 @@ function formatGeneratedAudioForModel(toolName: string, output: unknown): string
       return [
         `${trackLines.length} takes are ready from one generation${provider ? ` (${provider})` : ''}. All are in the Audio Index.`,
         'Use the default take unless the user picks an alternate; the user sees every take as a selectable card, so do not regenerate just to offer options.',
-        'Use the exact audioUrl directly in Remotion <Audio src={...}> props/code. Do not put <<<audio_N>>> markers inside Remotion code.',
+        'For Remotion, put the chosen Audio Index marker in a composition prop and pass that prop to <Audio src={...}>.',
         ...trackLines,
         record.fallbackFrom ? `Note: ${String(record.fallbackFrom)} was unavailable; this result came from the Seed Audio fallback.` : '',
       ].filter(Boolean).join('\n');
@@ -615,10 +615,13 @@ function formatGeneratedAudioForModel(toolName: string, output: unknown): string
   const trackIndex = typeof record.trackIndex === 'number' && Number.isFinite(record.trackIndex)
     ? record.trackIndex
     : undefined;
-  const marker = trackIndex != null ? `<<<audio_${trackIndex + 1}>>>` : 'Audio Index';
+  const takeAudioIndex = takeList[0]?.audioIndex;
+  const audioIndex = typeof takeAudioIndex === 'number' && takeAudioIndex > 0 ? takeAudioIndex
+    : trackIndex != null ? trackIndex + 1 : null;
+  const marker = audioIndex != null ? `<<<audio_${audioIndex}>>>` : 'Audio Index';
   const provider = cleanMusicField(record.provider || record.model, '');
   const resolved = audioUrl
-    ? `Resolved public audioUrl: ${audioUrl}\nUse this exact URL directly in Remotion <Audio src={...}> props/code. Do not regenerate this audio unless the duration or style is wrong.`
+    ? `Resolved public audioUrl: ${audioUrl}\nFor Remotion, put the Audio Index marker in a composition prop and pass that prop to <Audio src={...}>. Do not regenerate this audio unless the duration or style is wrong.`
     : 'No public audioUrl was returned; do not use this result as playable audio.';
   return [
     `${title} generated successfully (${duration}${provider ? `, ${provider}` : ''}).`,
@@ -3828,6 +3831,10 @@ The same Agent Run and design_path resolve to the same Snapshot ID, so a retry o
           if (harnessError) {
             return { success: false, error: `Editable composition cannot be published: ${harnessError}` };
           }
+          const { resolveCompositionAudioForRender } = await import('./composition-audio.server');
+          const renderDesign = await resolveCompositionAudioForRender(design, {
+            supabase: ctx.supabase, userId: ctx.userId, projectId: ctx.projectId,
+          });
 
           const studioCheckpoint = await getStudioRunCheckpoint(ctx);
           if (studioCheckpoint.studioRunId) {
@@ -3886,7 +3893,9 @@ The same Agent Run and design_path resolve to the same Snapshot ID, so a retry o
           });
           if (design.elementEdit) {
             const { renderDesignFrame } = await import('./remotion-server');
-            const bytes = await renderDesignFrame(design, 0, { signal: ctx.abortSignal, sandboxScope: `${ctx.userId}:${ctx.projectId}` });
+            const bytes = await renderDesignFrame(renderDesign, 0, {
+              signal: ctx.abortSignal, sandboxScope: `${ctx.userId}:${ctx.projectId}`,
+            });
             const poster = await workspace.writeFile(`${ctx.projectId}/element-edits/${design.elementEdit.id}-poster.jpg`, bytes, ctx.supabase, ctx.userId, 'image/jpeg');
             if (!poster.success || !poster.storageUrl) throw new Error('Element edit poster could not be saved.');
             ((ctx as any).__runCodeDrafts ??= []).push({ previewUrl: poster.storageUrl });
@@ -4275,7 +4284,10 @@ Returns the rendered image so you can see it with your vision.`,
             // Each call starts a renderer/decoder process. Keep one active so
             // a contact sheet does not multiply large-source downloads and
             // decoder memory by its frame count inside the source-set Sandbox.
-            const rendered = await renderDesignFrames(design, targetFrames, { signal: contactSignal, sandboxScope: `${ctx.userId}:${ctx.projectId}` });
+            const rendered = await renderDesignFrames(design, targetFrames, {
+              signal: contactSignal, sandboxScope: `${ctx.userId}:${ctx.projectId}`,
+              audio: ctx.supabase && ctx.userId ? { supabase: ctx.supabase, userId: ctx.userId, projectId: ctx.projectId } : undefined,
+            });
             ctx.abortSignal?.throwIfAborted();
             const stamp = Date.now();
             const framePaths = targetFrames.map(targetFrame => `${ctx.projectId}/drafts/design-contact-frame${targetFrame}-${stamp}.jpg`);
@@ -4442,7 +4454,10 @@ Returns the rendered image so you can see it with your vision.`,
         try {
           // Server-side Sandbox rendering
           const { renderDesignFrame } = await import('./remotion-server');
-          const jpegBuffer = await renderDesignFrame(design, targetFrame, { signal: ctx.abortSignal, sandboxScope: `${ctx.userId}:${ctx.projectId}` });
+          const jpegBuffer = await renderDesignFrame(design, targetFrame, {
+            signal: ctx.abortSignal, sandboxScope: `${ctx.userId}:${ctx.projectId}`,
+            audio: ctx.supabase && ctx.userId ? { supabase: ctx.supabase, userId: ctx.userId, projectId: ctx.projectId } : undefined,
+          });
           ctx.abortSignal?.throwIfAborted();
 
           const drafts = (ctx as any).__runCodeDrafts || [];
@@ -5576,10 +5591,10 @@ function createRunCodeTool(
               return { type: 'text' as const, content: `Patch passed validation but autosave failed after 3 attempts: ${autosave.error}. Retry run_code before ending the turn.` };
             }
 
-            (ctx as any).__pendingDesign = patched;
+            (ctx as any).__pendingDesign = autosave.draft;
             (ctx as any).__pendingDesignPublished = false; // draft — canvas preview only, no snapshot
-            (ctx as any).__lastDesignPayload = patched;
-            (ctx as any).__lastRunCode = JSON.stringify(patched, null, 2);
+            (ctx as any).__lastDesignPayload = autosave.draft;
+            (ctx as any).__lastRunCode = JSON.stringify(autosave.draft, null, 2);
             (ctx as any).__lastSavedDraftPath = autosave.path;
 
             // Track draft for local preview; durable promotion uses its autosaved design path.
@@ -5588,9 +5603,9 @@ function createRunCodeTool(
             // Update last draft (patch updates existing draft, doesn't create new one)
             const drafts = (ctx as any).__runCodeDrafts;
             if (drafts.length > 0) {
-              drafts[drafts.length - 1] = { type: 'design', payload: patched, codePath: autosave.path };
+              drafts[drafts.length - 1] = { type: 'design', payload: autosave.draft, codePath: autosave.path };
             } else {
-              drafts.push({ type: 'design', payload: patched, codePath: autosave.path });
+              drafts.push({ type: 'design', payload: autosave.draft, codePath: autosave.path });
             }
 
             const draftIdx = drafts.length;
@@ -5677,18 +5692,18 @@ function createRunCodeTool(
             if (!autosave.success) {
               return { type: 'text' as const, content: `Composition passed validation but autosave failed after 3 attempts: ${autosave.error}. Retry run_code before ending the turn.` };
             }
-            (ctx as any).__pendingDesign = designPayload;
+            (ctx as any).__pendingDesign = autosave.draft;
             (ctx as any).__pendingDesignPublished = false; // draft — canvas preview only, no snapshot
-            (ctx as any).__lastDesignPayload = designPayload;
+            (ctx as any).__lastDesignPayload = autosave.draft;
             // Store for write_file({ fromLastRunCode: true })
-            (ctx as any).__lastRunCode = JSON.stringify(designPayload, null, 2);
+            (ctx as any).__lastRunCode = JSON.stringify(autosave.draft, null, 2);
             (ctx as any).__lastSavedDraftPath = autosave.path;
 
             // Track draft for local preview; durable promotion uses its autosaved design path.
             if (!(ctx as any).__runCodeDrafts) (ctx as any).__runCodeDrafts = [];
 
             // Push new draft (no auto-screenshot — Agent uses preview_frame tool to check)
-            (ctx as any).__runCodeDrafts.push({ type: 'design', payload: designPayload, codePath: autosave.path });
+            (ctx as any).__runCodeDrafts.push({ type: 'design', payload: autosave.draft, codePath: autosave.path });
             const draftIdx = (ctx as any).__runCodeDrafts.length;
 
             return { type: 'text' as const, code_path: autosave.path, content: `Composition ready — draft ${draftIdx} autosaved to ${autosave.path}. If this changed trim timing, confirm animation.durationInSeconds matches the final frame count. If this includes transitions, subtitles, overlays, trim timing, cropping, or will be published, call preview_frame with design_path if the run resumes later. After QA, use publish_draft({ design_path: "${autosave.path}" }) when the editable composition should appear in the timeline.${remotionFontWarningText(designPayload)}` };
@@ -5964,7 +5979,7 @@ ${formatAudioCapabilitiesForAgent()}`,
             result.message,
             `Default ${assetLabel}: <<<audio_${primary.audioIndex}>>> ${primary.audioUrl}`,
             ...alternates.map((take, index) => `Alternate take ${index + 2}: <<<audio_${take.audioIndex}>>> ${take.audioUrl} (shown to the user as a selectable card; use it only if the user picks it)`),
-            'Use the default URL directly in Remotion <Audio src>; do not rely on the marker inside composition code or props.',
+            'For Remotion, put the default Audio Index marker in a composition prop and pass it to <Audio src>.',
             kind === 'voiceover' || kind === 'translation' || kind === 'mixed'
               ? 'If this asset contains speech, call transcribe_audio with expected_sections and the Composition fps before Storyboard or run_code.'
               : '',

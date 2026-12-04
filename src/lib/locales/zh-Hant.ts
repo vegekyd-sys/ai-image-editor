@@ -842,6 +842,7 @@ const zhHant = {
   'editor.saving': '儲存中…',
   'editor.saveRendering': '正在算繪影片…',
   'editor.saveRenderingProgress': (percent: number) => `正在算繪影片 ${percent}%`,
+  'editor.compositionAudioUnavailable': '部分專案音訊無法載入。請重試，或替換遺失的音軌。',
   'editor.saveToPhotosProgress': '正在儲存到相簿…',
   'editor.saveToPhotos': '存到相簿',
   'editor.savePhotosHint': '在系統分享選單選擇「儲存影像」或「儲存影片」。',

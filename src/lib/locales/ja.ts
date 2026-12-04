@@ -839,6 +839,7 @@ const ja = {
   'editor.saving': '保存中…',
   'editor.saveRendering': '動画を書き出し中…',
   'editor.saveRenderingProgress': (percent: number) => `動画を書き出し中 ${percent}%`,
+  'editor.compositionAudioUnavailable': '一部のプロジェクト音声を読み込めません。再試行するか、不足しているトラックを差し替えてください。',
   'editor.saveToPhotosProgress': '写真ライブラリに保存中…',
   'editor.saveToPhotos': '写真に保存',
   'editor.savePhotosHint': '共有メニューで「画像を保存」または「ビデオを保存」を選んでください。',

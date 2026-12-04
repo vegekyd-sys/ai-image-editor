@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { DesignPayload } from '@/types';
 import * as workspace from './workspace';
+import { bindCompositionAudioForSave } from './composition-audio.server';
 
 const DRAFT_VERSION = '1.0' as const;
 
@@ -59,7 +60,13 @@ export async function persistCompositionDraft(options: {
   sourceDesignPath?: string;
 }): Promise<{ success: true; path: string; draft: PersistedCompositionDraft } | { success: false; path: string; error: string }> {
   const path = compositionDraftPath(options.projectId);
-  const draft = createPersistedCompositionDraft(options.design, {
+  let boundDesign: typeof options.design;
+  try {
+    boundDesign = await bindCompositionAudioForSave(options.design, options);
+  } catch (error) {
+    return { success: false, path, error: error instanceof Error ? error.message : 'Project audio binding failed.' };
+  }
+  const draft = createPersistedCompositionDraft(boundDesign, {
     sourceDesignPath: options.sourceDesignPath,
   });
   const content = JSON.stringify(draft, null, 2);

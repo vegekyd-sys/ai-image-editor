@@ -14,6 +14,8 @@ export { layerPreviewSources } from '@/lib/editor/layer-preview';
 import { isRasterLayerizeDesign } from '@/lib/layerize-design';
 import { EDITABLE_RUNTIME_SELECTOR } from '@/lib/editor/scene-registry';
 import type { DesignPayload } from '@/types';
+import { applyCompositionAudioSources, compositionAudioIds, CompositionAudioUnavailable, requireCompositionAudioSources } from '@/lib/composition-audio';
+import { fetchCompositionAudioSources, resolveBrowserCompositionAudio } from '@/lib/composition-audio-client';
 import {
   prepareAndLoadRemotionFontsWithTiming,
   prepareRemotionFontCodeFromBundledCatalog,
@@ -253,10 +255,11 @@ async function compileBrowserDesignWithDeferredPinnedFonts(
  * Uses Remotion's <Img> + delayRender to guarantee images are loaded.
  * Returns JPEG data URL, or empty string on failure.
  */
-export async function captureDesignPoster(design: DesignPayload): Promise<string> {
+export async function captureDesignPoster(design: DesignPayload, projectId?: string): Promise<string> {
   design = await resolveLayerizeFontsForRender(design);
   let allBlobUrls: string[] = [];
   try {
+    design = await resolveBrowserCompositionAudio(design, projectId);
     await preloadBabel().catch(() => {});
     // Resolve video URLs first (mp4/webm → blob for same-origin access)
     const { code: videoResolved, blobUrls: videoBlobUrls } = await resolveVideoUrls(design.code);
@@ -304,10 +307,11 @@ export async function captureDesignPoster(design: DesignPayload): Promise<string
  * Capture a specific frame of a design as a JPEG Blob.
  * Used by preview_frame tool — frontend renders, server polls for result.
  */
-export async function captureDesignFrame(design: DesignPayload, frame: number): Promise<Blob | null> {
+export async function captureDesignFrame(design: DesignPayload, frame: number, projectId?: string): Promise<Blob | null> {
   design = await resolveLayerizeFontsForRender(design);
   let allBlobUrls: string[] = [];
   try {
+    design = await resolveBrowserCompositionAudio(design, projectId);
     await preloadBabel().catch(() => {});
     const { code: videoResolved, blobUrls: videoBlobUrls } = await resolveVideoUrls(design.code);
     const { code: resolvedCode, props: resolvedProps, blobUrls: imageBlobUrls } = await resolveDesignImageUrls(design, videoResolved);
@@ -360,7 +364,56 @@ interface RemotionRendererProps {
   snapshotId?: string;
 }
 
-export default function RemotionRenderer({
+export default function RemotionRenderer(props: RemotionRendererProps) {
+  const { design, projectId } = props;
+  const audioKey = useMemo(() => compositionAudioIds(design).join(','), [design.code, design.props]);
+  if (!audioKey) return <CompositionPlayer {...props} />;
+  return <BoundAudioPlayer key={`${projectId}:${audioKey}`} {...props} audioKey={audioKey} />;
+}
+
+function BoundAudioPlayer({ audioKey, ...props }: RemotionRendererProps & { audioKey: string }) {
+  const { t } = useLocale();
+  const { projectId, design } = props;
+  const onLoading = useRef(props.onLoading);
+  onLoading.current = props.onLoading;
+  const [sources, setSources] = useState<Record<string, string> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const ids = useMemo(() => audioKey.split(','), [audioKey]);
+  useEffect(() => {
+    let active = true;
+    onLoading.current?.(true);
+    fetchCompositionAudioSources(projectId, ids).then(result => {
+      if (!active) return;
+      setSources(result);
+    }, () => {
+      if (active) setFailed(true);
+    });
+    return () => { active = false; };
+  }, [projectId, ids, attempt]);
+  const resolved = useMemo(() => {
+    if (!sources) return null;
+    try { return applyCompositionAudioSources(design, ids, sources); }
+    catch { return null; }
+  }, [design, ids, sources]);
+  const unavailable = failed || (!!sources && !resolved);
+  useEffect(() => {
+    if (unavailable) onLoading.current?.(false);
+  }, [unavailable]);
+  if (unavailable) return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center" role="alert">
+      <p>{t('editor.compositionAudioUnavailable')}</p>
+      <button type="button" className="underline" onClick={() => {
+        setSources(null);
+        setFailed(false);
+        setAttempt(attempt + 1);
+      }}>{t('canvas.previewRetry')}</button>
+    </div>
+  );
+  return resolved ? <CompositionPlayer {...props} design={resolved} /> : null;
+}
+
+function CompositionPlayer({
   design,
   onError,
   mode = 'inline',
@@ -860,10 +913,12 @@ function extractSingleVideoUrl(code: string): string | null {
 export async function exportDesignVideo(
   design: DesignPayload,
   onProgress?: (progress: RenderMediaOnWebProgress) => void,
+  projectId?: string,
 ): Promise<Blob> {
+  const audioIds = compositionAudioIds(design);
   design = await resolveLayerizeFontsForRender(design);
   // Pure video design → download source mp4 directly (no Remotion render needed)
-  const singleVideoUrl = extractSingleVideoUrl(design.code);
+  const singleVideoUrl = !audioIds.length && extractSingleVideoUrl(design.code);
   if (singleVideoUrl) {
     const proxyUrl = `/api/proxy-video?url=${encodeURIComponent(singleVideoUrl)}&full=1`;
     const res = await fetch(proxyUrl);
@@ -873,20 +928,43 @@ export async function exportDesignVideo(
 
   preloadBabel().catch(() => {});
 
-  // Pre-fetch remote video URLs → blob URLs (renderMediaOnWeb requires same-origin)
-  const { code: videoResolved, blobUrls: videoBlobUrls } = await resolveVideoUrls(design.code);
-  // Pre-fetch remote image URLs → blob URLs (same-origin, native browser handling)
-  const { code: imageResolved, props: resolvedProps, blobUrls: imageBlobUrls } = await resolveDesignImageUrls(design, videoResolved);
-  // Pre-fetch remote audio URLs → blob URLs (Suno CDN URLs may be stale/expired)
-  const { code: resolvedCode, blobUrls: audioBlobUrls } = await resolveAudioUrls(imageResolved);
-  const Component = await compileBrowserDesign(design, resolvedCode, resolvedProps, 'web-export');
-
   const fps = design.animation?.fps || 30;
   const durationInFrames = design.animation
     ? Math.max(1, Math.round(fps * design.animation.durationInSeconds))
     : 1;
 
+  const blobUrls: string[] = [];
   try {
+    const sources = audioIds.length ? await fetchCompositionAudioSources(projectId, audioIds) : {};
+    // Validate all bindings before downloading media. Legacy URL handling
+    // runs on the authored literals so it cannot strip a required managed track.
+    requireCompositionAudioSources(audioIds, sources);
+    const video = await resolveVideoUrls(design.code);
+    blobUrls.push(...video.blobUrls);
+    const images = await resolveDesignImageUrls(design, video.code);
+    blobUrls.push(...images.blobUrls);
+    const legacyAudio = await resolveAudioUrls(images.code);
+    blobUrls.push(...legacyAudio.blobUrls);
+    const downloads = new Map<string, string>();
+    const missing = (await Promise.all(audioIds.map(async id => {
+      const url = sources[id];
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+        if (!response.ok) return id;
+        const blob = await response.blob();
+        if (!blob.size) return id;
+        const blobUrl = URL.createObjectURL(blob);
+        blobUrls.push(blobUrl);
+        downloads.set(url, blobUrl);
+        return null;
+      } catch {
+        return id;
+      }
+    }))).filter(id => id !== null);
+    if (missing.length) throw new CompositionAudioUnavailable(missing);
+    const resolved = applyCompositionAudioSources({ code: legacyAudio.code, props: images.props },
+      audioIds, sources, url => downloads.get(url)!);
+    const Component = await compileBrowserDesign(design, resolved.code, resolved.props, 'web-export');
     const result = await renderMediaOnWeb({
       composition: {
         component: Component,
@@ -895,7 +973,7 @@ export async function exportDesignVideo(
         id: 'agent-design-export',
         calculateMetadata: null, defaultProps: {},
       },
-      inputProps: resolvedProps,
+      inputProps: resolved.props,
       videoCodec: 'h264', container: 'mp4',
       scale: 2,
       onProgress: onProgress || null,
@@ -904,6 +982,6 @@ export async function exportDesignVideo(
 
     return result.getBlob();
   } finally {
-    [...videoBlobUrls, ...imageBlobUrls, ...audioBlobUrls].forEach(url => URL.revokeObjectURL(url));
+    blobUrls.forEach(url => URL.revokeObjectURL(url));
   }
 }

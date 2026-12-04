@@ -31,6 +31,12 @@
 
 ## 关键机制
 
+### 项目音频引用
+
+草稿将已确认的项目音频保存为 `makaron-audio:<project_music.id>`，保留原有 props 结构和时间线代码。当前回合的 Audio Index 负责选曲，草稿使用稳定记录 ID。正常保存会绑定本项目唯一匹配的 completed 音频记录。直接外链、无法唯一确认的地址及历史草稿继续沿用 URL 合同。
+
+浏览器播放器、封面、浏览器导出、Agent 帧预览和服务器导出在各自开始渲染前使用同一项目音频解析。解析只改渲染副本，保存和发布继续传递带 ID 的草稿。显示和播放仍按原有入点、裁剪、分轨和音量执行。解析失败保留草稿，并阻止缺失已绑定素材的导出。
+
 ### 1. Proxy（evalRemotionJSX.ts）
 
 `PATCHED_REACT` 拦截 `React.createElement`，给 `[data-editable]` 元素的 style 注入 CSS 独立属性：

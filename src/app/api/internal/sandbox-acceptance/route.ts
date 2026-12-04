@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
     const images = await renderDesignFrames(JSON.parse(saved.content),frames,{
       signal:req.signal,
       sandboxScope:`${userId}:${project.id}`,
+      audio:{supabase,userId,projectId:project.id},
       freshSession:body.freshSession===true,
       onMetrics:value=>{metrics=value;},
     });

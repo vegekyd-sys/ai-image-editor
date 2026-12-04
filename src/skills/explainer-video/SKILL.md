@@ -264,9 +264,10 @@ explicitly asks for silent, text-only, or voice-only output.
   Standalone instrumental BGM (`kind: "music"`) is routed to Suno V6
   automatically for pieces without narration; all other standalone audio
   generation uses Seed Audio.
-- Audio Index markers such as `<<<audio_N>>>` are labels, not playable URLs.
-  Use the returned public `audioUrl` directly in Remotion `<Audio src={...}>`
-  props/code. Never put `<<<audio_N>>>` inside composition props or `<Audio>`.
+- Put an Audio Index marker such as `<<<audio_N>>>` in a composition prop,
+  for example `props: { narrationSrc: "<<<audio_1>>>" }`. Use that prop as
+  the Remotion `<Audio src={narrationSrc}>` source. The composition runtime
+  binds the selected track before rendering.
 
 ## Subtitles As Composition
 

@@ -19,6 +19,7 @@ import { normalizeRemotionTextValue } from '@/lib/remotion-text-normalization';
 import { collectPreviewMediaSources, localizePreviewMedia, PREVIEW_MEDIA_PREFETCH_SCRIPT } from './remotion-preview-media';
 import { PREVIEW_BATCH_SCRIPT } from './remotion-preview-batch';
 import {readPreviewCheckpoint,writePreviewCheckpoint} from './remotion-preview-checkpoint';
+import { resolveCompositionAudioForRender, type ProjectAudioScope } from './composition-audio.server';
 
 function readEnv(name: string): string | undefined {
   const value = process.env[name]?.replace(/\\[rn]|[\r\n]/g, '').trim();
@@ -179,6 +180,14 @@ function previewSessionKey(design: DesignPayload, scope: string): string {
 
 // ─── Public API ────────────────────────────────────────────────────────────
 
+interface PreviewRenderOptions {
+  signal?: AbortSignal
+  sandboxScope?: string
+  audio?: ProjectAudioScope
+  onMetrics?: (metrics: PreviewRenderMetrics) => void
+  freshSession?: boolean
+}
+
 /**
  * Render a single frame of a Remotion design via Vercel Sandbox.
  * Use renderDesignFrames for a contact sheet so sources stay cached until the
@@ -187,7 +196,7 @@ function previewSessionKey(design: DesignPayload, scope: string): string {
 export async function renderDesignFrame(
   design: DesignPayload,
   frame = 0,
-  options: { signal?: AbortSignal; sandboxScope?: string; onMetrics?: (metrics: PreviewRenderMetrics) => void; freshSession?: boolean } = {},
+  options: PreviewRenderOptions = {},
 ): Promise<Buffer> {
   return (await renderDesignFrames(design, [frame], options))[0]!;
 }
@@ -195,9 +204,10 @@ export async function renderDesignFrame(
 export async function renderDesignFrames(
   design: DesignPayload,
   frames: number[],
-  options: { signal?: AbortSignal; sandboxScope?: string; onMetrics?: (metrics: PreviewRenderMetrics) => void; freshSession?: boolean } = {},
+  options: PreviewRenderOptions = {},
 ): Promise<Buffer[]> {
   options.signal?.throwIfAborted();
+  design = await resolveCompositionAudioForRender(design, options.audio);
   design = await resolveLayerizeFontsForServerRender(design, options.signal);
   if (!frames.length) return [];
   if (process.env.MAKARON_BUNDLE_LOCAL_RENDERER !== '0' && readEnv('REMOTION_RENDERER') === 'local') {

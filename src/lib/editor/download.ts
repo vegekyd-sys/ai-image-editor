@@ -72,6 +72,7 @@ export interface DownloadAssetParams {
   showSaveToast: () => void;
   t: LocaleContextValue['t'];
   projectTitle?: string;
+  projectId?: string;
 }
 
 export function getDownloadAssetPreview(params: DownloadAssetParams): DownloadAssetPreview | undefined {
@@ -123,14 +124,14 @@ async function loadDownloadAsset(params: DownloadAssetParams, warmup?: MediaWarm
     params.setSaveStatus(params.t('editor.saveRendering'));
     const blob = await exportDesignVideo(snap.design, ({ progress }) => {
       params.setSaveStatus(params.t('editor.saveRenderingProgress', Math.round(progress * 100)));
-    });
+    }, params.projectId);
     return { blob, filename: `makaron-design-${Date.now()}.mp4`, kind: 'video' };
   }
   let source = snap?.imageUrl || timeline[viewIndex];
   if (snap?.design) {
     const { captureDesignPoster } = await import('@/components/RemotionRenderer');
     try {
-      source = await captureDesignPoster(snap.design) || source;
+      source = await captureDesignPoster(snap.design, params.projectId) || source;
     } catch (error) {
       if (!source) throw error;
     }

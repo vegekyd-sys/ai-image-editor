@@ -72,9 +72,10 @@ describe('downloadAsset animated Remotion Save', () => {
       showSaveToast,
       t: ((key: string) => key) as never,
       projectTitle: 'Project',
+      projectId: 'fixture-project',
     })
 
-    expect(exportDesignVideo).toHaveBeenCalledWith(animatedSnapshot.design, expect.any(Function))
+    expect(exportDesignVideo).toHaveBeenCalledWith(animatedSnapshot.design, expect.any(Function), 'fixture-project')
     expect(fetchMock).not.toHaveBeenCalledWith('/api/remotion/export', expect.anything())
     expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/remotion/export'))).toBe(false)
     expect(clicked).toBe(true)
