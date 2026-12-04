@@ -1,6 +1,5 @@
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { PricingUnavailableError } from './media-pricing'
-import { isMioQwenImage } from '../models/types'
 import { isTransientStorageError } from '@/lib/idempotent-storage-retry'
 
 export interface TokenRate {
@@ -77,7 +76,6 @@ export async function getTokenRate(modelId: string): Promise<TokenRate | null> {
   if (/^(?:google\/)?gemini-nano-banana-2\.1(?::text)?$/.test(modelId)) return null
   // New image variants require their own active row, never the legacy Image 2 prefix.
   if (/^(?:openai\/)?gpt-image-2\.[56](?:-|$)/.test(modelId)) return null
-  if (isMioQwenImage(modelId)) return null
   if (modelId === 'seedream-5.5' || modelId === 'seedream-5.5-layerize') return null
   if (modelId === 'mj-v8.2' || modelId === 'kling-image-4.0') return null
   // Strip inference profile prefix (e.g. "us.anthropic.xxx" or "global.anthropic.xxx" -> "anthropic.xxx") and retry

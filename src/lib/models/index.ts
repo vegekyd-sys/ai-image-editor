@@ -8,7 +8,6 @@ import { geminiBackend } from './gemini';
 import { NANO_BANANA_21_MODEL, nanoBanana21Backend } from './nano-banana-21';
 import { GEMINI_LITE_IMAGE_MODEL, geminiLiteBackend } from './gemini-lite';
 import { qwenSpicyBackend } from './qwen-spicy';
-import { mioQwenImageBackend, estimateMioQwenCredits } from './miorouter-qwen-image';
 import { createImage26Backend } from './openai-image26';
 import { estimateGptImageCredits } from './gpt-image-quote';
 import { midjourneyBackend } from './midjourney';
@@ -40,10 +39,6 @@ const models: Record<ActiveImageModelId, ImageModelRegistration> = {
         const output = imageResolution === '4K' ? 0.0756 : imageResolution === '2K' ? 0.0504 : 0.0336;
         return Math.ceil((output + imageInputCount * 1120 * 1.5 / 1_000_000) * markup / 0.01);
       } },
-  },
-  'qwen-image-3.0': {
-    backend: mioQwenImageBackend,
-    pricing: { kind: 'estimated', billingId: 'qwen-image-3.0', billsInputImages: true, estimate: estimateMioQwenCredits },
   },
   'qwen-spicy': { backend: qwenSpicyBackend, pricing: { kind: 'fixed', sku: ({ imageInputCount }) => resolveToolName('edit_image', 'qwen-spicy', imageInputCount) } },
   'wan2.7-image': { backend: wanImageBackend, pricing: { kind: 'fixed', sku: () => 'edit_image_wan2.7-image' } },

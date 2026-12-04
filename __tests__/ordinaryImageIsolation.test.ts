@@ -25,7 +25,7 @@ const cases: [Partial<GenerateImageRequest>, string][] = [
   [{ aspectRatio: '8:1' }, 'gemini-2.1'],
   [{ model: 'gemini' }, 'gemini'],
   [{ model: 'wan2.7-image' }, 'wan2.7-image'],
-  [{ model: 'qwen-spicy', isNsfw: true }, 'qwen-spicy'],
+  [{ isNsfw: true }, 'qwen-spicy'],
 ];
 it.each(cases)('keeps ordinary %j on its original route with one submission and unchanged usage', async (options, model) => {
   const authorize = vi.fn();

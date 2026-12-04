@@ -1,9 +1,6 @@
 import { NextRequest } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { generateImage } from '@/lib/model-router';
-import { imageAdmissionCredits } from '@/lib/billing/image-pricing';
-import { imagePricingInput } from '@/lib/billing/image-pricing-policy';
-import { isMioQwenImage } from '@/lib/models/types';
 import { planImageGeneration } from '@/lib/image-model-capabilities';
 import { generateTipsPreviewImageOpenRouter, TIPS_PREVIEW_IMAGE_MODEL } from '@/lib/gemini';
 import { NanoBanana21RequestError, NANO_BANANA_21_MODEL } from '@/lib/models/nano-banana-21';
@@ -41,25 +38,17 @@ export async function POST(req: NextRequest) {
       );
     }
     const transparent = background === 'transparent';
-    const legacySpicy = !isNsfw && !transparent && category === 'enhance';
-    const selectedRouteFirst = isNsfw === true || legacySpicy;
+    const spicyFirst = isNsfw === true || (!transparent && category === 'enhance');
     const nano21Preview = TIPS_PREVIEW_IMAGE_MODEL === NANO_BANANA_21_MODEL;
-    const routePlan = transparent || selectedRouteFirst ? planImageGeneration({ image, prompt: editPrompt, aspectRatio, background, category, isNsfw, model: legacySpicy ? 'qwen-spicy' : undefined }) : undefined;
-    if (routePlan && isMioQwenImage(routePlan.model)) {
-      if (await isBillingEnabled()) {
-        const credits = await imageAdmissionCredits(routePlan.model, imagePricingInput(routePlan.request)).catch(() => null);
-        if (credits === null) return Response.json({ error: 'Qwen Image 3.0 pricing is unavailable', code: 'pricing_unavailable' }, { status: 503 });
-        const check = await requireCredits(user.id, credits);
-        if (!check.ok) return check.response;
-      }
-    } else if (routePlan?.model.startsWith('gpt-image-2.6') && await isBillingEnabled()) {
+    const routePlan = transparent || spicyFirst ? planImageGeneration({ image, prompt: editPrompt, aspectRatio, background, category, isNsfw, model: spicyFirst ? 'qwen-spicy' : undefined }) : undefined;
+    if (routePlan?.model.startsWith('gpt-image-2.6') && await isBillingEnabled()) {
       const rate = await getTokenRate(routePlan.model);
       if (!rate || !Number.isFinite(rate.markup) || rate.markup <= 0) {
         return Response.json({ error: 'GPT Image 2.6 pricing is not configured.', code: 'pricing_unavailable' }, { status: 503 });
       }
       const check = await requireCredits(user.id, 5);
       if (!check.ok) return check.response;
-    } else if ((routePlan?.model === 'gemini-2.1' || (!transparent && !selectedRouteFirst && nano21Preview)) && await isBillingEnabled()) {
+    } else if ((routePlan?.model === 'gemini-2.1' || (!transparent && !spicyFirst && nano21Preview)) && await isBillingEnabled()) {
       const rate = await getTokenRate(NANO_BANANA_21_MODEL);
       if (!rate || rate.model_id !== NANO_BANANA_21_MODEL || !Number.isFinite(rate.markup) || rate.markup <= 0) {
         return Response.json({ error: 'Nano Banana 2.1 pricing is not configured.', code: 'pricing_unavailable' }, { status: 503 });
@@ -69,7 +58,7 @@ export async function POST(req: NextRequest) {
     } else if (!transparent || routePlan?.model === 'qwen-spicy') {
       // The first provider determines the initial quote. A failed Lite attempt
       // gets a separate Spicy preflight before the more expensive fallback.
-      const toolName = legacySpicy ? 'edit_image_qwen-spicy' : 'preview';
+      const toolName = spicyFirst ? 'edit_image_qwen-spicy' : 'preview';
       const price = await getToolPrice(toolName);
       if (!price) return Response.json({ error: `${toolName} pricing is unavailable`, code: 'pricing_unavailable' }, { status: 503 });
       const check = await requireCredits(user.id, price.isFree ? 0 : price.credits);
@@ -84,7 +73,7 @@ export async function POST(req: NextRequest) {
 
     let liteResult: Awaited<ReturnType<typeof generateTipsPreviewImageOpenRouter>> = { image: null };
     let previewBlocked = false;
-    if (!selectedRouteFirst && !transparent) {
+    if (!spicyFirst && !transparent) {
       try {
         liteResult = await generateTipsPreviewImageOpenRouter(image, editPrompt, aspectRatio);
         if (nano21Preview && !liteResult.image) throw new NanoBanana21RequestError('Nano Banana 2.1 returned no image.');
@@ -96,7 +85,7 @@ export async function POST(req: NextRequest) {
         console.warn('[preview] Preview rejected; checking Spicy fallback:', error);
       }
     }
-    if (!liteResult.image && !selectedRouteFirst && !transparent) {
+    if (!liteResult.image && !spicyFirst && !transparent) {
       // generateImage may fall back from Gemini to Spicy. Never submit that
       // paid fallback using only the cheaper Lite preview balance check.
       const spicyPrice = await getToolPrice('edit_image_qwen-spicy');
@@ -106,7 +95,7 @@ export async function POST(req: NextRequest) {
     }
     const result = liteResult.image
       ? { image: liteResult.image, model: nano21Preview ? 'gemini-2.1' as const : 'gemini' as const, fallbackUsed: false, contentBlocked: undefined, usage: liteResult.usage }
-      : await generateImage(routePlan?.request ?? { image, prompt: editPrompt, aspectRatio, background, category, isNsfw, ...(!selectedRouteFirst && !transparent ? { model: 'qwen-spicy' as const } : {}) });
+      : await generateImage(routePlan?.request ?? { image, prompt: editPrompt, aspectRatio, background, category, isNsfw, ...(!spicyFirst && !transparent ? { model: 'qwen-spicy' as const } : {}) });
 
     // Do not return a generated image until its debit and usage log commit.
     // Token usage can be billable even when the provider returned no image.
