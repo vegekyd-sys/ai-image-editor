@@ -23,6 +23,7 @@ export interface MioQwenImageReceipt {
   providerModel: typeof PROVIDER_MODELS[MioQwenImageId];
   requestId?: string;
   status: string;
+  failureCode?: string;
 }
 
 export class MioQwenImageRequestError extends Error {
@@ -42,7 +43,7 @@ interface MioImageMeter {
 interface MioTaskResponse {
   code?: string | number;
   request_id?: string;
-  output?: { task_id?: string; task_status?: string; image_url?: string[]; output_images?: string[] };
+  output?: { task_id?: string; task_status?: string; image_url?: string[]; output_images?: string[]; code?: string };
   usage?: Partial<MioImageMeter>;
 }
 
@@ -64,12 +65,15 @@ function taskIdOf(payload: MioTaskResponse | null): string | undefined {
 function taskReceipt(payload: MioTaskResponse | null, model: MioQwenImageId, expectedId?: string): MioQwenImageReceipt {
   const taskId = taskIdOf(payload);
   const status = payload?.output?.task_status;
-  if (String(payload?.code) !== '200' || !taskId || (expectedId && taskId !== expectedId)
-    || typeof status !== 'string' || !['PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELED'].includes(status)) {
+  const failed = status === 'FAILED' || status === 'CANCELED';
+  if (!status || !taskId || (expectedId && taskId !== expectedId)
+    || (!failed && (String(payload?.code) !== '200' || !['PENDING', 'RUNNING', 'SUCCEEDED'].includes(status)))) {
     throw new MioQwenImageRequestError('Invalid task response. Check provider History for the request before submitting again.', expectedId ?? taskId);
   }
   const requestId = payload?.request_id;
+  const failureCode = failed ? payload?.output?.code ?? payload?.code : undefined;
   return { taskId, model, providerModel: PROVIDER_MODELS[model], status,
+    ...(typeof failureCode === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(failureCode) ? { failureCode } : {}),
     ...(typeof requestId === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(requestId) ? { requestId } : {}) };
 }
 
@@ -160,7 +164,10 @@ export function createMioQwenImageBackend(model: MioQwenImageId): ModelBackend {
           payload = await queryTask(endpoint, headers, receipt, signal);
           receipt = taskReceipt(payload, model, receipt.taskId);
         }
-        if (receipt.status !== 'SUCCEEDED') throw new MioQwenImageRequestError(`Task ended with status ${receipt.status}.`, receipt.taskId);
+        if (receipt.status !== 'SUCCEEDED') {
+          const detail = receipt.failureCode ? ` (${receipt.failureCode})` : '';
+          throw new MioQwenImageRequestError(`Task ended with status ${receipt.status}${detail}.`, receipt.taskId);
+        }
         const urls = payload?.output?.image_url ?? payload?.output?.output_images;
         const usage = payload?.usage;
         const tier = usage?.output_image_type === 'qima_output_2k' ? '2K' : usage?.output_image_type === 'qima_output_1k' ? '1K' : undefined;
