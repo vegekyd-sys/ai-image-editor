@@ -1,9 +1,9 @@
-import { parse } from '@babel/parser'
-import traverse from '@babel/traverse'
+import { compositionAudioStrings, projectAudioIdPattern } from './composition-audio'
+import { renderedAudioSources } from './remotion-workspace-audio'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { DesignPayload } from '@/types'
 import { toPublicStorageUrl } from '@/lib/supabase/storage'
-import { createProjectAudioUrlChecker, type ProjectAudioScope } from '@/lib/composition-audio.server'
+import { createProjectAudioUrlChecker, readCompositionAudioSources, type ProjectAudioScope } from '@/lib/composition-audio.server'
 
 interface ResolveResult {
   code: string
@@ -88,81 +88,95 @@ const audioExtension = /\.(?:wav|mp3|m4a|aac|ogg|opus|flac|pcm)$/i
 const publicAudioProbeOptions = { redirect: 'error', cache: 'no-store' } as const
 
 async function hasMissingStorageObjectBody(response: Response): Promise<boolean> {
-  const body = await response.json()
+  // A gateway can ignore Range even for an error. Storage's missing-key JSON
+  // is tiny; stop reading larger or unrecognizable replies as inconclusive.
+  const reader = response.body?.getReader()
+  if (!reader) return false
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      size += chunk.value.byteLength
+      if (size > 8192) return false
+      chunks.push(chunk.value)
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+  const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   const code = body?.code ?? body?.error
   return code === 'NoSuchKey'
     || ((code == null || code === 'not_found') && String(body?.statusCode) === '404' && body?.message === 'Object not found')
 }
 
 export class MissingWorkspaceAudioError extends Error {
-  constructor(props: string[]) {
-    super(`Workspace audio is missing for ${props.map(prop => `props.${prop}`).join(', ')}. Patch the composition with run_code using the exact intended readable track from the Audio Index or workspace. If the track is not yet saved, persist it first and use its returned URL. Resubmit the updated draft for export.`)
+  constructor(sources: string[]) {
+    super(`Workspace audio is missing for ${sources.join(', ')}. Patch the composition with run_code using the exact intended readable track from the Audio Index or workspace. If the track is not yet saved, persist it first and use its returned URL. Resubmit the updated draft for export.`)
   }
 }
 
-/** Only check direct composition props passed to Audio. Legacy paths and stable
- * references continue through the worker's render resolvers. */
+/** Inspect the same submitted revision that the worker will render. Stable IDs
+ * remain in that revision; only a successfully resolved workspace URL is probed. */
 export async function assertWorkspaceAudioAvailable(
-  design: Pick<DesignPayload, 'code' | 'props'>,
+  design: Pick<DesignPayload, 'code' | 'props' | 'animation'>,
   scope: ProjectAudioScope,
-  getComponentName: () => string,
+  getComponentName: (normalizedCode: string) => string,
 ): Promise<void> {
   const prefix = `/storage/v1/object/public/images/${scope.userId}/workspace/${scope.projectId}/media/`
-  const candidates = new Map(Object.entries(design.props ?? {}).flatMap(([prop, value]) => {
-    if (typeof value !== 'string' || !value.includes(prefix) || !URL.canParse(value)) return []
-    const path = new URL(value).pathname
-    if (!path.startsWith(prefix) || !/^[\w-][\w.-]*$/.test(path.slice(prefix.length))
-      || !audioExtension.test(path)) return []
-    return [[prop, value] as const]
-  }))
-  if (!candidates.size) return
-  const isProjectAudio = createProjectAudioUrlChecker(scope)
-  const used = new Map<string, string>()
+  const candidate = (text: string) => text.includes(prefix) || text.includes('makaron-audio:')
+  if (!candidate(design.code)) {
+    let found = false
+    for (const value of compositionAudioStrings(design.props)) {
+      if (candidate(value)) { found = true; break }
+    }
+    if (!found) return
+  }
+
+  let used: Map<string, string>
   try {
-    const componentName = getComponentName()
-    const tree = parse(design.code, { sourceType: 'unambiguous', plugins: ['jsx', 'typescript'] })
-    traverse(tree, {
-      JSXOpeningElement(path) {
-        const { name, attributes } = path.node
-        const audio = name.type === 'JSXIdentifier' && name.name === 'Audio'
-          || name.type === 'JSXMemberExpression' && name.object.type === 'JSXIdentifier'
-            && name.object.name === 'Remotion' && name.property.name === 'Audio'
-        if (!audio) return
-        const src = attributes.findLast(attr => attr.type === 'JSXSpreadAttribute'
-          || (attr.name.type === 'JSXIdentifier' && attr.name.name === 'src'))
-        if (src?.type !== 'JSXAttribute' || src.value?.type !== 'JSXExpressionContainer') return
-        const ref = src.value.expression
-        if (ref.type !== 'MemberExpression' || ref.computed
-          || ref.object.type !== 'Identifier' || ref.object.name !== 'props' || ref.property.type !== 'Identifier') return
-        const binding = path.scope.getBinding(ref.object.name)
-        if (binding?.kind !== 'param' || !binding.constant || binding.path.key !== 0) return
-        const component = binding.scope.path
-        if (!binding.scope.parent?.path.isProgram()) return
-        const declaration = component.parentPath
-        const boundComponent = component.isFunctionDeclaration() ? component.node.id
-          : component.isArrowFunctionExpression() && declaration?.isVariableDeclarator() ? declaration.node.id : null
-        if (boundComponent?.type !== 'Identifier' || boundComponent.name !== componentName) return
-        const prop = ref.property.name
-        const url = candidates.get(prop)
-        if (isProjectAudio(url)) used.set(prop, url)
-      },
-    })
+    used = renderedAudioSources(design, getComponentName)
   } catch {
-    // Let the normal renderer handle source forms this preflight cannot inspect.
     return
   }
-  const checks = new Map([...new Set(used.values())].map(url => [url, isWorkspaceAudioMissing(url)]))
-  const missing = await Promise.all([...used].map(async ([prop, url]) => await checks.get(url) ? prop : null))
-  const missingProps = missing.filter(prop => prop !== null)
-  if (missingProps.length) throw new MissingWorkspaceAudioError(missingProps)
+
+  const ids = [...used.keys()].filter(value => value.startsWith('makaron-audio:'))
+    .map(value => value.slice('makaron-audio:'.length)).filter(id => projectAudioIdPattern.test(id))
+  const signal = AbortSignal.timeout(3000)
+  const resolved = ids.length
+    ? await readCompositionAudioSources(scope, ids, signal).catch((): Record<string, string> => ({}))
+    : {}
+  const checks = new Map<string, string>()
+  let isProjectAudio: ReturnType<typeof createProjectAudioUrlChecker> | undefined
+  for (const [source, label] of used) {
+    const url = source.startsWith('makaron-audio:') ? resolved[source.slice('makaron-audio:'.length)] : source
+    if (!url || !url.includes(prefix)) continue
+    isProjectAudio ??= createProjectAudioUrlChecker(scope)
+    if (!isProjectAudio(url)) continue
+    const path = new URL(url).pathname
+    if (path.startsWith(prefix) && /^[\w-][\w.-]*$/.test(path.slice(prefix.length))) checks.set(url, label)
+  }
+
+  // All reads share a deadline, including those waiting for a free slot.
+  const pending = checks.entries()
+  const missing: string[] = []
+  async function probe() {
+    for (const [url, label] of pending) {
+      if (signal.aborted) break
+      if (await isWorkspaceAudioMissing(url, signal)) missing.push(label)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, checks.size) }, probe))
+  if (missing.length) throw new MissingWorkspaceAudioError(missing)
 }
 
-async function isWorkspaceAudioMissing(url: string): Promise<boolean> {
+async function isWorkspaceAudioMissing(url: string, signal: AbortSignal): Promise<boolean> {
   try {
     const response = await fetch(url, {
       ...publicAudioProbeOptions,
       headers: { Range: 'bytes=0-0' },
-      signal: AbortSignal.timeout(3000),
+      signal,
     })
     // A gateway's generic 404 is ambiguous. Require Storage's missing-object response.
     if (response.status === 404 || response.status === 400) return await hasMissingStorageObjectBody(response)

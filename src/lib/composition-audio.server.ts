@@ -32,15 +32,16 @@ export function createProjectAudioUrlChecker({ projectId, userId, supabase }: Pr
 
 interface AudioRow { id: string; audio_url: string }
 
-async function readProjectAudioRows(scope: ProjectAudioScope, field: 'audio_url' | 'id', values: readonly string[]) {
+async function readProjectAudioRows(scope: ProjectAudioScope, field: 'audio_url' | 'id', values: readonly string[], signal?: AbortSignal) {
   // Bound each filter URL, while supporting compositions that legitimately use many tracks.
   const rows: AudioRow[] = []
   const { supabase, projectId, userId } = scope
   for (let offset = 0; offset < values.length; offset += 20) {
-    const { data, error, count } = await supabase.from('project_music').select('id,audio_url',
+    const query = supabase.from('project_music').select('id,audio_url',
       field === 'audio_url' ? { count: 'exact' } : undefined)
       .eq('project_id', projectId).eq('user_id', userId).eq('status', 'completed')
       .in(field, values.slice(offset, offset + 20))
+    const { data, error, count } = await (signal ? query.abortSignal(signal) : query)
     if (error) throw new Error('Project audio lookup failed.', { cause: error })
     // A truncated lookup cannot prove that each URL has a unique record.
     if (count !== null && count > (data?.length ?? 0)) continue
@@ -50,10 +51,10 @@ async function readProjectAudioRows(scope: ProjectAudioScope, field: 'audio_url'
 }
 
 /** Use the same scoped lookup for the browser viewer and all server renderers. */
-export async function readCompositionAudioSources(scope: ProjectAudioScope, ids: readonly string[]): Promise<Record<string, string>> {
+export async function readCompositionAudioSources(scope: ProjectAudioScope, ids: readonly string[], signal?: AbortSignal): Promise<Record<string, string>> {
   if (!ids.length) return {}
   const isManaged = createProjectAudioUrlChecker(scope)
-  const rows = await readProjectAudioRows(scope, 'id', ids)
+  const rows = await readProjectAudioRows(scope, 'id', ids, signal)
   return Object.fromEntries(rows.filter(row => ids.includes(row.id) && isManaged(row.audio_url))
     .map(row => [row.id, row.audio_url]))
 }

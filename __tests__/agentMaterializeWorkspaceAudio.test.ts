@@ -5,7 +5,7 @@ import { after, NextRequest } from 'next/server'
 import { POST } from '@/app/api/remotion/export/route'
 import { createTools, type AgentContext } from '@/lib/agent-tools'
 import { projectAudioRef } from '@/lib/composition-audio'
-import { createRemotionExportJob, type RemotionExportJob } from '@/lib/remotion-export'
+import { createRemotionExportJob, runRemotionExportJob, type RemotionExportJob } from '@/lib/remotion-export'
 import { renderDesignVideoLambdaToUrl } from '@/lib/remotion-lambda-renderer'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 
@@ -16,6 +16,9 @@ vi.mock('next/server', async importOriginal => ({
   after: vi.fn(),
 }))
 vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: vi.fn() }))
+vi.mock('@/lib/ffmpeg-runtime', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/ffmpeg-runtime')>(), measureAudioLoudness: vi.fn(),
+}))
 vi.mock('@/lib/remotion-lambda-renderer', () => ({ renderDesignVideoLambdaToUrl: vi.fn() }))
 vi.mock('@/lib/workspace', () => ({
   readFile: vi.fn(async (path: string) => files.has(path) ? { content: files.get(path) } : null),
@@ -35,15 +38,19 @@ const code = 'function Design(props) { return <AbsoluteFill><Audio src={props.au
 const design = { code, width: 320, height: 180, props: { audioSrc: missing } }
 const call = { toolCallId: 'fixture-tool', messages: [], context: {} }
 
+const trackId = '132ac14c-6eda-4fca-9e5e-4f1c9093ee12'
+
 function fixture(response: () => Response | Promise<Response> = () =>
-  Response.json({ statusCode: '404', code: 'NoSuchKey' }, { status: 400 })) {
+  Response.json({ statusCode: '404', code: 'NoSuchKey' }, { status: 400 }), tracks: { id: string; audio_url: string }[] = []) {
   const jobs: RemotionExportJob[] = []
   const publish = vi.fn()
   const db: typeof fetch = async (input, init) => {
     const url = new URL(String(input))
     switch (url.pathname) {
       case '/rest/v1/projects': return Response.json({ id: projectId, user_id: userId })
-      case '/rest/v1/project_music': return Response.json([])
+      case '/rest/v1/project_music': return Response.json(tracks.filter(track =>
+        ['id', 'audio_url'].some(field => url.searchParams.get(field)?.includes(track[field as keyof typeof track]))))
+      case '/rest/v1/rpc/claim_remotion_export_job_with_capacity': return Response.json([{ ...jobs[0], status: 'rendering' }])
       case '/rest/v1/rpc/next_sort_order': return Response.json(1)
       case '/rest/v1/snapshots':
         if (!init?.method || init.method === 'GET') return Response.json([])
@@ -55,6 +62,7 @@ function fixture(response: () => Response | Promise<Response> = () =>
           jobs.push(job)
           return Response.json(job)
         }
+        if (init?.method === 'PATCH') return Response.json(Object.assign(jobs[0], JSON.parse(String(init.body))))
         return Response.json(jobs.filter(job =>
           url.searchParams.get('metadata->>fingerprint') === `eq.${job.metadata?.fingerprint}`))
       }
@@ -173,6 +181,120 @@ describe('workspace audio at the shared export entry point', () => {
       userId, projectId, design: { ...design, code, props: { audioSrc } },
     })).resolves.toMatchObject({ status: 'queued' })
     expect(media).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['literal from the chat music action', `function Design(){return <Audio src="${missing}" />}`, {}],
+    ['nested destructured prop', 'function Design({soundtrack}){const src=soundtrack[0].src; return <Audio src={src}/>}', { soundtrack: [{ src: missing }] }],
+    ['forwarded component prop', 'function Voice({src}){return <Html5Audio src={src}/>} function Design({audioSrc}){return <AbsoluteFill><Voice src={audioSrc}/></AbsoluteFill>}', { audioSrc: missing }],
+    ['standard Remotion module', "import React from 'react'; import {AbsoluteFill, Audio} from 'remotion'; export default ({audioSrc}) => <AbsoluteFill><Audio src={audioSrc}/></AbsoluteFill>", { audioSrc: missing }],
+    ['known enabled narration', 'function Design({audioSrc}){return <>{audioSrc && <Audio src={audioSrc}/>}</>}', { audioSrc: missing }],
+    ['React factory', 'const h=React.createElement; function Design({audioSrc:src}){return h(Audio,{src, startFrom:2})}', { audioSrc: missing }],
+  ])('rejects a confirmed missing %s through HTTP', async (_case, code, props) => {
+    const { jobs, media } = fixture()
+    const response = await POST(new NextRequest('http://localhost/api/remotion/export', {
+      method: 'POST', body: JSON.stringify({ projectId, design: { ...design, code, props } }),
+    }))
+    expect(response.status).toBe(422)
+    expect(media).toHaveBeenCalledExactlyOnceWith(missing, expect.anything())
+    expect(jobs).toHaveLength(0)
+  })
+
+  it.each([
+    "function Design(props){const track=Object.assign(props,{audioSrc:'https://example.test/good.wav'}); return <Audio src={props.audioSrc}/>}",
+    'function Design(props){return <Audio src={props.audioSrc} muted/>}',
+    'function Design(props){return <Audio src={props.audioSrc} volume={0}/>}',
+    'function Design(props){ return false && <Audio src={props.audioSrc}/> }',
+    'function Design(props){ const unused=<Audio src={props.audioSrc}/>; return <AbsoluteFill/> }',
+    'function Design(props){ return <Sequence from={9000}><Audio src={props.audioSrc}/></Sequence> }',
+    'function Ignore(){return null} function Design(props){return <Ignore><Audio src={props.audioSrc}/></Ignore>}',
+    'function Audio(){return null} function Design(props){return <Audio src={props.audioSrc}/>}',
+    'function Design(props){return props.enabled ? <Audio src={props.audioSrc}/> : null}',
+  ])('keeps unreachable or unproven audio out of the preflight (%s)', async code => {
+    const { media } = fixture()
+    await expect(createRemotionExportJob({ userId, projectId, design: { ...design, code } })).resolves.toMatchObject({ status: 'queued' })
+    expect(media).not.toHaveBeenCalled()
+  })
+
+  it('checks the workspace object behind a saved stable ID on draft restore', async () => {
+    const { run, materialize, jobs } = fixture(undefined, [{ id: trackId, audio_url: missing }])
+    const saved = await run({ runtime: 'composition', composition: design }, call) as { code_path: string }
+    expect(JSON.parse(files.get(saved.code_path)!).props.audioSrc).toBe(projectAudioRef(trackId))
+    expect(await materialize({ design_path: saved.code_path }, call)).toMatchObject({ success: false, error: expect.stringContaining('audioSrc') })
+    expect(jobs).toHaveLength(0)
+  })
+
+  it('retains the checked video composition when the same draft path is edited after admission', async () => {
+    const { run, materialize, jobs } = fixture()
+    const saved = await run({ runtime: 'composition', composition: { ...design, props: { audioSrc: readable } } }, call) as { code_path: string }
+    await materialize({ design_path: saved.code_path, publish: false }, call)
+    await run({ runtime: 'composition', code_path: saved.code_path,
+      code: `return { type: 'patch', props: { audioSrc: '${missing}' } };` }, call)
+    expect(JSON.parse(files.get(saved.code_path)!).props.audioSrc).toEqual(missing)
+    vi.mocked(renderDesignVideoLambdaToUrl).mockResolvedValue({
+      url: 'https://fixture.test/render/video.mp4', bucketName: 'fixture-bucket', renderId: 'fixture-render',
+    } as Awaited<ReturnType<typeof renderDesignVideoLambdaToUrl>>)
+    const result = await runRemotionExportJob(jobs[0].id)
+    expect(result.job).toMatchObject({ design_path: saved.code_path, status: 'completed' })
+    expect(renderDesignVideoLambdaToUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ props: { audioSrc: readable } }), expect.anything())
+  })
+
+  it('checks a queued export before re-attaching to it', async () => {
+    const { jobs, media } = fixture()
+    media.mockImplementationOnce(async () => new Response(null, { status: 206 }))
+    const input = { userId, projectId, design }
+    await createRemotionExportJob(input)
+    await expect(createRemotionExportJob(input)).rejects.toThrow('Workspace audio is missing')
+    expect(jobs).toHaveLength(1)
+    media.mockImplementationOnce(async () => new Response(null, { status: 206 }))
+    await expect(createRemotionExportJob(input)).resolves.toMatchObject({ id: jobs[0].id })
+    expect(jobs).toHaveLength(1)
+  })
+
+  it('deduplicates URLs and bounds concurrent Storage reads across a multi-track composition', async () => {
+    let active = 0
+    let peak = 0
+    const { media } = fixture(async () => {
+      peak = Math.max(peak, ++active)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      active--
+      return new Response(null, { status: 206 })
+    })
+    const props = Object.fromEntries(Array.from({length: 12}, (_, i) => ['track' + i, root + (i % 10) + '.wav']))
+    const code = 'function Design(props){return <>' + Object.keys(props).map(key => '<Audio src={props.' + key + '}/>').join('') + '</>}'
+    await createRemotionExportJob({ userId, projectId, design: { ...design, props, code } })
+    expect(media).toHaveBeenCalledTimes(10)
+    expect(peak).toBeLessThanOrEqual(4)
+  })
+
+  it('stops reading an oversized gateway error body', async () => {
+    let chunks = 0
+    const { jobs } = fixture(() => new Response(new ReadableStream({
+      pull(controller) {
+        if (++chunks > 50) controller.close()
+        else controller.enqueue(new Uint8Array(4096))
+      },
+    }), { status: 404 }))
+    await createRemotionExportJob({ userId, projectId, design })
+    expect(jobs).toHaveLength(1)
+    expect(chunks).toBeLessThan(10)
+  })
+
+  it('renders standalone Html5Audio again when a pre-fix completed MP4 was encoded muted', async () => {
+    const { jobs } = fixture()
+    vi.stubEnv('REMOTION_RENDERER', 'local')
+    vi.stubEnv('REMOTION_EXPORT_PREPARE_MEDIA', 'false')
+    const input = { userId, projectId, design: { ...design,
+      code: 'function Design(props){return <Html5Audio src={props.audioSrc}/>}', props: { audioSrc: readable },
+    } }
+    // Produced by 04e0ca0b for these exact settings and design.
+    jobs.push({ id: 'old-silent-job', user_id: userId, project_id: projectId, output_type: 'video',
+      publish: false, status: 'completed', storage_url: root + 'silent.mp4',
+      metadata: { fingerprint: 'ad1073d6da26ec7fab0a2b275ee1ab4e2a0b465b371eaa458ec7a490c546a37d' },
+    })
+    await expect(createRemotionExportJob(input)).resolves.toMatchObject({ status: 'queued' })
+    expect(jobs).toHaveLength(2)
   })
 
   it('reuses a finished export even after its source disappears', async () => {

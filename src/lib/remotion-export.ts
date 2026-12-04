@@ -5,11 +5,11 @@ import type { DesignPayload, VideoMeta } from '@/types'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { toPublicStorageUrl } from '@/lib/supabase/storage'
 import * as workspace from '@/lib/workspace'
+import { remotionAudioMode } from '@/lib/remotion-audio'
 import { resolveRemotionLambdaEncodingSettings } from '@/lib/remotion-encoding'
 import { REMOTION_EDITABLE_RUNTIME_VERSION } from '@/lib/editor/editable-react-runtime'
 import { REMOTION_FONT_CATALOG_VERSION, REMOTION_FONT_RUNTIME_VERSION } from '@/remotion/font-catalog'
 import {
-  normalizeRemotionServerCode,
   pickRemotionServerComponentName,
   prepareRemotionCodeForSandbox,
   renderDesignFrame,
@@ -288,6 +288,9 @@ function fingerprintDesign(
     renderProfile,
     outputSettings: {
       renderer,
+      // Earlier renderers muted standalone Html5Audio. Keep other completed MP4s reusable.
+      ...(outputType === 'video' && design.code.includes('Html5Audio') && remotionAudioMode(design.code) === 'html5-audio'
+        ? { html5Audio: true } : {}),
       ...(lambdaEncoding ? {
         lambdaServeUrl: readEnv('REMOTION_LAMBDA_SERVE_URL') || null,
         lambdaVideoBitrate: lambdaEncoding.videoBitrate,
@@ -526,6 +529,14 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
   const reusable = (reusableRows || []).find((row) => row.status === 'completed')
     || (reusableRows || []).find((row) => row.status === 'rendering')
     || (reusableRows || [])[0]
+  if (outputType === 'video' && (!reusable || reusable.status === 'queued')) {
+    await assertWorkspaceAudioAvailable(
+      fingerprintSource,
+      { projectId: input.projectId, userId: input.userId, supabase: admin },
+      pickRemotionServerComponentName,
+    )
+  }
+
   if (reusable) {
     let job = await addPublishSnapshotId(reusable as RemotionExportJob, input.publishSnapshotId)
     job = await attachStudioRunId(job, input.studioRunId)
@@ -569,18 +580,10 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
     return job
   }
 
-  if (outputType === 'video') {
-    const design = fingerprintSource
-    await assertWorkspaceAudioAvailable(
-      design,
-      { projectId: input.projectId, userId: input.userId, supabase: admin },
-      () => pickRemotionServerComponentName(normalizeRemotionServerCode(design.code)),
-    )
-  }
-
   const metadata: Record<string, unknown> = {}
   if (input.name) metadata.name = input.name
-  if (input.design) metadata.design = input.design
+  // Pin the admitted video revision, including submissions from a mutable draft path.
+  if (outputType === 'video' || input.design) metadata.design = fingerprintSource
   metadata.fingerprint = fingerprint
   if (input.publishSnapshotId) {
     metadata.publishSnapshotId = input.publishSnapshotId
