@@ -14,7 +14,7 @@ import {
   renderDesignVideo,
 } from '@/lib/remotion-server'
 import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
-import { resolveAudioUrlsInCode, resolveExportAudioProp } from '@/lib/audio-url-resolver'
+import { resolveAudioUrlsInCode, resolveExportAudioProp, resolveExportProjectAudioProps } from '@/lib/audio-url-resolver'
 import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
@@ -744,10 +744,11 @@ async function normalizeDesignForServer(
   const audioResolved = await resolveAudioUrlsInCode(videoResolved.code, projectId, supabase)
   // Legacy URL recovery applies to authored URLs. An ID must keep its exact
   // project track even if a different, same-named workspace file exists.
+  const props = await resolveExportAudioProp(design.props, projectId, userId, supabase)
   return resolveCompositionAudioForRender({
     ...design,
     code: audioResolved.code,
-    props: await resolveExportAudioProp(design.props, projectId, userId, supabase),
+    props: await resolveExportProjectAudioProps(props, projectId, userId, supabase),
   }, { projectId, userId, supabase })
 }
 
