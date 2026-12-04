@@ -740,14 +740,15 @@ async function normalizeDesignForServer(
   userId: string,
   supabase: SupabaseClient,
 ): Promise<DesignPayload> {
-  design = await resolveCompositionAudioForRender(design, { projectId, userId, supabase })
   const videoResolved = await resolveVideoUrlsInCode(design.code, projectId, supabase)
   const audioResolved = await resolveAudioUrlsInCode(videoResolved.code, projectId, supabase)
-  return {
+  // Legacy URL recovery applies to authored URLs. An ID must keep its exact
+  // project track even if a different, same-named workspace file exists.
+  return resolveCompositionAudioForRender({
     ...design,
     code: audioResolved.code,
     props: await resolveExportAudioProp(design.props, projectId, userId, supabase),
-  }
+  }, { projectId, userId, supabase })
 }
 
 async function fetchRemoteBuffer(url: string, timeoutMs = 120000): Promise<Buffer> {
