@@ -14,7 +14,7 @@ import {
   renderDesignVideo,
 } from '@/lib/remotion-server'
 import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
-import { resolveAudioUrlsInCode, resolveExportAudioProp, resolveExportProjectAudioProps } from '@/lib/audio-url-resolver'
+import { assertWorkspaceAudioAvailable, resolveAudioUrlsInCode, resolveExportAudioProp, resolveExportProjectAudioProps } from '@/lib/audio-url-resolver'
 import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
@@ -565,6 +565,10 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
     }
     await completeStudioRunForExport(job)
     return job
+  }
+
+  if (outputType === 'video') {
+    await assertWorkspaceAudioAvailable(fingerprintSource, { projectId: input.projectId, userId: input.userId, supabase: admin })
   }
 
   const metadata: Record<string, unknown> = {}

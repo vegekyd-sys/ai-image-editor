@@ -1,5 +1,9 @@
+import { parse } from '@babel/parser'
+import traverse from '@babel/traverse'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { DesignPayload } from '@/types'
 import { toPublicStorageUrl } from '@/lib/supabase/storage'
+import { createProjectAudioUrlChecker, type ProjectAudioScope } from '@/lib/composition-audio.server'
 
 interface ResolveResult {
   code: string
@@ -81,6 +85,85 @@ export async function resolveExportAudioProp(
 
 const projectMediaPath = /^\/storage\/v1\/object\/public\/images\/([\w-]+)\/([\w-]+)\/((?:[\w-][\w.-]*\/)*[\w-][\w.-]*)$/
 const audioExtension = /\.(?:wav|mp3|m4a|aac|ogg|opus|flac|pcm)$/i
+const publicAudioProbeOptions = { redirect: 'error', cache: 'no-store' } as const
+
+async function hasMissingStorageObjectBody(response: Response): Promise<boolean> {
+  const body = await response.json()
+  const code = body?.code ?? body?.error
+  return code === 'NoSuchKey'
+    || ((code == null || code === 'not_found') && String(body?.statusCode) === '404' && body?.message === 'Object not found')
+}
+
+export class MissingWorkspaceAudioError extends Error {
+  constructor(props: string[]) {
+    super(`Workspace audio is missing for ${props.map(prop => `props.${prop}`).join(', ')}. Patch the composition with run_code using the exact intended readable track from the Audio Index or workspace. If the track is not yet saved, persist it first and use its returned URL. Resubmit the updated draft for export.`)
+  }
+}
+
+/** Only check direct composition props passed to Audio. Legacy paths and stable
+ * references continue through the worker's render resolvers. */
+export async function assertWorkspaceAudioAvailable(
+  design: Pick<DesignPayload, 'code' | 'props'>,
+  scope: ProjectAudioScope,
+): Promise<void> {
+  const prefix = `/storage/v1/object/public/images/${scope.userId}/workspace/${scope.projectId}/media/`
+  const candidates = new Map(Object.entries(design.props ?? {}).flatMap(([prop, value]) => {
+    if (typeof value !== 'string' || !value.includes(prefix) || !URL.canParse(value)) return []
+    const path = new URL(value).pathname
+    if (!path.startsWith(prefix) || !/^[\w-][\w.-]*$/.test(path.slice(prefix.length))
+      || !audioExtension.test(path)) return []
+    return [[prop, value] as const]
+  }))
+  if (!candidates.size) return
+  const isProjectAudio = createProjectAudioUrlChecker(scope)
+  const used = new Map<string, string>()
+  try {
+    const tree = parse(design.code, { sourceType: 'unambiguous', plugins: ['jsx', 'typescript'] })
+    traverse(tree, {
+      JSXOpeningElement(path) {
+        const { name, attributes } = path.node
+        const audio = name.type === 'JSXIdentifier' && name.name === 'Audio'
+          || name.type === 'JSXMemberExpression' && name.object.type === 'JSXIdentifier'
+            && name.object.name === 'Remotion' && name.property.name === 'Audio'
+        if (!audio) return
+        const src = attributes.findLast(attr => attr.type === 'JSXSpreadAttribute'
+          || (attr.name.type === 'JSXIdentifier' && attr.name.name === 'src'))
+        if (src?.type !== 'JSXAttribute' || src.value?.type !== 'JSXExpressionContainer') return
+        const ref = src.value.expression
+        if (ref.type !== 'MemberExpression' || ref.computed
+          || ref.object.type !== 'Identifier' || ref.object.name !== 'props' || ref.property.type !== 'Identifier') return
+        const binding = path.scope.getBinding(ref.object.name)
+        if (binding?.kind !== 'param' || !binding.constant || binding.path.key !== 0) return
+        const prop = ref.property.name
+        const url = candidates.get(prop)
+        if (isProjectAudio(url)) used.set(prop, url)
+      },
+    })
+  } catch {
+    // Let the normal renderer handle source forms this preflight cannot inspect.
+    return
+  }
+  const checks = new Map([...new Set(used.values())].map(url => [url, isWorkspaceAudioMissing(url)]))
+  const missing = await Promise.all([...used].map(async ([prop, url]) => await checks.get(url) ? prop : null))
+  const missingProps = missing.filter(prop => prop !== null)
+  if (missingProps.length) throw new MissingWorkspaceAudioError(missingProps)
+}
+
+async function isWorkspaceAudioMissing(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, {
+      ...publicAudioProbeOptions,
+      headers: { Range: 'bytes=0-0' },
+      signal: AbortSignal.timeout(3000),
+    })
+    // A gateway's generic 404 is ambiguous. Require Storage's missing-object response.
+    if (response.status === 404 || response.status === 400) return await hasMissingStorageObjectBody(response)
+    await response.body?.cancel()
+  } catch {
+    // A transient read failure does not establish absence.
+  }
+  return false
+}
 
 function mapPropStrings<T>(value: T, map: (value: string) => string): T {
   if (typeof value === 'string') return map(value) as T
@@ -93,22 +176,20 @@ function mapPropStrings<T>(value: T, map: (value: string) => string): T {
 
 async function hasVerifiedAudioReplacement(original: string, replacement: string): Promise<boolean> {
   // Probe the public object URLs without forwarding Storage credentials or following redirects.
-  const options = { redirect: 'error', cache: 'no-store' } as const
   try {
     const source = await fetch(original, {
-      ...options,
+      ...publicAudioProbeOptions,
       headers: { Range: 'bytes=0-0' },
       signal: AbortSignal.timeout(5000),
     })
     if (source.status === 400) {
-      const body = await source.json()
-      if (body?.code !== 'NoSuchKey' && !(String(body?.statusCode) === '404' && body?.message === 'Object not found')) return false
+      if (!await hasMissingStorageObjectBody(source)) return false
     } else {
       await source.body?.cancel()
       if (source.status !== 404) return false
     }
 
-    const target = await fetch(replacement, { ...options, method: 'HEAD', signal: AbortSignal.timeout(5000) })
+    const target = await fetch(replacement, { ...publicAudioProbeOptions, method: 'HEAD', signal: AbortSignal.timeout(5000) })
     return target.ok && /^audio\//i.test(target.headers.get('content-type') || '')
   } catch {
     return false
