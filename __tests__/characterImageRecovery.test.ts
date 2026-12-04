@@ -106,7 +106,7 @@ describe('bounded character recovery after an independently assessed harmless re
     const req = Object.freeze(request({ isNsfw }));
     if (isNsfw) {
       await expect(generateImage(req)).rejects.toThrow();
-      expect(getBackend).toHaveBeenCalledExactlyOnceWith('qwen-spicy');
+      expect(getBackend).toHaveBeenCalledExactlyOnceWith('qwen-image-3.0');
       expect(alternate).not.toHaveBeenCalled();
     } else expect((await generateImage(req)).contentBlocked).toBeUndefined();
     expect(req.isNsfw).toBe(isNsfw);

@@ -3,24 +3,21 @@ import sharp from 'sharp';
 import { providerCostToCredits } from '../billing/token-rates';
 import { validateImageModelRequest } from '../image-model-capabilities';
 import { readProviderImage } from '../provider-image-preflight';
-import { isMioQwenImage, type GenerateImageRequest, type MioQwenImageId, type ModelBackend } from './types';
+import { MIO_QWEN_IMAGE_ID, isMioQwenImage, type GenerateImageRequest, type MioQwenImageId, type ModelBackend } from './types';
 
 const API = 'https://api.miorouter.com/vendors';
 const MAX_INPUT_BYTES = 10_000_000;
 const MAX_SIZE_PIXELS = 2048 ** 2;
-const PROVIDER_MODELS = {
-  'qwen-image-3.0': 'mtree/Quenepa_image_3.0',
-  'qwen-image-3.0-pro': 'mtree/Quenepa_image_3.0_pro',
-} as const;
+const PROVIDER_MODEL = 'mtree/Quenepa_image_3.0';
 
 export function mioQwenProviderModel(model: string | undefined) {
-  return isMioQwenImage(model) ? PROVIDER_MODELS[model] : undefined;
+  return isMioQwenImage(model) ? PROVIDER_MODEL : undefined;
 }
 
 export interface MioQwenImageReceipt {
   taskId: string;
   model: MioQwenImageId;
-  providerModel: typeof PROVIDER_MODELS[MioQwenImageId];
+  providerModel: typeof PROVIDER_MODEL;
   requestId?: string;
   status: string;
   failureCode?: string;
@@ -32,7 +29,6 @@ export class MioQwenImageRequestError extends Error {
   }
 }
 
-type SizeTier = '1K' | '2K';
 interface MioImageMeter {
   input_image_count: number;
   input_image_type: string;
@@ -47,14 +43,13 @@ interface MioTaskResponse {
   usage?: Partial<MioImageMeter>;
 }
 
-function mioUnitCostUsd(model: MioQwenImageId, tier: SizeTier, inputCount: number): number {
+function mioUnitCostUsd(inputCount: number): number {
   // USD micro-units at the connected account's 25% discount, verified on its model cards.
-  const output = model === 'qwen-image-3.0' ? 22_500 : tier === '2K' ? 56_250 : 30_000;
-  return (output + 2250 * inputCount) / 1_000_000;
+  return (22_500 + 2250 * inputCount) / 1_000_000;
 }
 
-export function estimateMioQwenCredits(model: MioQwenImageId, options: { imageResolution?: string; imageInputCount: number }, markup: number): number {
-  return providerCostToCredits(mioUnitCostUsd(model, options.imageResolution === '2K' ? '2K' : '1K', options.imageInputCount), markup);
+export function estimateMioQwenCredits({ imageInputCount }: { imageInputCount: number }, markup: number): number {
+  return providerCostToCredits(mioUnitCostUsd(imageInputCount), markup);
 }
 
 function taskIdOf(payload: MioTaskResponse | null): string | undefined {
@@ -62,7 +57,7 @@ function taskIdOf(payload: MioTaskResponse | null): string | undefined {
   return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(id) ? id : undefined;
 }
 
-function taskReceipt(payload: MioTaskResponse | null, model: MioQwenImageId, expectedId?: string): MioQwenImageReceipt {
+function taskReceipt(payload: MioTaskResponse | null, expectedId?: string): MioQwenImageReceipt {
   const taskId = taskIdOf(payload);
   const status = payload?.output?.task_status;
   const failed = status === 'FAILED' || status === 'CANCELED';
@@ -72,7 +67,7 @@ function taskReceipt(payload: MioTaskResponse | null, model: MioQwenImageId, exp
   }
   const requestId = payload?.request_id;
   const failureCode = failed ? payload?.output?.code ?? payload?.code : undefined;
-  return { taskId, model, providerModel: PROVIDER_MODELS[model], status,
+  return { taskId, model: MIO_QWEN_IMAGE_ID, providerModel: PROVIDER_MODEL, status,
     ...(typeof failureCode === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(failureCode) ? { failureCode } : {}),
     ...(typeof requestId === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(requestId) ? { requestId } : {}) };
 }
@@ -129,64 +124,62 @@ async function downloadImage(url: URL, signal: AbortSignal): Promise<Buffer> {
   }
 }
 
-export function createMioQwenImageBackend(model: MioQwenImageId): ModelBackend {
-  return {
-    id: model,
-    canHandle: () => Boolean(process.env.MIOROUTER_API_KEY?.trim()),
-    async generate(req) {
-      validateImageModelRequest(req, model);
-      const key = process.env.MIOROUTER_API_KEY?.trim();
-      if (!key || !req.prompt.trim()) throw new MioQwenImageRequestError('An API key and a non-empty prompt are required. No generation was submitted.');
-      const deadline = Math.min(req.deadlineMs ?? Infinity, Date.now() + 240_000);
-      const signal = AbortSignal.any([...(req.signal ? [req.signal] : []), AbortSignal.timeout(Math.max(0, deadline - Date.now()))]);
-      const images = [req.image, ...(req.references ?? []).map(ref => ref.url)].filter((source): source is string => Boolean(source));
-      const [sourceRatio = 1] = await Promise.all(images.map((source, index) => inputRatio(source, index, signal)));
-      const size = outputSize(req, sourceRatio);
-      const endpoint = `${API}/${PROVIDER_MODELS[model]}/v1/generation`;
-      const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
-      if (signal.aborted || Date.now() >= deadline) throw new MioQwenImageRequestError('The request expired before submission.');
-      const response = await fetch(endpoint, {
-        method: 'POST', headers, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-        body: JSON.stringify({ model: PROVIDER_MODELS[model], input: { payload: {
-          prompt: req.prompt, size, n: 1, prompt_extend: false, watermark: false,
-          ...(images.length ? { image: images } : {}),
-        } } }),
-      }).catch(() => null);
-      if (!response) throw new MioQwenImageRequestError('Submission outcome is unknown. Check provider History before submitting again.');
-      let payload: MioTaskResponse | null = await response.json().catch(() => null);
-      if (!response.ok) throw new MioQwenImageRequestError(`Submission HTTP ${response.status}. Check provider History before submitting again.`, taskIdOf(payload));
-      let receipt = taskReceipt(payload, model);
-      console.info('[miorouter-image] accepted', receipt);
-      try {
-        await req.onMioQwenImageReceipt?.(receipt);
-        while (receipt.status === 'PENDING' || receipt.status === 'RUNNING') {
-          await sleep(4000, undefined, { signal });
-          payload = await queryTask(endpoint, headers, receipt, signal);
-          receipt = taskReceipt(payload, model, receipt.taskId);
-        }
-        if (receipt.status !== 'SUCCEEDED') {
-          const detail = receipt.failureCode ? ` (${receipt.failureCode})` : '';
-          throw new MioQwenImageRequestError(`Task ended with status ${receipt.status}${detail}.`, receipt.taskId);
-        }
-        const urls = payload?.output?.image_url ?? payload?.output?.output_images;
-        const usage = payload?.usage;
-        const tier = usage?.output_image_type === 'qima_output_2k' ? '2K' : usage?.output_image_type === 'qima_output_1k' ? '1K' : undefined;
-        if (urls?.length !== 1 || !tier || usage?.output_image_count !== 1 || usage.input_image_count !== images.length
-          || tier !== (req.imageResolution ?? '1K')) {
-          throw new MioQwenImageRequestError('The completed task did not match the requested output or metered usage.', receipt.taskId);
-        }
-        const url = new URL(urls[0]);
-        if (url.protocol !== 'https:' || url.hostname !== 'files.miorouter.com') throw new Error('Unexpected image host');
-        const bytes = await downloadImage(url, signal);
-        const png = await sharp(bytes, { failOn: 'error', limitInputPixels: MAX_SIZE_PIXELS }).png().toBuffer();
-        return {
-          image: `data:image/png;base64,${png.toString('base64')}`, taskId: receipt.taskId, provider: 'miorouter',
-          usage: { modelId: model, inputTokens: 0, outputTokens: 0, provider: 'miorouter', providerCostUsd: mioUnitCostUsd(model, tier, images.length) },
-        };
-      } catch (error) {
-        if (error instanceof MioQwenImageRequestError) throw error;
-        throw new MioQwenImageRequestError('The accepted task did not deliver a verified image to Makaron.', receipt.taskId);
+export const mioQwenImageBackend: ModelBackend = {
+  id: MIO_QWEN_IMAGE_ID,
+  canHandle: () => Boolean(process.env.MIOROUTER_API_KEY?.trim()),
+  async generate(req) {
+    validateImageModelRequest(req, MIO_QWEN_IMAGE_ID);
+    const key = process.env.MIOROUTER_API_KEY?.trim();
+    if (!key || !req.prompt.trim()) throw new MioQwenImageRequestError('An API key and a non-empty prompt are required. No generation was submitted.');
+    const deadline = Math.min(req.deadlineMs ?? Infinity, Date.now() + 240_000);
+    const signal = AbortSignal.any([...(req.signal ? [req.signal] : []), AbortSignal.timeout(Math.max(0, deadline - Date.now()))]);
+    const images = [req.image, ...(req.references ?? []).map(ref => ref.url)].filter((source): source is string => Boolean(source));
+    const [sourceRatio = 1] = await Promise.all(images.map((source, index) => inputRatio(source, index, signal)));
+    const size = outputSize(req, sourceRatio);
+    const endpoint = `${API}/${PROVIDER_MODEL}/v1/generation`;
+    const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+    if (signal.aborted || Date.now() >= deadline) throw new MioQwenImageRequestError('The request expired before submission.');
+    const response = await fetch(endpoint, {
+      method: 'POST', headers, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+      body: JSON.stringify({ model: PROVIDER_MODEL, input: { payload: {
+        prompt: req.prompt, size, n: 1, prompt_extend: false, watermark: false,
+        ...(images.length ? { image: images } : {}),
+      } } }),
+    }).catch(() => null);
+    if (!response) throw new MioQwenImageRequestError('Submission outcome is unknown. Check provider History before submitting again.');
+    let payload: MioTaskResponse | null = await response.json().catch(() => null);
+    if (!response.ok) throw new MioQwenImageRequestError(`Submission HTTP ${response.status}. Check provider History before submitting again.`, taskIdOf(payload));
+    let receipt = taskReceipt(payload);
+    console.info('[miorouter-image] accepted', receipt);
+    try {
+      await req.onMioQwenImageReceipt?.(receipt);
+      while (receipt.status === 'PENDING' || receipt.status === 'RUNNING') {
+        await sleep(4000, undefined, { signal });
+        payload = await queryTask(endpoint, headers, receipt, signal);
+        receipt = taskReceipt(payload, receipt.taskId);
       }
-    },
-  };
-}
+      if (receipt.status !== 'SUCCEEDED') {
+        const detail = receipt.failureCode ? ` (${receipt.failureCode})` : '';
+        throw new MioQwenImageRequestError(`Task ended with status ${receipt.status}${detail}.`, receipt.taskId);
+      }
+      const urls = payload?.output?.image_url ?? payload?.output?.output_images;
+      const usage = payload?.usage;
+      const tier = usage?.output_image_type === 'qima_output_2k' ? '2K' : usage?.output_image_type === 'qima_output_1k' ? '1K' : undefined;
+      if (urls?.length !== 1 || !tier || usage?.output_image_count !== 1 || usage.input_image_count !== images.length
+        || tier !== (req.imageResolution ?? '1K')) {
+        throw new MioQwenImageRequestError('The completed task did not match the requested output or metered usage.', receipt.taskId);
+      }
+      const url = new URL(urls[0]);
+      if (url.protocol !== 'https:' || url.hostname !== 'files.miorouter.com') throw new Error('Unexpected image host');
+      const bytes = await downloadImage(url, signal);
+      const png = await sharp(bytes, { failOn: 'error', limitInputPixels: MAX_SIZE_PIXELS }).png().toBuffer();
+      return {
+        image: `data:image/png;base64,${png.toString('base64')}`, taskId: receipt.taskId, provider: 'miorouter',
+        usage: { modelId: MIO_QWEN_IMAGE_ID, inputTokens: 0, outputTokens: 0, provider: 'miorouter', providerCostUsd: mioUnitCostUsd(images.length) },
+      };
+    } catch (error) {
+      if (error instanceof MioQwenImageRequestError) throw error;
+      throw new MioQwenImageRequestError('The accepted task did not deliver a verified image to Makaron.', receipt.taskId);
+    }
+  },
+};

@@ -11,7 +11,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.backend.mockImplementation(id => ({ id, canHandle: () => true, generate: async () => {
     if (id === 'gpt-image-2.6-flare') throw new ImageProviderRefusalError('openai', 'moderation_blocked');
-    return { image: 'data:image/png;base64,YQ==', provider: id === 'qwen-spicy' ? 'mulerouter' : 'openrouter', usage: { modelId: id, inputTokens: 1, outputTokens: 2, providerCostUsd: 0.036 } };
+    return { image: 'data:image/png;base64,YQ==', provider: id === 'qwen-image-3.0' ? 'miorouter' : 'openrouter', usage: { modelId: id, inputTokens: 1, outputTokens: 2, providerCostUsd: 0.036 } };
   } }));
 });
 it.each([false, undefined, true])('real Agent tool preserves NSFW=%j through recovery or direct Spicy execution', async isNsfw => {
@@ -24,7 +24,7 @@ it.each([false, undefined, true])('real Agent tool preserves NSFW=%j through rec
   expect(ctx.generatedImages).toHaveLength(1);
   expect(ctx.snapshotImages).toHaveLength(1);
   expect(state.debit).toHaveBeenCalledOnce();
-  expect(state.backend.mock.calls.map(([id]) => id)).toEqual(isNsfw ? ['qwen-spicy'] : ['gpt-image-2.6-flare', 'gemini-2.1']);
+  expect(state.backend.mock.calls.map(([id]) => id)).toEqual(isNsfw ? ['qwen-image-3.0'] : ['gpt-image-2.6-flare', 'gemini-2.1']);
 });
 
 it('stops the Agent turn after exhausted recovery, then allows an unrelated ordinary image on the next input', async () => {

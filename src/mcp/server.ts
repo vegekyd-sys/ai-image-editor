@@ -155,7 +155,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
       editPrompt: z.string().describe('For design/product/layout tasks, pass the user request verbatim in its original language with concise prior feedback. For ordinary edits, use specific English editing instructions'),
       skill: z.enum(['enhance', 'creative', 'wild', 'captions']).nullish().describe('Activate a skill template for structured editing'),
       model: z.string().nullish().describe('Explicit image model preference; otherwise omit for Auto. Unknown IDs use Auto, Flare first. See the generated Image Model Capability table.'),
-      isNsfw: z.boolean().nullish().describe('Caller/Agent-assessed NSFW input; routes directly to Qwen Spicy.'),
+      isNsfw: z.boolean().nullish().describe('Caller/Agent-assessed NSFW input; defaults to Qwen Image 3.0. Explicit Qwen Spicy remains available.'),
       benignCharacterContent: z.boolean().nullish().describe('True only for independently assessed harmless nonsexual fictional-character artwork, including all supplied images. Enables one compatible alternate after a terminal refusal. Omit for unsafe/uncertain content, NSFW or a user requiring only one model. A refusal does not establish copyright or NSFW.'),
       referenceImages: z.array(z.string()).nullish().describe('Additional reference images (GPT Image 2.6 support up to 16 total inputs including the base). Put the original photo here when restoring face/color/details from it.'),
       imageQuality: z.enum(['auto', 'low', 'medium', 'high']).nullish().describe('GPT Image 2.6 rendering quality. Default low; choose higher when the user asks for more visual detail.'),
@@ -164,7 +164,7 @@ Generation timing varies; report actual completion. Unknown submissions are neve
       frameCount: z.number().int().min(2).max(16).nullish().describe('GIF frames 2–16, default 9. Square frames are 960px up to 9 frames, 816px for 10–12, 720px for 13–16.'),
       frameDurationMs: z.number().int().min(20).max(2000).multipleOf(10).nullish().describe('GIF milliseconds per frame, default 200, in steps of 10.'),
       gifFrameSize: z.enum(['sticker', 'full']).nullish().describe('GIF frame canvas: sticker ~512px frames (about half cost, for chat stickers/memes), full largest frames (default).'),
-      imageResolution: z.string().nullish().describe('Output resolution preference; Kling Image 4.0 uses exact 2K/4K/8K (default 2K), or Seedream 5.5 1K/1.5K/2K/3K; other models commonly use 1K/2K/4K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Unsupported preferences relax before submission, including NSFW Spicy requests.'),
+      imageResolution: z.string().nullish().describe('Output resolution preference; Kling Image 4.0 uses exact 2K/4K/8K (default 2K), or Seedream 5.5 1K/1.5K/2K/3K; other models commonly use 1K/2K/4K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Unsupported preferences relax before submission, including default NSFW image requests.'),
       midjourney: z.object({
         speed: z.enum(['fast', 'draft']).optional(), quality: z.enum(['standard', 'hd']).optional(),
         styleReferences: z.array(z.string()).max(20).optional(), styleWeight: z.number().int().min(0).max(1000).optional(),

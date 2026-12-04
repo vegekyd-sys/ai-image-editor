@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { createMioQwenImageBackend } from '@/lib/models/miorouter-qwen-image';
+import { mioQwenImageBackend } from '@/lib/models/miorouter-qwen-image';
 
 vi.mock('node:timers/promises', () => ({ setTimeout: async () => undefined }));
 
@@ -20,9 +20,8 @@ it('recognizes a failed MioRouter task with HTTP 200 and a provider error code',
   vi.stubGlobal('fetch', fetchMock);
   vi.stubEnv('MIOROUTER_API_KEY', 'fixture-key');
   const saveReceipt = vi.fn();
-  const backend = createMioQwenImageBackend('qwen-image-3.0');
 
-  await expect(backend.generate({ prompt: 'A drawing.', onMioQwenImageReceipt: saveReceipt })).rejects.toMatchObject({
+  await expect(mioQwenImageBackend.generate({ prompt: 'A drawing.', onMioQwenImageReceipt: saveReceipt })).rejects.toMatchObject({
     taskId,
     message: expect.stringContaining('FAILED (upstream_error)'),
   });

@@ -28,7 +28,7 @@ export interface EditImageInput extends ImageGenerationOptions {
   background?: ImageBackground;
   /** Explicit model preference, normalized and planned against capabilities. */
   preferredModel?: string;
-  /** Main Agent assessment routes directly to Spicy. */
+  /** Main Agent assessment selects the default NSFW image route. */
   isNsfw?: boolean;
   benignCharacterContent?: boolean;
   beforeImageRecovery?: (request: GenerateImageRequest) => Promise<boolean>;

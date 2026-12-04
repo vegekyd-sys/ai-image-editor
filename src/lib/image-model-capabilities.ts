@@ -1,4 +1,4 @@
-import { isMioQwenImage, type GenerateImageRequest, type ImageBackground, type ModelId } from './models/types';
+import { MIO_QWEN_IMAGE_ID, isMioQwenImage, type GenerateImageRequest, type ImageBackground, type ModelId } from './models/types';
 
 export const Z_IMAGE_TURBO_DEFAULT_FORMAT = 'webp';
 
@@ -37,13 +37,6 @@ const FLARE: ImageModelCapability = {
   notes: 'Primary image model, including product, text, layout, face restoration and director storyboards. Pass the original user brief with prior feedback verbatim. Native 2K up to 2048 long edge; 4K uses 3840 long edge, <=8294400 pixels, so requires 16:9 through 3:1 landscape or portrait. 4K without a ratio defaults to 16:9. Square 4K requires Nano Banana 2.1; transparent square 4K relaxes to 2K. Default low quality and high reasoning. Administrator Codex Subscription Agents use this same image tool; image API usage is billed separately.',
 };
 
-const MIO_QWEN = {
-  maxInputImages: 3, aspectRatio: { kind: 'range', min: 1 / 8, max: 8 },
-  resolutions: ['1K', '2K'], supportsTransparency: false, supportsNsfw: false,
-  promptMode: 'context', provider: 'miorouter',
-  notes: 'Explicit MioRouter model for text-to-image and editing. Default 1K, with 2K selectable. Keep the base first and up to two references afterward. Still JPEG/PNG/WebP input, 384–2048 pixels per side and at most 10 MB each. Without an explicit ratio, edits use the first image ratio. PNG output. Each input is metered. Query the accepted task after a timeout.',
-} as const;
-
 /** Current Makaron adapter contracts, not every capability advertised upstream. */
 const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
   'gpt-image-2.6-flare': {
@@ -60,14 +53,19 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
     supportsTransparency: false, supportsNsfw: false, promptMode: 'edit', provider: 'openrouter',
     notes: 'Panoramic generation and reference editing. Default 1K; request 2K/4K only when asked. Native aspect-ratio presets do not promise exact mathematical ratios or user pixel dimensions (8:1 at 1K currently yields 2928x352).',
   },
-  'qwen-image-3.0': { ...MIO_QWEN, id: 'qwen-image-3.0', label: 'Qwen Image 3.0' },
-  'qwen-image-3.0-pro': { ...MIO_QWEN, id: 'qwen-image-3.0-pro', label: 'Qwen Image 3.0 Pro' },
+  'qwen-image-3.0': {
+    id: MIO_QWEN_IMAGE_ID, label: 'Qwen Image 3.0',
+    maxInputImages: 3, aspectRatio: { kind: 'range', min: 1 / 8, max: 8 },
+    resolutions: ['1K', '2K'], supportsTransparency: false, supportsNsfw: true,
+    promptMode: 'context', provider: 'miorouter',
+    notes: 'MioRouter text-to-image, editing, and the default route for NSFW still images. Provider moderation applies. Default 1K; 2K is selectable. Keep the base first and up to two references afterward. Still JPEG/PNG/WebP input, 384–2048 pixels per side and at most 10 MB each. Without an explicit ratio, edits use the first image ratio. PNG output. Each input is metered. Query the accepted task after a timeout.',
+  },
   'qwen-spicy': {
     id: 'qwen-spicy', label: 'Qwen Spicy', autoPriority: 3, maxInputImages: 3,
     textToImageSize: { longSide: 1536, minShortSide: 256 },
     aspectRatio: { kind: 'range', min: 1 / 6, max: 6 }, editAspectRatio: { kind: 'source' },
     supportsTransparency: false, supportsNsfw: true, promptMode: 'edit', provider: 'mulerouter',
-    notes: 'NSFW routes here directly. Text-to-image uses Z-Image (long side 1536, minimum short side 256); Qwen image editing exposes no hard output-ratio control. Provider may still reject content.',
+    notes: 'Explicit legacy NSFW-compatible option. Text-to-image uses Z-Image (long side 1536, minimum short side 256); Qwen image editing exposes no hard output-ratio control. Provider may still reject content.',
   },
   gemini: {
     id: 'gemini', label: 'Nano Banana 2', maxInputImages: 14,
@@ -115,6 +113,7 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
   },
 };
 
+export const DEFAULT_NSFW_IMAGE_MODEL = MIO_QWEN_IMAGE_ID;
 export const DEFAULT_IMAGE_MODEL: ActiveImageModelId = 'gpt-image-2.6-flare';
 
 export function normalizeImageModelId(model?: string | null): ActiveImageModelId | undefined {
@@ -245,9 +244,11 @@ export function prepareImageModelRequest(req: GenerateImageRequest, model: Activ
 /** Prefer delivering an image. Capabilities guide tradeoffs instead of blocking users. */
 export function planImageGeneration(req: GenerateImageRequest): ImageGenerationPlan {
   const normalized = normalizeImageModelId(req.model);
-  if (isMioQwenImage(normalized)) {
-    validateImageModelRequest(req, normalized);
-    return { model: normalized, request: { ...req, model: normalized, imageResolution: req.imageResolution ?? '1K', outputFormat: 'png' }, adjustments: [] };
+  if (isMioQwenImage(normalized) || (req.isNsfw && normalized !== 'qwen-spicy')) {
+    const model = DEFAULT_NSFW_IMAGE_MODEL;
+    const plan = isMioQwenImage(normalized) ? { model, request: req, adjustments: [] } : prepareImageModelRequest(req, model);
+    validateImageModelRequest(plan.request, model);
+    return { ...plan, request: { ...plan.request, model, imageResolution: plan.request.imageResolution ?? '1K', outputFormat: 'png' } };
   }
   if (normalized === 'z-image-turbo') {
     validateImageModelRequest(req, normalized);
@@ -275,7 +276,7 @@ export function planImageGeneration(req: GenerateImageRequest): ImageGenerationP
   const explicit = resolveImageModel(req.model, req.background);
   const ranked = listImageModelCapabilities().filter(c => c.autoPriority !== undefined)
     .sort((a, b) => a.autoPriority! - b.autoPriority!).map(c => c.id);
-  const candidates = req.isNsfw || normalized === 'qwen-spicy' ? ['qwen-spicy' as const]
+  const candidates = normalized === 'qwen-spicy' ? ['qwen-spicy' as const]
     : [...new Set([...(explicit ? [explicit] : []), ...ranked])];
   const originalCount = (req.image ? 1 : 0) + (req.references?.length ?? 0);
   const plans = candidates.map(model => {
@@ -306,7 +307,7 @@ export function formatImageCapabilitiesForAgent(): string {
     'Context Mode (promptMode=context): pass the user request verbatim as editPrompt; do not rewrite, translate, expand, or invent layout/color details. Include prior feedback for multi-turn layout/mockup image tasks. Edit Mode follows the face, edit and preservation rules in the tool contract and image guide.',
     'Scene Mode (promptMode=scene, MJ): pass the original user brief, without translating or adding Edit Mode face/source-preservation boilerplate. The adapter compiles the scene and structured parameters. Describe completion as a batch of candidates; the user picks one before exact refinement.',
     'Legacy openai means Flare; qwen means Spicy; unversioned nano banana means gemini-2.1. Explicit Nano Banana 2 means gemini; Lite means gemini-lite. Unknown/retired IDs use Auto, Flare first.',
-    'Aim to deliver an image instead of reporting capability errors. Prefer retaining reference content, then requested ratio, transparency and resolution. Transparent 8:1 normally uses Nano Banana 2.1 opaque output; another conflict may preserve transparency instead. NSFW always uses Spicy for generation/editing: ignore unsupported size, resolution or alpha requirements. If inputs exceed every suitable model limit, keep the base and first supported references. Explain actual adjustments briefly without calling them a generation failure. Unknown paid submissions must not be repeated. The shared image executor alone may recover an independently assessed benignCharacterContent request with one strictly compatible alternate after a terminal provider refusal. Never add caller retries or infer NSFW from a refusal.',
+    'Aim to deliver an image instead of reporting capability errors. Prefer retaining reference content, then requested ratio, transparency and resolution. Transparent 8:1 normally uses Nano Banana 2.1 opaque output; another conflict may preserve transparency instead. NSFW still images default to Qwen Image 3.0. Explicit Qwen Spicy remains available. On the default NSFW route, relax unsupported size, resolution or alpha preferences. If inputs exceed every suitable model limit, keep the base and first supported references. Explain actual adjustments briefly without calling them a generation failure. Unknown paid submissions must not be repeated. The shared image executor alone may recover an independently assessed benignCharacterContent request with one strictly compatible alternate after a terminal provider refusal. Never add caller retries or infer NSFW from a refusal.',
     ...listImageModelCapabilities().map(c => `- ${c.id} (${c.label}): ratio=${ratioDescription(c.aspectRatio)}${c.editAspectRatio ? `; editing ratio=${ratioDescription(c.editAspectRatio)}` : ''}; ${c.maxInputImages === undefined ? 'legacy input limit remains provider-owned' : `max ${c.maxInputImages} total input images`}; ${c.resolutions ? `imageResolution=${c.resolutions.join('/')}` : 'no imageResolution parameter'}; promptMode=${c.promptMode}; transparent=${c.supportsTransparency}; NSFW=${c.supportsNsfw}. ${c.notes}`),
   ].join('\n');
 }

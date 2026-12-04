@@ -33,7 +33,6 @@ export const MODEL_REGISTRY: ModelInfo[] = [
   { id: 'gemini', nameKey: 'model.gemini.name', descKey: 'model.gemini.desc', category: 'image', speedLabel: '~15s' },
   { id: 'gemini-lite', nameKey: 'model.geminiLite.name', descKey: 'model.geminiLite.desc', category: 'image', speedLabel: 'Lite' },
   { id: 'qwen-image-3.0', nameKey: 'model.qwenImage30.name', descKey: 'model.qwenImage30.desc', category: 'image' },
-  { id: 'qwen-image-3.0-pro', nameKey: 'model.qwenImage30Pro.name', descKey: 'model.qwenImage30.desc', category: 'image' },
   { id: 'qwen-spicy', nameKey: 'model.qwenSpicy.name', descKey: 'model.qwenSpicy.desc', category: 'image', speedLabel: '~15s' },
   { id: 'seedream-5.5', nameKey: 'model.seedream55.name', descKey: 'model.seedream55.desc', category: 'image' },
   { id: 'z-image-turbo', nameKey: 'model.zImageTurbo.name', descKey: 'model.zImageTurbo.desc', category: 'image', displayPriority: 4, speedLabelKey: 'model.zImageTurbo.badge' },
