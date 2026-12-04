@@ -105,6 +105,7 @@ export class MissingWorkspaceAudioError extends Error {
 export async function assertWorkspaceAudioAvailable(
   design: Pick<DesignPayload, 'code' | 'props'>,
   scope: ProjectAudioScope,
+  getComponentName: () => string,
 ): Promise<void> {
   const prefix = `/storage/v1/object/public/images/${scope.userId}/workspace/${scope.projectId}/media/`
   const candidates = new Map(Object.entries(design.props ?? {}).flatMap(([prop, value]) => {
@@ -118,6 +119,7 @@ export async function assertWorkspaceAudioAvailable(
   const isProjectAudio = createProjectAudioUrlChecker(scope)
   const used = new Map<string, string>()
   try {
+    const componentName = getComponentName()
     const tree = parse(design.code, { sourceType: 'unambiguous', plugins: ['jsx', 'typescript'] })
     traverse(tree, {
       JSXOpeningElement(path) {
@@ -134,6 +136,12 @@ export async function assertWorkspaceAudioAvailable(
           || ref.object.type !== 'Identifier' || ref.object.name !== 'props' || ref.property.type !== 'Identifier') return
         const binding = path.scope.getBinding(ref.object.name)
         if (binding?.kind !== 'param' || !binding.constant || binding.path.key !== 0) return
+        const component = binding.scope.path
+        if (!binding.scope.parent?.path.isProgram()) return
+        const declaration = component.parentPath
+        const boundComponent = component.isFunctionDeclaration() ? component.node.id
+          : component.isArrowFunctionExpression() && declaration?.isVariableDeclarator() ? declaration.node.id : null
+        if (boundComponent?.type !== 'Identifier' || boundComponent.name !== componentName) return
         const prop = ref.property.name
         const url = candidates.get(prop)
         if (isProjectAudio(url)) used.set(prop, url)

@@ -165,6 +165,7 @@ describe('workspace audio at the shared export entry point', () => {
     ['legacy project audio', design.code, `${origin}/storage/v1/object/public/images/${userId}/${projectId}/audio/voice.wav`],
     ['stable audio ID', design.code, projectAudioRef('132ac14c-6eda-4fca-9e5e-4f1c9093ee12')],
     ['unused prop', 'function Design() { return <AbsoluteFill />; }', missing],
+    ['different component props', 'function Voice(props) { return <Audio src={props.audioSrc} />; } function Design(props) { return <Voice audioSrc={props.replacement} />; }', missing],
     ['overridden prop', 'function Design(props) { return <Audio src={props.audioSrc} {...{ src: props.other }} />; }', missing],
   ])('leaves %s to the existing export path', async (_name, code, audioSrc) => {
     const { media } = fixture()

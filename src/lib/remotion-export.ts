@@ -9,6 +9,8 @@ import { resolveRemotionLambdaEncodingSettings } from '@/lib/remotion-encoding'
 import { REMOTION_EDITABLE_RUNTIME_VERSION } from '@/lib/editor/editable-react-runtime'
 import { REMOTION_FONT_CATALOG_VERSION, REMOTION_FONT_RUNTIME_VERSION } from '@/remotion/font-catalog'
 import {
+  normalizeRemotionServerCode,
+  pickRemotionServerComponentName,
   prepareRemotionCodeForSandbox,
   renderDesignFrame,
   renderDesignVideo,
@@ -568,7 +570,12 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
   }
 
   if (outputType === 'video') {
-    await assertWorkspaceAudioAvailable(fingerprintSource, { projectId: input.projectId, userId: input.userId, supabase: admin })
+    const design = fingerprintSource
+    await assertWorkspaceAudioAvailable(
+      design,
+      { projectId: input.projectId, userId: input.userId, supabase: admin },
+      () => pickRemotionServerComponentName(normalizeRemotionServerCode(design.code)),
+    )
   }
 
   const metadata: Record<string, unknown> = {}
