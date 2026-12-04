@@ -22,6 +22,7 @@ export function createProjectAudioUrlChecker({ projectId, userId, supabase }: Pr
     if (!isCompositionAudioUrl(value) || !URL.canParse(value)) return false
     const url = new URL(value)
     if (value !== url.origin + url.pathname || !audioSuffix.test(url.pathname)) return false
+    if (/%(?:25|2e|2f|5c)/i.test(url.pathname)) return false
     const origin = new URL(toPublicStorageUrl(value)).origin
     if (origin !== root.origin && origin !== 'https://cdn.makaron.app') return false
     return url.pathname.startsWith(`${storagePrefix}${userId}/${projectId}/`)

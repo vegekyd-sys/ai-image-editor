@@ -144,17 +144,19 @@ describe('composition audio props', () => {
   });
 
   it('preserves unproven URLs and rejects a bound ID outside the authorized project', async () => {
+    const encoded = projectRoot + 'owner/project/audio/%252fother.mp3';
     const { run, scope } = makeTools({ rows: [
       { ...managedRows[0], project_id: 'another-project' },
       managedRows[1],
       { ...managedRows[1], id: '57deb4a5-cf59-4519-a496-2c4bc320d92d' },
+      { ...managedRows[0], audio_url: encoded, id: '292efea3-4d94-42c8-9cbb-dbc9ceb22b8e' },
     ] });
     const saved = await run({
       runtime: 'composition',
-      composition: { code, width: 320, height: 180, props: { audio: { src: managedVoice }, bed: managedBed } },
+      composition: { code, width: 320, height: 180, props: { audio: { src: managedVoice }, bed: managedBed, encoded } },
     });
     const draft = JSON.parse(files.get(saved.code_path!)!);
-    expect(draft.props).toEqual({ audio: { src: managedVoice }, bed: managedBed });
+    expect(draft.props).toEqual({ audio: { src: managedVoice }, bed: managedBed, encoded });
     await expect(resolveCompositionAudioForRender({
       ...draft, props: { audio: { src: projectAudioRef(voiceId) } },
     }, scope)).rejects.toMatchObject({ audioIds: [voiceId] });
