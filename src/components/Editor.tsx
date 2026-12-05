@@ -2314,7 +2314,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       setDraftParentIndex(currentSnapIdx);
       setViewIndex(currentSnapIdx + 1);
     }
-  }, [activeDraftType, draftParentIndex, viewIndex, snapshots, previewingTipIndex, generatePreviewForTip]);
+  }, [activeDraftType, draftParentIndex, viewIndex, snapshots, previewingTipIndex, generatePreviewForTip, gateInteraction]);
 
   // Retry a failed preview generation
   const handleRetryPreview = useCallback((tip: Tip) => {
