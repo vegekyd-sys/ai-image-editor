@@ -2,14 +2,14 @@ import { resolveLayerizeFontsForServerRender } from './layerize-fonts-server';
 /**
  * Server-side Remotion rendering via Vercel Sandbox.
  * Uses Snapshot for fast startup + font caching.
- * Scoped previews reuse one VM for a short idle window, then retain only disk.
+ * Scoped previews reuse one VM until just before its next billed minute, then retain only disk.
  * Unscoped operations, failures and cancellations stop their VM immediately.
  */
 
 import { remotionChromiumOptions } from './remotion-gl';
 import { createHash, randomUUID } from 'node:crypto';
 import { after } from 'next/server';
-import { PreviewSessionCache } from './remotion-preview-session';
+import { minuteBoundaryIdleMs, PreviewSessionCache } from './remotion-preview-session';
 import { readPreviewMemory, type PreviewRenderMetrics } from './remotion-preview-metrics';
 import { awaitPreviewOperation, runPreviewCommand } from './remotion-preview-command';
 import type { DesignPayload } from '@/types';
@@ -133,13 +133,28 @@ async function createPreviewSandbox(key:string|undefined,signal:AbortSignal):Pro
   }
   return createSandboxSession('preview',signal).then(entry=>entry.promise);
 }
+const fixedPreviewIdleMs=()=>Math.min(600_000,Math.max(20_000,Number(readEnv('REMOTION_PREVIEW_IDLE_MS'))||25_000));
+const writesDiskCheckpoint=(key:string)=>key.startsWith('media:')&&readEnv('REMOTION_PREVIEW_DISK_CACHE')!=='off';
+// p99 of production snapshot calls is about 12 s; with the 6 s stop margin the
+// checkpoint normally completes inside the minute that is already billed.
+const SNAPSHOT_RESERVE_MS=6_000;
+export function previewIdleDelay(key:string,session:{createdAt:number;resume?:unknown},now=Date.now()):number{
+  const firstCheckpoint=writesDiskCheckpoint(key)&&!session.resume;
+  if(readEnv('REMOTION_PREVIEW_IDLE_POLICY')==='fixed'){
+    // Previous behaviour: publish the first shared checkpoint at once, otherwise a fixed window.
+    return firstCheckpoint&&sharedCheckpointsEnabled()?0:fixedPreviewIdleMs();
+  }
+  // Keep the VM for follow-up renders until just before its next billed
+  // minute. Follow-ups in this process skip a restore; holding never adds a minute.
+  return minuteBoundaryIdleMs(now-session.createdAt,firstCheckpoint?SNAPSHOT_RESERVE_MS:0);
+}
 function makePreviewSessions(){return new PreviewSessionCache<SandboxInstance>(
   value => stopSandboxSession({promise:value}),
   work => after(work),
-  Math.min(600_000, Math.max(20_000, Number(readEnv('REMOTION_PREVIEW_IDLE_MS')) || 25_000)),
+  fixedPreviewIdleMs(),
   SANDBOX_LIFETIME_MS,
   async (value,key,cachedResume) => {
-    if (!key.startsWith('media:') || readEnv('REMOTION_PREVIEW_DISK_CACHE') === 'off') {
+    if (!writesDiskCheckpoint(key)) {
       await stopSandboxSession({promise:value});
       return undefined;
     }
@@ -163,10 +178,7 @@ function makePreviewSessions(){return new PreviewSessionCache<SandboxInstance>(
     }
     return checkpointResume(snapshot.snapshotId);
   },
-  // Publish the first source checkpoint immediately after the first batch.
-  // The next Agent request must not wait 25 seconds for a process-local timer.
-  (key,session)=>key.startsWith('media:')&&sharedCheckpointsEnabled()&&!session.resume?0:
-    Math.min(600_000,Math.max(20_000,Number(readEnv('REMOTION_PREVIEW_IDLE_MS'))||25_000)),
+  (key,session)=>previewIdleDelay(key,session),
 );}
 const previewSessions=makePreviewSessions();
 
