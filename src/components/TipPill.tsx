@@ -35,17 +35,13 @@ export function EmptyTipPill({ isDesktop, loading }: { isDesktop: boolean; loadi
     <div
       aria-hidden="true"
       data-testid={loading ? undefined : 'tips-empty-card'}
-      className={`flex shrink-0 overflow-hidden rounded-2xl border ${size.card} ${loading
-        ? 'mkr-liquid-placeholder mkr-liquid-placeholder-passive border-fuchsia-500/10'
-        : 'mkr-liquid-pill mkr-liquid-pill-strong border-white/15'}`}
+      className={`mkr-liquid-placeholder mkr-liquid-placeholder-passive flex shrink-0 overflow-hidden rounded-2xl border border-fuchsia-500/10 ${size.card}`}
     >
-      <PillThumbnail className={loading ? size.thumbnail : `${size.thumbnail} border-r border-white/[0.06]`} />
-      {loading && (
-        <div className="flex-1 space-y-1.5 p-2.5">
-          <div className="mkr-liquid-placeholder-line h-3 w-16 rounded" />
-          <div className="mkr-liquid-placeholder-line h-2.5 w-24 rounded" />
-        </div>
-      )}
+      <PillThumbnail className={size.thumbnail} />
+      <div className={`flex-1 space-y-1.5 p-2.5 ${loading ? '' : 'opacity-40'}`}>
+        <div className="mkr-liquid-placeholder-line h-3 w-16 rounded" />
+        <div className="mkr-liquid-placeholder-line h-2.5 w-24 rounded" />
+      </div>
     </div>
   );
 }

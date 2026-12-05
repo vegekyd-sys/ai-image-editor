@@ -68,6 +68,8 @@ describe('Tips carousel states', () => {
     expect(empty).toHaveLength(3);
     expect(empty[0].className).toContain('w-[200px] h-[72px]');
     expect(empty[0].textContent).toBe('');
+    expect(empty[0].querySelectorAll('.mkr-liquid-placeholder-line')).toHaveLength(2);
+    expect(empty[0].classList.contains('mkr-liquid-placeholder-passive')).toBe(true);
     expect(screen.getByTestId('tips-bar').getAttribute('aria-busy')).toBe('false');
     expect(screen.getByText('Wild')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Wild' })).toBeNull();
