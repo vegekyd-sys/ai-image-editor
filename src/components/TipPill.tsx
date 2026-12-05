@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, RefreshCcw } from 'lucide-react';
 import { useLocale } from '@/lib/i18n';
 import { getThumbnailUrl } from '@/lib/supabase/storage';
 import type { PresentedTip, TipCategory } from '@/lib/editor/tips-presentation';
@@ -43,6 +43,22 @@ export function EmptyTipPill({ isDesktop, loading }: { isDesktop: boolean; loadi
         <div className="mkr-liquid-placeholder-line h-2.5 w-24 rounded" />
       </div>
     </div>
+  );
+}
+
+export function ReloadTipsPill({ isDesktop, onClick }: { isDesktop: boolean; onClick: () => void }) {
+  const { t } = useLocale();
+  const size = tipPillSize(isDesktop);
+  return (
+    <button type="button" onClick={onClick}
+      className={`mkr-liquid-pill mkr-liquid-pill-strong flex shrink-0 cursor-pointer items-center overflow-hidden rounded-2xl border border-fuchsia-400/25 text-left text-white/85 transition-[filter] hover:brightness-125 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-fuchsia-300 ${size.card}`}>
+      <PillThumbnail className={size.thumbnail}>
+        <span className="grid size-full place-items-center text-fuchsia-200/80">
+          <RefreshCcw size={19} aria-hidden="true" />
+        </span>
+      </PillThumbnail>
+      <span className="min-w-0 flex-1 px-2 text-[11px] font-semibold leading-snug">{t('tips.reload')}</span>
+    </button>
   );
 }
 

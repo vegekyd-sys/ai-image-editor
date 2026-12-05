@@ -1,12 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Plus, RefreshCcw } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useLocale } from '@/lib/i18n';
 import type { Tip } from '@/types';
 import type { PresentedTip, PresentedTipCategory, TipCategory, TipsPresentation } from '@/lib/editor/tips-presentation';
 import PillCarousel from './PillCarousel';
-import { EmptyTipPill, TipLoadingDots, TipPill, tipPillSize } from './TipPill';
+import { EmptyTipPill, ReloadTipsPill, TipLoadingDots, TipPill, tipPillSize } from './TipPill';
 
 interface TipsBarProps {
   presentation: TipsPresentation;
@@ -48,17 +48,6 @@ function MoreTips({ category, isDesktop, disabled, onClick }: {
   );
 }
 
-function ReloadTips({ onClick }: { onClick: () => void }) {
-  const { t } = useLocale();
-  return (
-    <button type="button" onClick={onClick}
-      className="mkr-liquid-pill mkr-liquid-pill-strong mx-auto flex shrink-0 cursor-pointer items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2.5 transition-transform active:scale-95">
-      <RefreshCcw size={16} aria-hidden="true" className="text-white/50" />
-      <span className="text-[13px] text-white/60">{t('tips.reload')}</span>
-    </button>
-  );
-}
-
 export default function TipsBar({
   presentation, isEditing, isDesktop = false, initialCategory, previewingIndex, onTipClick, editActions,
 }: TipsBarProps) {
@@ -66,11 +55,13 @@ export default function TipsBar({
   const scrollRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef(new Map<number, HTMLDivElement>());
   const [activeCategory, setActiveCategory] = useState<TipCategory>('enhance');
-  const [emptyCardCount, setEmptyCardCount] = useState(1);
-  const isVisitorEmpty = state === 'visitor-empty';
+  const [placeholderCount, setPlaceholderCount] = useState(1);
+  const actions = readOnly ? undefined : editActions;
+  const reload = state === 'empty' ? actions?.retryAll : undefined;
+  const hasReload = Boolean(reload);
 
   useLayoutEffect(() => {
-    if (!isVisitorEmpty) return;
+    if (state === 'content') return;
     const row = scrollRef.current;
     const firstCard = row?.firstElementChild;
     if (!row || !firstCard) return;
@@ -82,7 +73,7 @@ export default function TipsBar({
       const availableWidth = row.getBoundingClientRect().width - padding;
       const cardWidth = firstCard.getBoundingClientRect().width;
       if (availableWidth > 0 && cardWidth > 0) {
-        setEmptyCardCount(Math.ceil(availableWidth / (cardWidth + gap)));
+        setPlaceholderCount(Math.ceil(availableWidth / (cardWidth + gap)));
       }
     };
     fitCards();
@@ -92,8 +83,7 @@ export default function TipsBar({
     observer.observe(row);
     observer.observe(firstCard);
     return () => observer.disconnect();
-  }, [isVisitorEmpty]);
-  const actions = readOnly ? undefined : editActions;
+  }, [state, hasReload]);
   const currentCategory = categories.some(group => group.id === activeCategory && group.cards.length)
     ? activeCategory
     : categories.find(group => group.cards.length)?.id;
@@ -177,11 +167,10 @@ export default function TipsBar({
   switch (state) {
     case 'loading':
     case 'visitor-empty':
-      row = Array.from({ length: state === 'loading' ? 6 : emptyCardCount }, (_, index) =>
-        <EmptyTipPill key={index} isDesktop={isDesktop} loading={state === 'loading'} />);
-      break;
     case 'empty':
-      row = actions && <ReloadTips onClick={actions.retryAll} />;
+      row = Array.from({ length: placeholderCount }, (_, index) => index === 0 && reload
+        ? <ReloadTipsPill key={index} isDesktop={isDesktop} onClick={reload} />
+        : <EmptyTipPill key={index} isDesktop={isDesktop} loading={state === 'loading'} />);
       break;
     case 'content':
       row = (

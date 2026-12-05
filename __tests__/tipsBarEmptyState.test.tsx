@@ -46,11 +46,14 @@ describe('Tips carousel states', () => {
     const view = render(bar({ loading: true }, { editActions: actions }));
     const row = view.container.querySelector('[data-pill-row]');
     expect(row?.className).toContain('h-[86px]');
-    expect(row?.querySelectorAll('.mkr-liquid-placeholder')).toHaveLength(6);
+    expect(row?.querySelector('.mkr-liquid-placeholder')?.className).toContain('w-[200px] h-[72px]');
     expect(screen.queryByRole('button', { name: '重新加载修图建议' })).toBeNull();
 
     view.rerender(bar({}, { editActions: actions }));
-    fireEvent.click(screen.getByRole('button', { name: '重新加载修图建议' }));
+    const reload = screen.getByRole('button', { name: '重新加载修图建议' });
+    expect(row?.firstElementChild).toBe(reload);
+    expect(reload.className).toContain('w-[200px] h-[72px]');
+    fireEvent.click(reload);
     expect(actions.retryAll).toHaveBeenCalledOnce();
 
     view.rerender(bar({ tips: [suggestion], loading: true }, { editActions: actions }));
@@ -96,12 +99,19 @@ describe('Tips carousel states', () => {
       return new DOMRect(0, 0, this.hasAttribute('data-pill-row') ? width : 176, 64);
     });
     try {
-      render(bar({ readOnly: true }, { isDesktop: true }));
+      const view = render(bar({ readOnly: true }, { isDesktop: true }));
       expect(screen.getAllByTestId('tips-empty-card')).toHaveLength(6);
 
       width = 570;
       act(() => resize?.());
       expect(screen.getAllByTestId('tips-empty-card')).toHaveLength(4);
+
+      view.rerender(bar({}, { isDesktop: true }));
+      expect(screen.getByRole('button', { name: '重新加载修图建议' }).className).toContain('w-[176px] h-[64px]');
+      expect(screen.getAllByTestId('tips-empty-card')).toHaveLength(3);
+
+      view.rerender(bar({ loading: true }, { isDesktop: true }));
+      expect(view.container.querySelectorAll('.mkr-liquid-placeholder')).toHaveLength(4);
     } finally {
       bounds.mockRestore();
       vi.unstubAllGlobals();
