@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode, useEffect } from 'react';
+import { type ReactNode, type RefObject, type UIEventHandler, useEffect } from 'react';
 import { useHorizontalScroll } from '@/hooks/useHorizontalScroll';
 import { MOBILE_EDITOR_SLOT_HEIGHT } from '@/lib/editor/panel-layout';
 import { useIsDesktop } from '@/hooks/useIsDesktop';
@@ -10,6 +10,11 @@ interface PillCarouselProps {
   children: ReactNode;
   toolbar?: ReactNode;
   isDesktop?: boolean;
+  scrollRef?: RefObject<HTMLDivElement | null>;
+  scrollable?: boolean;
+  onScroll?: UIEventHandler<HTMLDivElement>;
+  testId?: string;
+  busy?: boolean;
   /** Element ref to scroll into view (e.g. selected pill) */
   scrollToRef?: React.RefObject<HTMLElement | null>;
 }
@@ -20,8 +25,10 @@ interface PillCarouselProps {
  *   - Horizontal scroll carousel (top) with desktop drag-to-scroll
  *   - Fixed-height toolbar (bottom) — always rendered so total height is stable
  */
-export default function PillCarousel({ children, toolbar, isDesktop, scrollToRef }: PillCarouselProps) {
-  const { scrollRef, dragHandlers, isDragging } = useHorizontalScroll(!!isDesktop);
+export default function PillCarousel({
+  children, toolbar, isDesktop, scrollToRef, scrollRef: rowRef, scrollable = true, onScroll, testId = 'pill-carousel', busy,
+}: PillCarouselProps) {
+  const { scrollRef, dragHandlers, isDragging } = useHorizontalScroll(!!isDesktop && scrollable, rowRef);
 
   // Auto-scroll a target element into view
   useEffect(() => {
@@ -31,14 +38,16 @@ export default function PillCarousel({ children, toolbar, isDesktop, scrollToRef
   return (
     <div
       className="flex flex-col"
-      data-testid="pill-carousel"
+      data-testid={testId}
+      aria-busy={busy}
       style={{ height: MOBILE_EDITOR_SLOT_HEIGHT }}
     >
       {/* Pill carousel */}
       <div
         ref={scrollRef}
         data-pill-row
-        className={`flex h-[86px] shrink-0 items-end gap-2 px-3 pt-2 pb-1.5 overflow-x-auto hide-scrollbar ${isDesktop ? 'select-none' : ''}`}
+        onScroll={scrollable ? onScroll : undefined}
+        className={`flex h-[86px] shrink-0 items-end gap-2 px-3 pt-2 pb-1.5 ${scrollable ? 'overflow-x-auto hide-scrollbar' : 'overflow-hidden'} ${isDesktop ? 'select-none' : ''}`}
         onClickCapture={event => { if (isDragging) { event.preventDefault(); event.stopPropagation(); } }}
         {...dragHandlers}
       >

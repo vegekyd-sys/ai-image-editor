@@ -1,12 +1,13 @@
-import { useRef, useEffect, useCallback, useState } from 'react';
+import { useRef, useEffect, useCallback, useState, type RefObject } from 'react';
 
 /**
  * Shared hook for horizontal pill carousel scrolling.
  * Used by TipsBar, VideoResultCard, and DesignEditPanel.
  * Provides: wheel→horizontal, click-drag scroll, auto-scroll to selected item.
  */
-export function useHorizontalScroll(isDesktop: boolean) {
-  const scrollRef = useRef<HTMLDivElement>(null);
+export function useHorizontalScroll(isDesktop: boolean, rowRef?: RefObject<HTMLDivElement | null>) {
+  const internalRef = useRef<HTMLDivElement>(null);
+  const scrollRef = rowRef ?? internalRef;
   const dragState = useRef<{ startX: number; scrollLeft: number; dragging: boolean } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -23,7 +24,7 @@ export function useHorizontalScroll(isDesktop: boolean) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [isDesktop]);
+  }, [isDesktop, scrollRef]);
 
   // Desktop: click-and-drag to scroll
   const onMouseDown = useCallback((e: React.MouseEvent) => {
@@ -32,7 +33,7 @@ export function useHorizontalScroll(isDesktop: boolean) {
     if (!el) return;
     e.preventDefault();
     dragState.current = { startX: e.clientX, scrollLeft: el.scrollLeft, dragging: false };
-  }, [isDesktop]);
+  }, [isDesktop, scrollRef]);
 
   const onMouseMove = useCallback((e: React.MouseEvent) => {
     if (!dragState.current) return;
@@ -44,7 +45,7 @@ export function useHorizontalScroll(isDesktop: boolean) {
     if (!dragState.current.dragging) return;
     const el = scrollRef.current;
     if (el) el.scrollLeft = dragState.current.scrollLeft - dx;
-  }, []);
+  }, [scrollRef]);
 
   const onMouseUp = useCallback(() => {
     if (dragState.current?.dragging) {
@@ -60,7 +61,7 @@ export function useHorizontalScroll(isDesktop: boolean) {
     if (!container || !el) return;
     const scrollLeft = el.offsetLeft - container.clientWidth / 2 + el.offsetWidth / 2;
     container.scrollTo({ left: Math.max(0, scrollLeft), behavior: 'smooth' });
-  }, []);
+  }, [scrollRef]);
 
   return {
     scrollRef,

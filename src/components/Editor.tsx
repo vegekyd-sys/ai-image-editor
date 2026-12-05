@@ -2,7 +2,7 @@
 
 import { dedupeEditorMessages, videoCompletionMessageId } from '@/lib/editor/message-dedupe';
 
-import { useState, useRef, useCallback, useMemo, useEffect, type CSSProperties, type TouchEvent as ReactTouchEvent } from 'react';
+import { useState, useRef, useCallback, useMemo, useEffect, useReducer, type CSSProperties, type TouchEvent as ReactTouchEvent } from 'react';
 import { flushSync } from 'react-dom';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
@@ -12,6 +12,8 @@ import { preloadDecodedImage } from '@/lib/image/presentation';
 import { useLayerizeFonts } from '@/hooks/useLayerizeFonts';
 import { getEditorCanvasKey } from '@/lib/editor/canvas-key';
 import TipsBar from '@/components/TipsBar';
+import { presentTips } from '@/lib/editor/tips-presentation';
+import { tipsActivityReducer } from '@/lib/editor/tips-activity';
 import { isLayerSnapshot } from '@/lib/editor/layer-preview';
 import { EditablePanelSkeleton } from '@/components/PillCarousel';
 import { editableDisplayLabel } from '@/lib/editor/editable-label';
@@ -35,6 +37,7 @@ import { buildDesignsMap, buildImageTimeline, getInitialEditorViewMode, getNearb
 import { type AnimationState, type HeroAnim } from '@/lib/editor/types';
 import { resolveContentType, type RendererContext, type ContentType } from '@/lib/editor/renderer-registry';
 
+const EMPTY_TIPS: readonly Tip[] = [];
 const IOS_CUI_PAN_EDGE_PX = 36;
 const IOS_CUI_PAN_COMMIT_PX = 86;
 const IOS_CUI_PAN_MIN_DX = 10;
@@ -221,12 +224,12 @@ export default function Editor({
   // Babel CDN loading status for UI feedback
   const [babelStatus, setBabelStatus] = useState<BabelStatus>(getBabelStatus().status);
   useEffect(() => subscribeBabelStatus(() => setBabelStatus(getBabelStatus().status)), []);
-  const [isTipsFetching, setIsTipsFetching] = useState(false);
+  const [tipsActivity, dispatchTipsActivity] = useReducer(tipsActivityReducer, new Map());
+  const isTipsFetching = [...tipsActivity.values()].some(activity => activity.pending > 0);
   const { isStartupPending: isTipsStartupPending, preparingSnapshotIds,
     beginStartup: beginTipsStartup, finishStartup: finishTipsStartup,
     prepare: prepareTipsSnapshot } = useTipsPreparation(Boolean(pendingImages?.length));
   const autoFetchTriggered = useRef<Set<string>>(new Set());
-  const [failedCategories, setFailedCategories] = useState<Set<Tip['category']>>(new Set());
   const [viewIndex, setViewIndex] = useState(0);
   const [viewMode, setViewMode] = useState<'gui' | 'cui'>(() => getInitialEditorViewMode({
     isDesktop,
@@ -362,7 +365,6 @@ export default function Editor({
     } catch {}
     setInstallingSkill(false);
   }, []);
-  const [loadingMoreCategories, setLoadingMoreCategories] = useState<Set<Tip['category']>>(new Set());
   const [committedCategory, setCommittedCategory] = useState<Tip['category'] | null>(null);
   const selectedElementRef = useRef<import("@/lib/editor/element-edit").SelectedElement | undefined>(undefined);
   const flushDesignSaveRef = useRef<() => Promise<void>>(async () => {});
@@ -555,9 +557,8 @@ export default function Editor({
   useEffect(() => { activeSkillRef.current = pendingSkill; }, [pendingSkill]);
 const isTipsFetchingRef = useRef(isTipsFetching);
   isTipsFetchingRef.current = isTipsFetching;
-  const tipsFetchCountRef = useRef(0);
   const previewDoneBaselineRef = useRef(0);
-  const lastTipsRequestRef = useRef<{ snapshotId: string; image: string; previewMode: 'full' | 'none'; autoPreviewCategory?: string } | null>(null);
+  const failedTipsRequests = useRef(new Map<string, { image: string; previewMode: 'full' | 'none'; autoPreviewCategory?: string }>());
   const pendingTeaserRef = useRef<{ snapshotId: string; tips: Tip[] } | null>(null);
   const isReactionInFlightRef = useRef(false);
   // Pending notification: shown when image/video is generated while user is on a different snapshot or draft.
@@ -751,16 +752,24 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   const tipsSourceIndex = isViewingDraft
     ? draftParentIndex!
     : (snapFromTimeline(viewIndex, draftParentIndex) ?? draftParentIndex ?? 0);
-  const currentTips = snapshots[tipsSourceIndex]?.tips ?? [];
   const tipsSourceSnapshot = snapshots[tipsSourceIndex];
+  const currentTips = tipsSourceSnapshot?.tips ?? EMPTY_TIPS;
+  const activeTipsRequest = tipsSourceSnapshot && tipsActivity.get(tipsSourceSnapshot.id);
   // A first attempt is pending before the auto-fetch effect runs. Pending
   // uploads also wait for persistence/compression before the network request.
   // Neither state is a completed empty response that needs a retry button.
   const autoTipsPending = Boolean(!inactive && !pendingImages?.length
     && tipsSourceSnapshot && shouldAutoFetchSnapshotTips(tipsSourceSnapshot, readOnly)
     && getImageForApi(tipsSourceSnapshot) && !autoFetchTriggered.current.has(tipsSourceSnapshot.id));
-  const isTipsLoading = Boolean(!readOnly && (isTipsFetching || (tipsSourceSnapshot && currentTips.length === 0
-    && (isTipsStartupPending || preparingSnapshotIds.has(tipsSourceSnapshot.id) || autoTipsPending))));
+  const isTipsPreparing = Boolean(tipsSourceSnapshot && currentTips.length === 0
+    && (isTipsStartupPending || preparingSnapshotIds.has(tipsSourceSnapshot.id) || autoTipsPending));
+  const tipsPresentation = useMemo(() => presentTips({
+    tips: currentTips,
+    readOnly: Boolean(readOnly),
+    loading: isTipsPreparing || Boolean(activeTipsRequest?.pending),
+    failedCategories: activeTipsRequest?.failed,
+    moreRequests: activeTipsRequest?.more,
+  }), [currentTips, readOnly, isTipsPreparing, activeTipsRequest]);
 
   // A deep link takes priority over the automatic jump to the last item.
   const openedSnapshotLink = useRef<string | null>(null);
@@ -1291,23 +1300,35 @@ const isTipsFetchingRef = useRef(isTipsFetching);
     autoPreviewCategory?: string,
   ) => {
     if (readOnly || isFixedCanvasDesign(snapshotsRef.current.find(snap => snap.id === snapshotId)?.design)) return;
-    tipsFetchCountRef.current++;
-    setIsTipsFetching(true);
-    setFailedCategories(new Set());
+    dispatchTipsActivity({ type: 'start', snapshotId });
+    failedTipsRequests.current.delete(snapshotId);
     previewDoneBaselineRef.current = 0;
     previewAbortRef.current = new AbortController();
-    lastTipsRequestRef.current = { snapshotId, image: imageInput, previewMode, autoPreviewCategory };
+    const request = { image: imageInput, previewMode, autoPreviewCategory };
     if (!isAgentActiveRef.current) {
       setAgentStatus(t('status.generatingTips'));
     }
 
     const categories: ('enhance' | 'creative' | 'wild' | 'captions')[] = ['enhance', 'creative', 'wild', 'captions'];
     let completedCount = 0;
-    const fetchCategory = async (category: string) => {
+    const fetchCategory = async (category: Tip['category']) => {
       await acquireTipsSlot();
-      try { await _fetchCategoryInner(category); } finally { releaseTipsSlot(); }
+      try { await _fetchCategoryInner(category); } finally {
+        releaseTipsSlot();
+        if (++completedCount === categories.length) {
+          dispatchTipsActivity({ type: 'finish', snapshotId });
+          setCommittedCategory(null);
+          setTimeout(() => {
+            const snap = snapshotsRef.current.find(s => s.id === snapshotId);
+            if (snap?.tips.length) {
+              if (isAgentActiveRef.current) pendingTeaserRef.current = { snapshotId, tips: snap.tips };
+              else triggerTipsTeaser(snapshotId, snap.tips);
+            } else if (!isAgentActiveRef.current) setAgentStatus(t('editor.greeting'));
+          }, 100);
+        }
+      }
     };
-    const _fetchCategoryInner = async (category: string) => {
+    const _fetchCategoryInner = async (category: Tip['category']) => {
       // imageInput can be URL or base64 — server handles both
       const imageForApi = imageInput;
       const MAX_RETRIES = 2;
@@ -1378,31 +1399,10 @@ const isTipsFetchingRef = useRef(isTipsFetching);
             await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
           } else {
             console.error(`[tips] ${category} all retries exhausted`, err);
-            setFailedCategories(prev => new Set([...prev, category as Tip['category']]));
+            failedTipsRequests.current.set(snapshotId, request);
+            dispatchTipsActivity({ type: 'fail', snapshotId, category });
           }
         }
-      }
-
-      completedCount++;
-      if (completedCount === categories.length) {
-        tipsFetchCountRef.current--;
-        if (tipsFetchCountRef.current <= 0) {
-          tipsFetchCountRef.current = 0;
-          setIsTipsFetching(false);
-        }
-        setCommittedCategory(null);
-        setTimeout(() => {
-          const snap = snapshotsRef.current.find(s => s.id === snapshotId);
-          if (snap?.tips.length) {
-            if (isAgentActiveRef.current) {
-              pendingTeaserRef.current = { snapshotId, tips: snap.tips };
-            } else {
-              triggerTipsTeaser(snapshotId, snap.tips);
-            }
-          } else if (!isAgentActiveRef.current) {
-            setAgentStatus(t('editor.greeting'));
-          }
-        }, 100);
       }
     };
 
@@ -1411,15 +1411,11 @@ const isTipsFetchingRef = useRef(isTipsFetching);
 
   // Retry a single failed category
   const retryFailedCategory = useCallback((category: Tip['category']) => {
-    const req = lastTipsRequestRef.current;
+    const snapshotId = tipsSourceSnapshot?.id;
+    if (readOnly || !snapshotId) return;
+    const req = failedTipsRequests.current.get(snapshotId);
     if (!req) return;
-    setFailedCategories(prev => {
-      const next = new Set(prev);
-      next.delete(category);
-      return next;
-    });
-    // Re-run fetchCategory logic for this single category
-    setIsTipsFetching(true);
+    dispatchTipsActivity({ type: 'start', snapshotId, category });
     const doRetry = async () => {
       const MAX_RETRIES = 2;
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -1430,7 +1426,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
             body: JSON.stringify({
               image: req.image,
               category,
-              metadata: snapshotsRef.current.find(s => s.id === req.snapshotId)?.metadata,
+              metadata: snapshotsRef.current.find(s => s.id === snapshotId)?.metadata,
             }),
           });
           if (res.status === 402) {
@@ -1458,7 +1454,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
                 if (payload === '[DONE]') break;
                 try {
                   const tip = JSON.parse(payload) as Tip;
-                  handleTipEvent(tip, req.snapshotId, (t) => {
+                  handleTipEvent(tip, snapshotId, (t) => {
                     if (req.previewMode === 'full') return true;
                     if (req.autoPreviewCategory && t.category === req.autoPreviewCategory) return true;
                     return false;
@@ -1476,15 +1472,13 @@ const isTipsFetchingRef = useRef(isTipsFetching);
             await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
           } else {
             console.error(`[tips] ${category} retry all attempts exhausted`, err);
-            setFailedCategories(prev => new Set([...prev, category]));
+            dispatchTipsActivity({ type: 'fail', snapshotId, category });
           }
         }
       }
-      // Check if all categories are done loading
-      setIsTipsFetching(false);
     };
-    doRetry();
-  }, [handleTipEvent]);
+    void doRetry().finally(() => dispatchTipsActivity({ type: 'finish', snapshotId }));
+  }, [handleTipEvent, readOnly, tipsSourceSnapshot?.id]);
 
   const startTipsFetchForSnapshot = useCallback((
     snap: Snapshot | undefined,
@@ -1509,15 +1503,8 @@ const isTipsFetchingRef = useRef(isTipsFetching);
 
   // Retry all failed categories at once
   const retryAllTips = useCallback(() => {
-    setFailedCategories(new Set());
-    const visibleSnap = snapshotsRef.current[tipsSourceIndex]
-      ?? snapshotsRef.current[snapFromTimeline(viewIndexRef.current, draftParentIndexRef.current) ?? 0];
-    if (startTipsFetchForSnapshot(visibleSnap)) return;
-
-    const req = lastTipsRequestRef.current;
-    if (!req) return;
-    fetchTipsForSnapshot(req.snapshotId, req.image, req.previewMode, req.autoPreviewCategory);
-  }, [fetchTipsForSnapshot, startTipsFetchForSnapshot, tipsSourceIndex]);
+    if (!readOnly) startTipsFetchForSnapshot(snapshotsRef.current[tipsSourceIndex]);
+  }, [readOnly, startTipsFetchForSnapshot, tipsSourceIndex]);
 
   // Load more tips of a specific category and append to the given snapshot
   const fetchMoreTipsForCategory = useCallback((
@@ -1525,7 +1512,8 @@ const isTipsFetchingRef = useRef(isTipsFetching);
     snapshotId: string,
     imageInput: string,
   ) => {
-    setLoadingMoreCategories(prev => new Set([...prev, category]));
+    if (readOnly || !imageInput) return;
+    dispatchTipsActivity({ type: 'start-more', snapshotId, category });
 
     const doFetch = async () => {
       try {
@@ -1571,16 +1559,14 @@ const isTipsFetchingRef = useRef(isTipsFetching);
             }
           }
         }
+      } catch (error) {
+        console.warn('[tips] could not load more suggestions', error);
       } finally {
-        setLoadingMoreCategories(prev => {
-          const next = new Set(prev);
-          next.delete(category);
-          return next;
-        });
+        dispatchTipsActivity({ type: 'finish-more', snapshotId, category });
       }
     };
-    doFetch();
-  }, [handleTipEvent]);
+    void doFetch();
+  }, [handleTipEvent, readOnly]);
 
   // Auto-analyze a snapshot: runs silently in background, stores result in snapshot.description only
   const runAutoAnalysis = useCallback(async (
@@ -2289,8 +2275,8 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       ? (draftParentIndex ?? 0)
       : (snapFromTimeline(viewIndex, draftParentIndex) ?? draftParentIndex ?? 0);
 
-    // If tip has no preview yet ('none' or 'error'), trigger generation — don't select as draft yet
-    if (!tip.previewImage && (tip.previewStatus === 'none' || tip.previewStatus === 'error' || !tip.previewStatus)) {
+    // A suggestion without a usable preview needs generation before it can become a draft.
+    if (!tip.previewImage && tip.previewStatus !== 'pending' && tip.previewStatus !== 'generating') {
       const snap = snapshots[currentSnapIdx];
       if (snap && tip.editPrompt) {
         previewDoneBaselineRef.current = snap.tips.filter(t => t.previewStatus === 'done').length;
@@ -2331,8 +2317,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
   }, [activeDraftType, draftParentIndex, viewIndex, snapshots, previewingTipIndex, generatePreviewForTip]);
 
   // Retry a failed preview generation
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const handleRetryPreview = useCallback((tip: Tip, tipIndex: number) => {
+  const handleRetryPreview = useCallback((tip: Tip) => {
     // Find which snapshot owns this tip (tipsSourceIndex already maps correctly)
     const snap = snapshots[tipsSourceIndex] ?? null;
     if (!snap) return;
@@ -3796,7 +3781,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       data-testid="editor"
       role="main"
       aria-label={t('editor.workspace')}
-      data-tips-status={isTipsLoading ? 'loading' : (currentTips.length ? 'ready' : 'empty')}
+      data-tips-status={tipsPresentation.fetching ? 'loading' : tipsPresentation.count ? 'ready' : 'empty'}
       data-tips-count={snapshots.reduce((n, s) => n + (s.tips?.length || 0), 0)}
       data-agent-status={isAgentActive ? 'active' : 'idle'}
       data-snapshot-count={snapshots.length}
@@ -4410,25 +4395,24 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                   />
                 ) : (
                   <TipsBar
-                    tips={currentTips}
-                    isLoading={isTipsLoading}
+                    key={tipsSourceSnapshot?.id}
+                    presentation={tipsPresentation}
                     isEditing={isEditing}
-                    onTipClick={handleTipInteraction}
-                    onTipCommit={() => commitDraft()}
-                    onTipDeselect={dismissDraft}
-                    onRetryPreview={handleRetryPreview}
-                    previewingIndex={isViewingDraft ? previewingTipIndex : null}
-                    onLoadMore={(category) => {
-                      const snap = snapshots[tipsSourceIndex];
-                      if (snap) fetchMoreTipsForCategory(category, snap.id, getImageForApi(snap));
-                    }}
-                    onCategorySelect={generatePreviewsForCategory}
-                    loadingMoreCategories={loadingMoreCategories}
                     isDesktop={isDesktop}
                     initialCategory={committedCategory ?? undefined}
-                    failedCategories={failedCategories}
-                    onRetryCategory={retryFailedCategory}
-                    onRetryAll={retryAllTips}
+                    previewingIndex={isViewingDraft ? previewingTipIndex : null}
+                    onTipClick={handleTipInteraction}
+                    editActions={readOnly ? undefined : {
+                      dismiss: dismissDraft,
+                      commit: commitDraft,
+                      retryPreview: handleRetryPreview,
+                      loadMore: category => {
+                        if (tipsSourceSnapshot) fetchMoreTipsForCategory(category, tipsSourceSnapshot.id, getImageForApi(tipsSourceSnapshot));
+                      },
+                      preparePreviews: generatePreviewsForCategory,
+                      retryCategory: retryFailedCategory,
+                      retryAll: retryAllTips,
+                    }}
                   />
                 )}
               </div>
