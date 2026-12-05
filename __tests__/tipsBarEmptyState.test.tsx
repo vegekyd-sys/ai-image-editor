@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import TipsBar from '@/components/TipsBar';
 import { presentTips } from '@/lib/editor/tips-presentation';
@@ -65,7 +65,6 @@ describe('Tips carousel states', () => {
     const failed = { ...suggestion, label: 'Failed', previewStatus: 'error' as const, category: 'wild' as const };
     const view = render(bar({ readOnly: true, loading: true, tips: [failed] }, { editActions: actions, onTipClick }));
     const empty = screen.getAllByTestId('tips-empty-card');
-    expect(empty).toHaveLength(3);
     expect(empty[0].className).toContain('w-[200px] h-[72px]');
     expect(empty[0].textContent).toBe('');
     expect(empty[0].querySelectorAll('.mkr-liquid-placeholder-line')).toHaveLength(2);
@@ -83,6 +82,30 @@ describe('Tips carousel states', () => {
     expect(screen.queryByRole('button', { name: '更多' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Enhance' }));
     expect(actions.preparePreviews).not.toHaveBeenCalled();
+  });
+
+  it('fills the available editor width as the desktop panel resizes', () => {
+    let width = 940;
+    let resize: (() => void) | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return new DOMRect(0, 0, this.hasAttribute('data-pill-row') ? width : 176, 64);
+    });
+    try {
+      render(bar({ readOnly: true }, { isDesktop: true }));
+      expect(screen.getAllByTestId('tips-empty-card')).toHaveLength(6);
+
+      width = 570;
+      act(() => resize?.());
+      expect(screen.getAllByTestId('tips-empty-card')).toHaveLength(4);
+    } finally {
+      bounds.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps per-card preview actions, category retry and more progress independent', () => {

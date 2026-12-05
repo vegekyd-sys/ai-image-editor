@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Plus, RefreshCcw } from 'lucide-react';
 import { useLocale } from '@/lib/i18n';
 import type { Tip } from '@/types';
@@ -66,6 +66,33 @@ export default function TipsBar({
   const scrollRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef(new Map<number, HTMLDivElement>());
   const [activeCategory, setActiveCategory] = useState<TipCategory>('enhance');
+  const [emptyCardCount, setEmptyCardCount] = useState(1);
+  const isVisitorEmpty = state === 'visitor-empty';
+
+  useLayoutEffect(() => {
+    if (!isVisitorEmpty) return;
+    const row = scrollRef.current;
+    const firstCard = row?.firstElementChild;
+    if (!row || !firstCard) return;
+
+    const fitCards = () => {
+      const style = getComputedStyle(row);
+      const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const gap = parseFloat(style.columnGap) || 0;
+      const availableWidth = row.getBoundingClientRect().width - padding;
+      const cardWidth = firstCard.getBoundingClientRect().width;
+      if (availableWidth > 0 && cardWidth > 0) {
+        setEmptyCardCount(Math.ceil(availableWidth / (cardWidth + gap)));
+      }
+    };
+    fitCards();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(fitCards);
+    observer.observe(row);
+    observer.observe(firstCard);
+    return () => observer.disconnect();
+  }, [isVisitorEmpty]);
   const actions = readOnly ? undefined : editActions;
   const currentCategory = categories.some(group => group.id === activeCategory && group.cards.length)
     ? activeCategory
@@ -150,7 +177,7 @@ export default function TipsBar({
   switch (state) {
     case 'loading':
     case 'visitor-empty':
-      row = Array.from({ length: state === 'loading' ? 6 : 3 }, (_, index) =>
+      row = Array.from({ length: state === 'loading' ? 6 : emptyCardCount }, (_, index) =>
         <EmptyTipPill key={index} isDesktop={isDesktop} loading={state === 'loading'} />);
       break;
     case 'empty':
