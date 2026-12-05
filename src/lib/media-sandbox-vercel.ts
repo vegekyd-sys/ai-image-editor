@@ -1,13 +1,16 @@
 import { mkdir, writeFile } from 'fs/promises'
 import { ASSEMBLE_SANDBOX_INPUTS, planSandboxInputUpload, SandboxInputChangedError, uploadMediaSandboxInputs } from './media-sandbox-upload'
 import path from 'path'
+import { after } from 'next/server'
 import type { MediaInputFile, MediaItem } from './media-sandbox'
+import { MediaSandboxPool, type PooledSandbox } from './media-sandbox-pool'
 
 const SANDBOX_ROOT = '/vercel/sandbox'
 const SANDBOX_INPUT_DIR = `${SANDBOX_ROOT}/agent-inputs`
 const SANDBOX_OUTPUT_DIR = `${SANDBOX_ROOT}/agent-outputs`
 const SANDBOX_WORK_DIR = `${SANDBOX_ROOT}/agent-work`
 const SANDBOX_RESULT_PATH = `${SANDBOX_ROOT}/agent-result.json`
+const SANDBOX_RESET_PATH = `${SANDBOX_ROOT}/media-sandbox-reset.cjs`
 
 export interface VercelMediaSandboxOptions {
   code: string
@@ -88,6 +91,7 @@ const INPUT_DIR = path.join(ROOT, 'agent-inputs');
 const OUTPUT_DIR = path.join(ROOT, 'agent-outputs');
 const WORK_DIR = path.join(ROOT, 'agent-work');
 const RESULT_PATH = path.join(ROOT, 'agent-result.json');
+const BASELINE_PATH = path.join(ROOT, '.makaron-media-baseline.json');
 const SOURCE_PATH = path.join(WORK_DIR, 'agent-source.json');
 const CONFIG_PATH = path.join(WORK_DIR, 'agent-context.json');
 const source = JSON.parse(fs.readFileSync(SOURCE_PATH, 'utf8'));
@@ -269,10 +273,26 @@ async function materializeOutputs(result) {
   }));
 }
 
+function listNames(directory) {
+  try { return fs.readdirSync(directory); } catch { return []; }
+}
+
+// Recorded once, before the first program runs. A reused Sandbox is restored
+// to this state between programs by media-sandbox-reset.cjs.
+function recordBaseline() {
+  if (fs.existsSync(BASELINE_PATH)) return;
+  fs.writeFileSync(BASELINE_PATH, JSON.stringify({
+    root: listNames(ROOT),
+    tmp: listNames('/tmp'),
+    pids: listNames('/proc').filter(name => /^\d+$/.test(name)).map(Number),
+  }));
+}
+
 async function main() {
   await fsp.mkdir(INPUT_DIR, {recursive: true});
   await fsp.mkdir(OUTPUT_DIR, {recursive: true});
   await fsp.mkdir(WORK_DIR, {recursive: true});
+  recordBaseline();
   if (!fs.existsSync(entryFile)) await fsp.writeFile(entryFile, source.originalCode || '');
 
   const ffmpegPath = await findFfmpeg();
@@ -330,30 +350,119 @@ main().catch(async error => {
 });
 `
 
-export async function runNodeMediaCodeInVercelSandbox(
-  options: VercelMediaSandboxOptions,
-): Promise<{ result: unknown; sandboxId: string }> {
+// Restores a reused Sandbox to the state recorded before its first program:
+// stops processes the program left behind and removes the files it created.
+// Installed npm packages are kept, exactly as within one program today.
+export const MEDIA_SANDBOX_RESET_SOURCE = String.raw`
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = '/vercel/sandbox';
+const BASELINE_PATH = path.join(ROOT, '.makaron-media-baseline.json');
+const KEEP = new Set(['node_modules', 'package.json', 'package-lock.json', '.npm', path.basename(BASELINE_PATH)]);
+const WORK_DIRS = ['agent-inputs', 'agent-outputs', 'agent-work'];
+
+function listNames(directory) {
+  try { return fs.readdirSync(directory); } catch { return []; }
+}
+
+function parentOf(pid) {
+  try {
+    const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+    return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]) || 0;
+  } catch { return 0; }
+}
+
+const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));
+const keepPids = new Set(baseline.pids);
+for (let pid = process.pid; pid > 1; pid = parentOf(pid)) keepPids.add(pid);
+for (const name of listNames('/proc')) {
+  const pid = Number(name);
+  if (!Number.isInteger(pid) || pid <= 1 || keepPids.has(pid)) continue;
+  try { process.kill(pid, 'SIGKILL'); } catch {}
+}
+
+const rootBaseline = new Set(baseline.root);
+for (const name of listNames(ROOT)) {
+  if (KEEP.has(name) || rootBaseline.has(name)) continue;
+  fs.rmSync(path.join(ROOT, name), {recursive: true, force: true});
+}
+for (const name of WORK_DIRS) {
+  fs.rmSync(path.join(ROOT, name), {recursive: true, force: true});
+  fs.mkdirSync(path.join(ROOT, name), {recursive: true});
+}
+fs.rmSync(path.join(ROOT, 'agent-result.json'), {force: true});
+
+const tmpBaseline = new Set(baseline.tmp);
+for (const name of listNames('/tmp')) {
+  if (tmpBaseline.has(name)) continue;
+  try { fs.rmSync(path.join('/tmp', name), {recursive: true, force: true}); } catch {}
+}
+`
+
+type SandboxInstance = import('@vercel/sandbox').Sandbox
+
+// Same user and project only: a warm Sandbox never crosses an ownership boundary.
+const warmSandboxes = new MediaSandboxPool<SandboxInstance>({
+  stop: sandbox => sandbox.stop({ signal: AbortSignal.timeout(10_000) }).then(() => undefined),
+  background: work => after(work),
+})
+
+export function mediaSandboxReuseEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.MEDIA_SANDBOX_REUSE?.trim().toLowerCase() !== 'off'
+}
+
+function sandboxLifetimeMs(timeoutMs: number): number {
+  return Math.max(60_000, Math.min(5 * 60_000, timeoutMs + 60_000))
+}
+
+async function createMediaSandbox(timeoutMs: number): Promise<PooledSandbox<SandboxInstance>> {
   const { Sandbox } = await import('@vercel/sandbox')
   const snapshotId = process.env.MEDIA_SANDBOX_SNAPSHOT_ID
-  const createOptions = {
+  const lifetimeMs = sandboxLifetimeMs(timeoutMs)
+  const createdAt = Date.now()
+  const value = await Sandbox.create({
     ...(snapshotId
       ? { source: { type: 'snapshot' as const, snapshotId } }
       : { runtime: 'node24' }),
     resources: { vcpus: Math.max(1, Math.min(8, Number(process.env.MEDIA_SANDBOX_VCPUS || 4))) },
-    timeout: Math.max(60_000, Math.min(5 * 60_000, options.timeoutMs + 60_000)),
-  }
-  const start = Date.now()
-  function stage(name: string, details: Record<string, number> = {}) {
-    console.info('[media-sandbox] stage', { name, elapsedMs: Date.now() - start, rssBytes: process.memoryUsage.rss(), processPeakRssBytes: process.resourceUsage().maxRSS * 1024, ...details })
-  }
-  stage('create')
-  const sandbox = await Sandbox.create(createOptions)
+    timeout: lifetimeMs,
+  })
+  return { value, createdAt, timeoutAt: createdAt + lifetimeMs }
+}
+
+async function resetMediaSandbox(sandbox: SandboxInstance): Promise<void> {
+  const result = await sandbox.runCommand({
+    cmd: 'node',
+    args: [SANDBOX_RESET_PATH],
+    cwd: SANDBOX_ROOT,
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (result.exitCode !== 0) throw new Error(`Media Sandbox reset exited ${result.exitCode}`)
+}
+
+type StageLogger = (name: string, details?: Record<string, number>) => void
+
+async function executeInMediaSandbox(
+  options: VercelMediaSandboxOptions,
+  session: PooledSandbox<SandboxInstance>,
+  reuseKey: string | undefined,
+  reused: boolean,
+  stage: StageLogger,
+): Promise<{ result: unknown; sandboxId: string }> {
+  const sandbox = session.value
+  // Set once the program has ended on its own and the Sandbox can serve another one.
+  let reusable = false
 
   try {
     stage('prepare_inputs')
-    await sandbox.mkDir(SANDBOX_INPUT_DIR)
-    await sandbox.mkDir(SANDBOX_OUTPUT_DIR)
-    await sandbox.mkDir(SANDBOX_WORK_DIR)
+    if (!reused) {
+      await sandbox.mkDir(SANDBOX_INPUT_DIR)
+      await sandbox.mkDir(SANDBOX_OUTPUT_DIR)
+      await sandbox.mkDir(SANDBOX_WORK_DIR)
+    }
 
     const remoteInputs = options.inputFiles.map((input, index) => ({
       ...input,
@@ -394,7 +503,18 @@ export async function runNodeMediaCodeInVercelSandbox(
         path: `${SANDBOX_ROOT}/media-sandbox-runner.cjs`,
         content: MEDIA_SANDBOX_RUNNER_SOURCE,
       },
+      ...(reuseKey && !reused ? [{
+        path: SANDBOX_RESET_PATH,
+        content: MEDIA_SANDBOX_RESET_SOURCE,
+      }] : []),
     ], SANDBOX_INPUT_DIR)
+    // A reused Sandbox may be close to the lifetime set for its first program.
+    // Extend it while the inputs upload, so the reused call does not wait for it.
+    const missingLifetimeMs = Date.now() + sandboxLifetimeMs(options.timeoutMs) - session.timeoutAt
+    const extended = reused && missingLifetimeMs > 0
+      ? sandbox.extendTimeout(missingLifetimeMs).then(() => { session.timeoutAt += missingLifetimeMs })
+      : Promise.resolve()
+    extended.catch(() => {})
     stage('upload_inputs', { files: remoteInputs.length, inputBytes: plan.inputBytes, setupBytes: plan.setupBytes, batches: plan.batches.length })
     try {
       await uploadMediaSandboxInputs(sandbox, plan, stage)
@@ -414,6 +534,7 @@ export async function runNodeMediaCodeInVercelSandbox(
       }
       throw error
     }
+    await extended
 
     stage('vm_run')
     const controller = new AbortController()
@@ -456,6 +577,8 @@ export async function runNodeMediaCodeInVercelSandbox(
     }
     const manifest = JSON.parse(manifestBuffer.toString('utf8')) as SandboxExecutionManifest & { error?: string }
     if (command.exitCode !== 0 || manifest.error) {
+      // The program reported its own failure; the Agent usually repairs it and runs again.
+      reusable = true
       const executionError = manifest.error || `Vercel media Sandbox exited ${command.exitCode}`
       const processOutput = stderr.trim()
       throw new VercelMediaSandboxExecutionError(
@@ -481,11 +604,43 @@ export async function runNodeMediaCodeInVercelSandbox(
     }
 
     stage('complete')
+    reusable = true
     return {
       result: rewriteSandboxPaths(manifest.result, pathMap),
       sandboxId: sandbox.sandboxId,
     }
   } finally {
-    await sandbox.stop().catch(() => {})
+    if (reuseKey && reusable) {
+      await warmSandboxes.park(reuseKey, session, () => resetMediaSandbox(sandbox)).catch(() => {})
+    } else {
+      await sandbox.stop().catch(() => {})
+    }
   }
+}
+
+export async function runNodeMediaCodeInVercelSandbox(
+  options: VercelMediaSandboxOptions,
+): Promise<{ result: unknown; sandboxId: string }> {
+  const start = Date.now()
+  function stage(name: string, details: Record<string, number> = {}) {
+    console.info('[media-sandbox] stage', { name, elapsedMs: Date.now() - start, rssBytes: process.memoryUsage.rss(), processPeakRssBytes: process.resourceUsage().maxRSS * 1024, ...details })
+  }
+  const reuseKey = mediaSandboxReuseEnabled() ? `${options.userId}:${options.projectId}` : undefined
+  const warm = reuseKey ? await warmSandboxes.take(reuseKey) : undefined
+  if (warm) {
+    try {
+      stage('reuse', { ageMs: Date.now() - warm.createdAt })
+      const execution = await executeInMediaSandbox(options, warm, reuseKey, true, stage)
+      console.log('[media-sandbox-session]', JSON.stringify({ reused: true, sandboxId: execution.sandboxId, ageMs: Date.now() - warm.createdAt }))
+      return execution
+    } catch (error) {
+      if (error instanceof VercelMediaSandboxExecutionError || error instanceof SandboxInputChangedError) throw error
+      // The warm Sandbox itself failed. A fresh one keeps today's behaviour.
+      console.warn('[media-sandbox] warm Sandbox unavailable; starting a fresh one:', error)
+    }
+  }
+  stage('create')
+  const execution = await executeInMediaSandbox(options, await createMediaSandbox(options.timeoutMs), reuseKey, false, stage)
+  if (reuseKey) console.log('[media-sandbox-session]', JSON.stringify({ reused: false, sandboxId: execution.sandboxId }))
+  return execution
 }
