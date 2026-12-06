@@ -23,7 +23,7 @@ export const modelPriceRequestSchema = z.object({
   reference_audio_seconds: quantity.optional(),
   output_fps: z.number().finite().min(1).max(60).optional(),
   content_filter: z.boolean().optional(),
-  image_quality: z.enum(['auto', 'low', 'medium', 'high']).optional(),
+  image_quality: z.enum(['auto', 'low', 'medium', 'high']).optional().describe('For FLUX 3.1 Image, pass low for Fast or high for Quality. Omission quotes Fast. Explicitly set low and high on separate requests when comparing both tiers.'),
   image_reasoning_effort: z.enum(['low', 'medium', 'high']).optional(),
   aspect_ratio: z.string().optional(),
   background: z.enum(['auto', 'opaque', 'transparent']).optional(),
@@ -193,6 +193,7 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       status: quote.status, request: r, model, resolution: planned.request.imageResolution, priceVersion: quote.priceVersion, credits: quote.credits,
       details: { inputCount: r.image_count, billableInputImages: quote.billableInputImages,
         outputResolutionAffectsCredits: quote.outputResolutionAffectsCredits,
+        ...(model === 'flux-3.1-image' ? { quality: r.image_quality === 'high' ? 'Quality' : 'Fast' } : {}),
         ...(quote.status === 'preflight_only' ? { settlement: 'Preflight credit estimate. Final credits depend on actual usage.' } : {}) },
     };
   } catch {
@@ -238,7 +239,7 @@ export async function queryModelPrices(input: z.infer<typeof modelPriceInputSche
 
 export function createModelPriceTool() {
   return tool({
-    description: 'On-demand estimate for user questions about price, budget or model comparisons. Ordinary generation follows its normal routing without this tool. Estimate or compare customer-facing Makaron credits for image, video and audio. Supply all input media counts/durations. Returns estimated credits, billed quantities and factors, or explicit unknown/missing inputs. Preflight estimates are not final charges or caps. Usage-only models quote no amount. Empty requests discovers IDs. Read-only, with no media generation or balance access.',
+    description: 'On-demand estimate for user questions about price, budget or model comparisons. Ordinary generation follows its normal routing without this tool. Estimate or compare customer-facing Makaron credits for image, video and audio. Supply all input media counts/durations. Preserve named tiers by setting their exact parameters. For FLUX 3.1 Image use image_quality=low for Fast and image_quality=high for Quality. Verify the returned tier before describing it. Returns estimated credits, billed quantities and factors, or explicit unknown/missing inputs. Preflight estimates are not final charges or caps. Usage-only models quote no amount. Empty requests discovers IDs. Read-only, with no media generation or balance access.',
     inputSchema: modelPriceInputSchema,
     execute: queryModelPrices,
   });

@@ -150,6 +150,15 @@ describe('read-only Agent price awareness', () => {
     expect(await estimateModelPrice(midjourney)).toMatchObject({ status: 'preflight_only', credits: 26 });
     expect(await estimateModelPrice({ ...midjourney, operation: 'edit' })).toMatchObject({ status: 'unsupported' });
   });
+  it('identifies the applied FLUX quote tier, including the default Fast tier', async () => {
+    db.rows.token_rates.push({ model_id: 'flux-3.1-image', markup: 2, is_active: true });
+    const edit = request({ kind: 'image', model: 'flux-3.1-image', operation: 'edit', resolution: '1K', image_count: 1 });
+    const result = await quoteRequests({ requests: [edit, { ...edit, image_quality: 'high' }] });
+    expect(result.estimates).toMatchObject([
+      { status: 'preflight_only', credits: 3, details: { quality: 'Fast' } },
+      { status: 'preflight_only', credits: 6, details: { quality: 'Quality' } },
+    ]);
+  });
   it('does not guess upscale fps or quote lip-sync without the corresponding audio', async () => {
     const upscale = request({ model: 'bytedance-video-upscale', resolution: '4k' });
     expect(await estimateModelPrice(upscale)).toMatchObject({ status: 'needs_inputs', missing: ['output_fps'] });
