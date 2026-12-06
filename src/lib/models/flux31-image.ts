@@ -160,6 +160,7 @@ export const flux31ImageBackend: ModelBackend = {
         throw new Flux31ImageError('BFL did not return a billable rate within the authorized estimate.', taskId);
       }
 
+      let missingReads = 0;
       while (!signal.aborted) {
         const response = await bflFetch(pollUrl.href, key, signal).catch(() => null);
         if (!response || response.status === 429 || response.status >= 500) {
@@ -168,6 +169,10 @@ export const flux31ImageBackend: ModelBackend = {
           continue;
         }
         const status = await response.json();
+        if (response.status === 404 && status.id === taskId && status.status === 'Task not found' && missingReads++ < 3) {
+          await delay(350, undefined, { signal });
+          continue;
+        }
         if (!response.ok || (status.id !== undefined && status.id !== taskId)) {
           throw new Flux31ImageError(`Could not verify the BFL task (HTTP ${response.status}).`, taskId);
         }
