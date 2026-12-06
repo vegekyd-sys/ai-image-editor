@@ -1,4 +1,7 @@
 const en = {
+  "changelog.flux31Image.title": "Fast image creation and editing with FLUX 3.1",
+  "changelog.flux31Image.item1": "Choose FLUX 3.1 Image in the model picker for fast 1K generation and reference edits.",
+  "changelog.flux31Image.item2": "Use the same model for quick variations or precise edits bound to a region. Z-Image Turbo has been retired.",
   "changelog.zImageTurbo.title": "Fast image generation with Z-Image Turbo",
   "changelog.zImageTurbo.item1": "Select Z-Image Turbo in the image model picker to quickly generate 1K images.",
   "changelog.zImageTurbo.item2": "You can also redraw a single reference image, with WebP as the default output.",
@@ -887,7 +890,8 @@ const en = {
   'model.zImageTurbo.desc': 'Fast 1K text-to-image and single-image restyling',
   'model.zImageTurbo.badge': 'Fastest',
   'model.flux31Image.name': 'FLUX 3.1 Image',
-  'model.flux31Image.desc': '1K–4K generation and reference editing with object placement boxes',
+  'model.flux31Image.desc': 'Fast 1K generation and reference editing, with placement boxes',
+  'model.flux31Image.badge': 'Fast',
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K–8K generation and reference editing, up to 10 inputs',
   'model.seedream55.name': 'Seedream 5.5',

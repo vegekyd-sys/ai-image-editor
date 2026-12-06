@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { setTimeout as delay } from 'node:timers/promises';
 import { providerCostToCredits } from '../billing/token-rates';
 import { flux31BoundingBoxesSchema } from '../flux31-layout';
 import { validateImageModelRequest } from '../image-model-capabilities';
@@ -6,18 +7,22 @@ import { readProviderImage } from '../provider-image-preflight';
 import type { ModelBackend, GenerateImageRequest, ImageGenerationOptions } from './types';
 
 export const FLUX31_IMAGE_MODEL = 'flux-3.1-image';
-const FAMILY = 'blackforestlabs/flux-3.1';
-const QUEUE = 'https://queue.fal.run';
-const QUALITY_UNIT_USD = 0.03;
-const FAST_UNIT_USD = 0.015;
-const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
+const API = 'https://api.bfl.ai/v1/flux-3.1-image';
+const MAX_INPUT_BYTES = 20_000_000;
+const MAX_OUTPUT_BYTES = 30 * 1024 * 1024;
+const MAX_INLINE_INPUT_BYTES = 256 * 1024;
+const USD_PER_BFL_CREDIT = 0.01;
+const LIST_PRICES = {
+  fast: { '1K': 0.015, '2K': 0.04, '4K': 0.11 },
+  quality: { '1K': 0.03, '2K': 0.06, '4K': 0.28 },
+} as const;
 
 export interface Flux31ImageReceipt {
   taskId: string;
-  provider: 'fal';
+  provider: 'bfl';
   providerModel: string;
-  status: 'IN_QUEUE' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED';
-  billableUnits?: number;
+  status: 'IN_QUEUE' | 'COMPLETED' | 'FAILED';
+  pollingOrigin?: string;
   providerCostUsd?: number;
 }
 
@@ -27,144 +32,180 @@ export class Flux31ImageError extends Error {
   }
 }
 
-function flux31Family(quality: ImageGenerationOptions['imageQuality']): string {
-  return quality === 'low' ? `${FAMILY}/fast` : FAMILY;
+function flux31Mode(quality: ImageGenerationOptions['imageQuality']) {
+  return quality === 'high' ? 'quality' : 'fast';
 }
 
-function flux31UnitPrice(quality: ImageGenerationOptions['imageQuality']): number {
-  return quality === 'low' ? FAST_UNIT_USD : QUALITY_UNIT_USD;
+export function flux31Endpoint(quality?: ImageGenerationOptions['imageQuality']): string {
+  return `flux-3.1-image/${flux31Mode(quality)}`;
 }
 
-export function flux31Endpoint(inputs: number, quality?: ImageGenerationOptions['imageQuality']): string {
-  return `${flux31Family(quality)}/${inputs ? 'edit-image' : 'text-to-image'}`;
+function listPrice(quality: ImageGenerationOptions['imageQuality'], resolution = '1K') {
+  const prices = LIST_PRICES[flux31Mode(quality)];
+  if (!Object.hasOwn(prices, resolution)) throw new Flux31ImageError('Unsupported output resolution.');
+  return prices[resolution as keyof typeof prices];
 }
 
-export function estimateFlux31ImageCredits(input: Pick<ImageGenerationOptions, 'imageQuality'>, markup: number): number {
-  return providerCostToCredits(flux31UnitPrice(input.imageQuality), markup);
+export function estimateFlux31ImageCredits(input: Pick<GenerateImageRequest, 'imageQuality' | 'imageResolution'>, markup: number): number {
+  // Admission uses the full list price. Successful tasks settle the native receipt, including discounts.
+  return providerCostToCredits(listPrice(input.imageQuality, input.imageResolution), markup);
 }
 
 export function buildFlux31ImageRequest(req: GenerateImageRequest) {
   validateImageModelRequest(req, FLUX31_IMAGE_MODEL);
   if (!req.prompt.trim()) throw new Flux31ImageError('A prompt is required.');
   const sources = [req.image, ...(req.references ?? []).map(ref => ref.url)].filter((url): url is string => Boolean(url));
-  const boundingBoxes = req.flux31BoundingBoxes && flux31BoundingBoxesSchema.parse(req.flux31BoundingBoxes);
-  if (boundingBoxes?.some(box => box.source_image_index !== undefined && box.source_image_index >= sources.length)) {
-    throw new Flux31ImageError('Each source box must refer to an existing input image.');
+  const boxes = req.flux31BoundingBoxes && flux31BoundingBoxesSchema.parse(req.flux31BoundingBoxes);
+  const coords = (rect: NonNullable<NonNullable<typeof boxes>[number]['box']>) =>
+    [rect.y_min, rect.x_min, rect.y_max, rect.x_max];
+  const boundingBoxes = boxes?.map((box, index) => {
+    const base = { id: box.label ?? `box_${index + 1}`, desc: box.description };
+    if (box.box) return sources.length ? { ...base, from: 'target', tgt_bbox: coords(box.box) } : { ...base, bbox: coords(box.box) };
+    if (box.source_image_index === undefined || !box.source_box || box.source_image_index >= sources.length) {
+      throw new Flux31ImageError('Each source box must refer to an existing input image.');
+    }
+    return { ...base, from: `ref_image_${box.source_image_index}`, src_bbox: coords(box.source_box),
+      ...(box.target_box ? { tgt_bbox: coords(box.target_box) } : {}) };
+  });
+  if (boundingBoxes && new Set(boundingBoxes.map(box => box.id)).size !== boundingBoxes.length) {
+    throw new Flux31ImageError('Use unique bounding box labels.');
   }
   for (const source of sources) {
     const url = URL.parse(source);
-    if (!url || url.protocol !== 'https:' || url.username || url.password) {
+    if (!url || url.protocol !== 'https:' || url.username || url.password || url.port) {
       throw new Flux31ImageError('Upload inputs as HTTPS originals first.');
     }
   }
   return {
-    endpoint: flux31Endpoint(sources.length, req.imageQuality),
+    endpoint: flux31Endpoint(req.imageQuality),
     body: {
       prompt: req.prompt,
+      mode: flux31Mode(req.imageQuality),
       resolution: (req.imageResolution ?? '1K').toLowerCase(),
-      aspect_ratio: req.aspectRatio ?? (sources.length ? 'auto' : '1:1'),
+      aspect_ratio: req.aspectRatio ?? (sources.length ? 'match_first_image' : '1:1'),
       output_format: req.outputFormat ?? 'jpeg',
-      ...(sources.length ? { image_urls: sources } : {}),
+      ...(sources.length ? { images: sources } : {}),
       ...(boundingBoxes ? { bounding_boxes: boundingBoxes } : {}),
     },
   };
 }
 
-function fetchFal(url: string, headers: Record<string, string>, signal?: AbortSignal, init?: RequestInit) {
-  const timeout = AbortSignal.timeout(init?.method === 'POST' ? 60_000 : 20_000);
-  return fetch(url, { ...init, headers, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+async function providerInput(source: string, signal?: AbortSignal): Promise<string> {
+  const bytes = await readProviderImage(source, MAX_INPUT_BYTES, { signal });
+  const meta = await sharp(bytes, { limitInputPixels: 64_000_000 }).metadata();
+  if (!meta.width || !meta.height || meta.width < 256 || meta.height < 256 || (meta.pages ?? 1) > 1
+    || !['jpeg', 'png', 'webp'].includes(meta.format ?? '')) {
+    throw new Flux31ImageError('Each input must be a still JPEG, PNG or WebP of at least 256×256.');
+  }
+  // BFL accepts base64 originals. Small images can travel with the request so BFL need not fetch them again.
+  return bytes.length <= MAX_INLINE_INPUT_BYTES ? bytes.toString('base64') : source;
+}
+
+function bflFetch(url: string, key: string, signal?: AbortSignal, body?: string) {
+  const timeout = AbortSignal.timeout(body ? 45_000 : 12_000);
+  return fetch(url, {
+    ...(body ? { method: 'POST', body } : {}),
+    headers: { 'x-key': key, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+}
+
+function checkedBflUrl(raw: unknown, kind: 'api' | 'delivery'): URL | null {
+  const url = typeof raw === 'string' ? URL.parse(raw) : null;
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return null;
+  if (kind === 'api' ? !/^api(?:\.[a-z0-9-]+)?\.bfl\.ai$/.test(url.hostname)
+    : !/^delivery\.[a-z0-9-]+\.bfl\.ai$/.test(url.hostname)) return null;
+  return url;
 }
 
 export const flux31ImageBackend: ModelBackend = {
   id: FLUX31_IMAGE_MODEL,
-  canHandle: () => Boolean(process.env.FAL_KEY?.trim()),
+  canHandle: () => Boolean(process.env.BFL_API_KEY?.trim()),
   async generate(req) {
-    const { endpoint, body } = buildFlux31ImageRequest(req);
-    const unitPrice = flux31UnitPrice(req.imageQuality);
+    const built = buildFlux31ImageRequest(req);
     const journal = req.flux31Journal;
+    const key = process.env.BFL_API_KEY?.trim();
     if (!journal) throw new Flux31ImageError('An authenticated durable request is required.');
-    const key = process.env.FAL_KEY?.trim();
-    if (!key) throw new Flux31ImageError('The fal API key is unavailable.');
-    const headers = { Authorization: `Key ${key}`, 'Content-Type': 'application/json' };
-    for (const source of body.image_urls ?? []) {
-      const bytes = await readProviderImage(source, MAX_IMAGE_BYTES, { falAsset: true, signal: req.signal });
-      const meta = await sharp(bytes, { limitInputPixels: 64_000_000 }).metadata();
-      if (!meta.width || !meta.height || meta.width < 256 || meta.height < 256 || (meta.pages ?? 1) > 1
-        || !['jpeg', 'png', 'webp'].includes(meta.format ?? '')) {
-        throw new Flux31ImageError('Each input must be a still JPEG, PNG or WebP of at least 256×256.');
-      }
-    }
-    const pricing = await fetchFal(`https://api.fal.ai/v1/models/pricing?endpoint_id=${encodeURIComponent(endpoint)}`, headers, req.signal);
-    const { prices } = await pricing.json();
-    if (!pricing.ok || !Array.isArray(prices) || !prices.some(rate =>
-      rate.endpoint_id === endpoint && rate.currency === 'USD' && rate.unit === 'images' && rate.unit_price === unitPrice)) {
-      throw new Flux31ImageError('Fal pricing could not be verified. Nothing was submitted.');
-    }
+    if (!key) throw new Flux31ImageError('Black Forest Labs API is unavailable.');
     const deadline = Math.min(req.deadlineMs ?? Infinity, Date.now() + 240_000);
-    req.signal?.throwIfAborted();
-    if (Date.now() >= deadline) throw new Flux31ImageError('The generation deadline elapsed before submission.');
-    await journal.claim({ endpoint, body });
+    const budget = deadline - Date.now();
+    if (budget <= 0) throw new Flux31ImageError('The generation deadline elapsed before submission.');
+    const timeout = AbortSignal.timeout(budget);
+    const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout;
+
+    let images: string[] | undefined;
+    try {
+      if (built.body.images) images = await Promise.all(built.body.images.map(source => providerInput(source, signal)));
+    } catch (error) {
+      if (error instanceof Flux31ImageError) throw error;
+      throw new Flux31ImageError('An input image could not be verified. Nothing was submitted.');
+    }
+    signal.throwIfAborted();
+    await journal.claim(built);
     let taskId: string | undefined;
     try {
-      const submission = await fetchFal(`${QUEUE}/${endpoint}`, headers, req.signal, { method: 'POST', body: JSON.stringify(body) });
+      const submission = await bflFetch(API, key, signal, JSON.stringify({ ...built.body, ...(images ? { images } : {}) }));
       const accepted = await submission.json().catch(() => null);
-      if (typeof accepted?.request_id === 'string' && /^[a-z0-9-]{1,100}$/i.test(accepted.request_id)) taskId = accepted.request_id;
-      if (!taskId) throw new Flux31ImageError(`Submission HTTP ${submission.status}. Check the saved request before repeating.`);
-      const receipt = { taskId, provider: 'fal' as const, providerModel: endpoint };
+      if (typeof accepted?.id === 'string' && /^[a-z0-9-]{1,100}$/i.test(accepted.id)) taskId = accepted.id;
+      if (!taskId) throw new Flux31ImageError(`BFL submission HTTP ${submission.status}; do not repeat this request.`);
+      const url = checkedBflUrl(accepted.polling_url, 'api');
+      const pollUrl = url?.pathname === '/v1/get_result' && url.searchParams.get('id') === taskId ? url : null;
+      const price = typeof accepted.cost === 'number' ? Number((accepted.cost * USD_PER_BFL_CREDIT).toFixed(8)) : NaN;
+      const exactPrice = Number.isFinite(price) && price > 0 ? price : undefined;
+      const receipt = { taskId, provider: 'bfl' as const, providerModel: built.endpoint,
+        ...(pollUrl ? { pollingOrigin: pollUrl.origin } : {}), ...(exactPrice ? { providerCostUsd: exactPrice } : {}) };
       await journal.save({ ...receipt, status: 'IN_QUEUE' });
-      if (!submission.ok) throw new Flux31ImageError(`Submission HTTP ${submission.status}. Check this accepted task.`, taskId);
-      // Queue responses may normalize the path to the model family. The ID and origin remain fixed.
-      const resultUrl = typeof accepted.response_url === 'string'
-        ? new URL(accepted.response_url) : new URL(`${QUEUE}/${endpoint}/requests/${taskId}`);
-      const allowedResultPaths = [endpoint, flux31Family(req.imageQuality), FAMILY].map(path => `/${path}/requests/${taskId}`);
-      if (resultUrl.origin !== QUEUE || resultUrl.username || resultUrl.password || resultUrl.search || resultUrl.hash
-        || !allowedResultPaths.includes(resultUrl.pathname)) throw new Flux31ImageError('Unexpected queue URL.', taskId);
-      while (Date.now() < deadline && !req.signal?.aborted) {
-        const statusResponse = await fetchFal(`${resultUrl.href}/status`, headers, req.signal);
-        const status = await statusResponse.json();
-        if (statusResponse.ok && status.request_id === taskId && status.status === 'COMPLETED') {
-          const response = await fetchFal(resultUrl.href, headers, req.signal);
-          if (!response.ok) {
-            if (response.status < 500 && response.status !== 429) await journal.save({ ...receipt, status: 'FAILED' });
-            throw new Flux31ImageError(`Result HTTP ${response.status}. Check this task before starting another.`, taskId);
-          }
-          const { images } = await response.json();
-          const units = Number(response.headers.get('x-fal-billable-units'));
-          if (!Number.isFinite(units) || units <= 0) throw new Flux31ImageError('Fal returned no valid billing receipt for this output.', taskId);
-          const providerCostUsd = Number((units * unitPrice).toFixed(8));
-          await journal.save({ ...receipt, status: 'COMPLETED', billableUnits: units, providerCostUsd });
-          if (!Array.isArray(images) || images.length !== 1 || typeof images[0]?.url !== 'string') {
-            throw new Flux31ImageError('Fal returned an unexpected number of images.', taskId);
-          }
-          const url = new URL(images[0].url);
-          if (url.protocol !== 'https:' || !url.hostname.endsWith('.fal.media') || url.username || url.password) {
-            throw new Flux31ImageError('Fal returned an unexpected image host.', taskId);
-          }
-          const bytes = await readProviderImage(url.href, MAX_IMAGE_BYTES, { falAsset: true, signal: req.signal });
+      if (!submission.ok || !pollUrl) throw new Flux31ImageError('BFL did not confirm a verifiable polling URL.', taskId);
+      if (!exactPrice || exactPrice > listPrice(req.imageQuality, req.imageResolution)) {
+        throw new Flux31ImageError('BFL did not return a billable rate within the authorized estimate.', taskId);
+      }
+
+      while (!signal.aborted) {
+        const response = await bflFetch(pollUrl.href, key, signal).catch(() => null);
+        if (!response || response.status === 429 || response.status >= 500) {
+          const retryAfter = Number(response?.headers.get('retry-after'));
+          await delay(retryAfter > 0 ? Math.min(retryAfter * 1000, 8000) : 850, undefined, { signal });
+          continue;
+        }
+        const status = await response.json();
+        if (!response.ok || (status.id !== undefined && status.id !== taskId)) {
+          throw new Flux31ImageError(`Could not verify the BFL task (HTTP ${response.status}).`, taskId);
+        }
+        if (status.status === 'Ready') {
+          const asset = checkedBflUrl(status.result?.sample, 'delivery');
+          if (!asset) throw new Flux31ImageError('BFL returned an unexpected image host.', taskId);
+          const [bytes] = await Promise.all([
+            readProviderImage(asset.href, MAX_OUTPUT_BYTES, { bflAsset: true, signal }),
+            journal.save({ ...receipt, status: 'COMPLETED' }),
+          ]);
           const output = sharp(bytes, { failOn: 'error', limitInputPixels: 32_000_000 });
           const meta = await output.metadata();
-          if (meta.format !== body.output_format || !meta.width || !meta.height || (meta.pages ?? 1) > 1) {
-            throw new Flux31ImageError('Fal returned an unexpected image format.', taskId);
+          if (meta.format !== built.body.output_format || !meta.width || !meta.height || (meta.pages ?? 1) > 1) {
+            throw new Flux31ImageError('BFL returned an unexpected image format.', taskId);
           }
           if (req.background === 'opaque' && meta.hasAlpha && (await output.clone().stats()).channels.at(-1)?.min !== 255) {
-            throw new Flux31ImageError('Fal returned transparent pixels for an opaque request.', taskId);
+            throw new Flux31ImageError('BFL returned transparent pixels for an opaque request.', taskId);
           }
           await output.resize({ width: 32, height: 32, fit: 'inside' }).raw().toBuffer();
           return {
-            image: `data:image/${body.output_format};base64,${bytes.toString('base64')}`,
-            taskId, provider: 'fal',
-            usage: { modelId: FLUX31_IMAGE_MODEL, inputTokens: 0, outputTokens: 0, provider: 'fal', providerCostUsd },
+            image: `data:image/${built.body.output_format};base64,${bytes.toString('base64')}`,
+            taskId, provider: 'bfl',
+            usage: { modelId: FLUX31_IMAGE_MODEL, inputTokens: 0, outputTokens: 0, provider: 'bfl', providerCostUsd: exactPrice },
           };
         }
-        if (!statusResponse.ok || status.request_id !== taskId || !['IN_QUEUE', 'IN_PROGRESS'].includes(status.status)) {
-          throw new Flux31ImageError(`Could not verify queue status (HTTP ${statusResponse.status}). Check this task.`, taskId);
+        if (['Error', 'Failed', 'Request Moderated', 'Content Moderated'].includes(status.status)) {
+          await journal.save({ ...receipt, status: 'FAILED' });
+          throw new Flux31ImageError(`BFL task ended with status ${status.status}.`, taskId);
         }
-        await new Promise(resolve => setTimeout(resolve, 850));
+        if (!['Pending', 'Processing', 'Running', 'Generating', 'Reasoning', 'Queued', 'Task not found'].includes(status.status)) {
+          throw new Flux31ImageError('BFL returned an unexpected task status.', taskId);
+        }
+        await delay(350, undefined, { signal });
       }
-      throw new Flux31ImageError('The waiting period ended. The accepted task may still be running.', taskId);
+      throw new Flux31ImageError('The waiting period ended; check the accepted BFL task.', taskId);
     } catch (error) {
       if (error instanceof Flux31ImageError) throw error;
-      throw new Flux31ImageError('The fal task outcome could not be verified. Check the saved request before repeating.', taskId);
+      throw new Flux31ImageError('The BFL task outcome could not be verified. Check the saved request before repeating.', taskId);
     }
   },
 };

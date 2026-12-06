@@ -156,6 +156,7 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
         settlement: perGeneration ? undefined : 'Final credits use provider-metered seconds; the target is an estimate.',
       });
     }
+    if (r.model === 'z-image-turbo') return unresolved(r, 'unsupported', 'Z-Image Turbo was retired. Select FLUX 3.1 Image for Fast generation.');
     const model = normalizeImageModelId(r.model);
     if (!model) return unresolved(r, 'unsupported', 'Unknown image model; Auto fallback is not a quotation.');
     if (r.video_reference_count || r.audio_reference_count || r.operation === 'extend') return unresolved(r, 'unsupported', 'Image estimate requires image inputs only.');

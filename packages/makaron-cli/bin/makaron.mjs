@@ -2096,7 +2096,7 @@ Options:
   --ref <file|url>          Additional reference image. Repeatable; model-specific limit (Nano Banana 2.1: 14 total inputs).
   --image-request-id <uuid> Stable generation ID for Kling Image 4.0 or FLUX 3.1 Image.
   --bounding-boxes <path>   FLUX 3.1 Image layout as a JSON file (or - for stdin).
-  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, z-image-turbo, or flux-3.1-image. Legacy qwen maps to qwen-spicy.
+  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. Legacy qwen maps to qwen-spicy.
   --skill <id>              enhance, creative, wild, or captions.
   --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. Z-Image Turbo supports 1K. Auto remains Flare-first.
   --nsfw                  Route NSFW directly to Qwen Spicy.
@@ -2135,8 +2135,6 @@ Notes:
   and fails instead of returning an opaque fallback.
 
 Examples:
-  makaron edit --image-model z-image-turbo --out poster.webp "a screen-print illustration of an alpine railway"
-  makaron edit --image poster.webp --image-model z-image-turbo --out variant.webp "redraw the poster in a two-color print style"
   makaron edit --image portrait.jpg --image-model qwen-spicy --out result.jpg "cinematic warm light"
   makaron edit --image product.jpg --ref style.png --aspect 1:1 "use this visual style"
   makaron edit --image-model gpt-image-2.6-flare --background transparent --out sticker.png "a magenta star sticker"
@@ -3426,9 +3424,9 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     editArgs.midjourney = mjArgs;
   }
   editArgs.editPrompt = promptParts.join(' ');
-  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|z-image-turbo|flux-3.1-image] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
-  if (editArgs.model === 'z-image-turbo' && Number(Boolean(editSourceFile)) + editReferenceFiles.length > 1) {
-    console.error('Z-Image Turbo accepts one total input. Pass one --image or one --ref.');
+  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
+  if (editArgs.model === 'z-image-turbo') {
+    console.error('Z-Image Turbo was retired. Select --image-model flux-3.1-image for Fast generation.');
     process.exit(1);
   }
   if (editArgs.flux31BoundingBoxes && editArgs.model !== 'flux-3.1-image') {

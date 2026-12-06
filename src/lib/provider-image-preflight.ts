@@ -22,6 +22,7 @@ export function isPublicImageAddress(address: string): boolean {
 export async function readProviderImage(source: string, limit: number, options?: {
   signal?: AbortSignal;
   falAsset?: boolean;
+  bflAsset?: boolean;
   evolinkAsset?: boolean;
   muleAsset?: boolean;
   xaiAsset?: boolean;
@@ -47,6 +48,7 @@ export async function readProviderImage(source: string, limit: number, options?:
     // Fixed, server-owned hosts can be routed through fake-IP VPNs during local
     // development. Redirected imports must validate their actual destination.
     const managedStorageHost = !options?.externalImport && (host === 'cdn.makaron.app'
+      || (options?.bflAsset === true && /^delivery\.[a-z0-9-]+\.bfl\.ai$/.test(host))
       || (options?.falAsset === true && (host === 'fal.media' || host.endsWith('.fal.media')))
       || (options?.evolinkAsset === true && host === 'files.evolink.ai')
       || (options?.muleAsset === true && host === 'mule-router-assets.muleusercontent.com')

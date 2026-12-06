@@ -1,4 +1,7 @@
 const zh = {
+  "changelog.flux31Image.title": "FLUX 3.1 图片极速生成与编辑",
+  "changelog.flux31Image.item1": "在图片模型选择器选 FLUX 3.1 Image，即可快速生成 1K 图片，也能用参考图编辑。",
+  "changelog.flux31Image.item2": "可以快速做变体，也可以框选区域精准编辑。Z-Image Turbo 已下线。",
   "changelog.zImageTurbo.title": "Z-Image Turbo 极速生图",
   "changelog.zImageTurbo.item1": "在图片模型选择器中选择 Z-Image Turbo，即可快速生成 1K 图片。",
   "changelog.zImageTurbo.item2": "也可以上传一张参考图重新绘制，默认输出 WebP。",
@@ -886,7 +889,8 @@ const zh = {
   'model.zImageTurbo.desc': '极速 1K 文生图与单图重绘',
   'model.zImageTurbo.badge': '极速',
   'model.flux31Image.name': 'FLUX 3.1 Image',
-  'model.flux31Image.desc': '1K–4K 生成和参考图编辑，支持按框定位物体',
+  'model.flux31Image.desc': '快速生成 1K 图片，支持参考图与框选编辑',
+  'model.flux31Image.badge': '极速',
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K–8K 图片与参考编辑，最多 10 张输入图',
   'model.seedream55.name': 'Seedream 5.5',

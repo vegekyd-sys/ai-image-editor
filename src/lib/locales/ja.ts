@@ -1,6 +1,9 @@
 import type { TranslationDictionary } from './index';
 
 const ja = {
+  "changelog.flux31Image.title": "FLUX 3.1 で画像生成・編集を高速化",
+  "changelog.flux31Image.item1": "モデル選択で FLUX 3.1 Image を選ぶと、1K 画像の生成や参照画像の編集をすばやく行えます。",
+  "changelog.flux31Image.item2": "バリエーション作成や、範囲を指定した編集に使えます。Z-Image Turbo の提供は終了しました。",
   "changelog.zImageTurbo.title": "Z-Image Turbo の高速画像生成",
   "changelog.zImageTurbo.item1": "画像モデル選択欄で Z-Image Turbo を選ぶと、1K の画像をすばやく生成できます。",
   "changelog.zImageTurbo.item2": "参照画像を1枚アップロードして描き直すこともでき、既定の出力形式は WebP です。",
@@ -1116,7 +1119,8 @@ const ja = {
   'model.zImageTurbo.desc': '高速 1K テキスト画像生成・1 枚の画像から描き直し',
   'model.zImageTurbo.badge': '最速',
   'model.flux31Image.name': 'FLUX 3.1 Image',
-  'model.flux31Image.desc': '1K〜4K の画像生成と参照編集。範囲指定でオブジェクトを配置',
+  'model.flux31Image.desc': '高速な 1K 画像生成と参照画像・範囲指定による編集',
+  'model.flux31Image.badge': '高速',
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K〜8K の画像生成・参照編集、入力は最大 10 枚',
   'model.seedream55.name': 'Seedream 5.5',

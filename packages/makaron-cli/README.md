@@ -423,14 +423,15 @@ npx makaron-cli edit --image photo.jpg --out result.jpg "make it dramatic"
 npx makaron-cli edit --image-model gpt-image-2.6-flare --background transparent --out sticker.png "a magenta star sticker"
 ```
 
-Select `z-image-turbo` for fast text-to-image or guided redraw. It returns one 1K image, WebP by default, with PNG/JPEG available through `--output-format`. For a redraw, pass one `--image` or one `--ref`. Redraw follows the source aspect ratio when the 1K canvas has a short edge of at least 512 pixels. For very wide or tall inputs, pass a supported aspect such as 16:9 or 9:16. For a current estimate, run `makaron price image --model z-image-turbo --resolution 1K --operation generate`.
+Use `flux-3.1-image` for fast text-to-image and reference-image editing. Fast, 1K and JPEG are the defaults. Up to ten input images including the base. Choose `--quality high`, `--image-resolution 2K|4K` or `--output-format png` when the task needs them. For a local edit, use `--bounding-boxes` with 0–1 coordinates and refer to the box label in the prompt. Keep the CLI image request ID if an accepted task fails to return.
 
 ```bash
-npx makaron-cli edit --image-model z-image-turbo --out poster.webp "a screen-print illustration of an alpine railway"
-npx makaron-cli edit --image poster.webp --image-model z-image-turbo --out variant.webp "redraw the poster in a two-color print style"
+npx makaron-cli edit --image-model flux-3.1-image --out poster.jpg "a navy and cream alpine railway poster"
+npx makaron-cli edit --image-model flux-3.1-image --image poster.jpg --out variant.jpg "change the sky to pale pink"
+npx makaron-cli price image --model flux-3.1-image --resolution 1K --operation edit --image-count 1
 ```
 
-Options: `--image`, `--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|gpt-image-2.6-flare|gpt-image-2.6-sunburst|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0`, `--ref <file>` (model-specific limit), `--aspect <ratio>`, `--background auto|opaque|transparent`, `--out <path>`. Nano Banana 2.1 (`gemini-2.1`) supports up to 14 total input images and `--image-resolution 1K|2K|4K` (default 1K); it uses OpenRouter and does not retry or switch models automatically. Qwen Spicy supports 0–3 input images; legacy `qwen` requests map to it. Pony and WAI are retired. Transparent output defaults to GPT Image 2.6 Flare; an explicitly selected GPT Image 2.6 variant is retained. Output is returned only when the provider supplies real alpha.
+Options: `--image`, `--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|gpt-image-2.6-flare|gpt-image-2.6-sunburst|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image`, `--ref <file>` (model-specific limit), `--aspect <ratio>`, `--background auto|opaque|transparent`, `--out <path>`. Nano Banana 2.1 (`gemini-2.1`) supports up to 14 total input images and `--image-resolution 1K|2K|4K` (default 1K); it uses OpenRouter and does not retry or switch models automatically. Qwen Spicy supports 0–3 input images; legacy `qwen` requests map to it. Pony and WAI are retired. Transparent output defaults to GPT Image 2.6 Flare; an explicitly selected GPT Image 2.6 variant is retained. Output is returned only when the provider supplies real alpha.
 
 Midjourney V8.2 (`mj-v8.2`) accepts natural-language briefs and prepares the English prompt automatically. Fast returns up to 4 images, Draft up to 24 smaller drafts, and HD regenerates up to 4 higher-resolution images. Every returned image is saved; `--out scene.png` produces `scene-1.png`, `scene-2.png`, etc. A single result keeps the requested filename. Provider filtering can reduce the batch size.
 
@@ -806,7 +807,7 @@ are different from Makaron credits. Native 4K uses EvoLink, never Eco enhancemen
 
 Kling Image 4.0 (`--image-model kling-image-4.0`) generates or edits one native PNG at `--image-resolution 2K|4K|8K` (default 2K) on fal. You can include up to 10 ordered reference images, counting the source image. The CLI uploads local files automatically. Each input must be at most 30 MiB, at least 300 pixels on both sides, with an aspect ratio from 0.4 to 2.5. Refer to them as `@Image1`, `@Image2`. Keep the image request UUID printed by the CLI. If the response is uncertain, pass the same UUID with `--image-request-id <uuid>` to check the existing receipt without a second submission or charge. Hosted MCP requires `imageRequestId`. Pick a model with native transparency for cutouts. Kling Image 4.0 uses prompt-guided edits, so areas outside the requested edit can change.
 
-FLUX 3.1 Image (`--image-model flux-3.1-image`) supports 1K, 2K and 4K JPEG/PNG and up to ten ordered edit inputs. Use `--quality low` for Fast, or `--quality high` for the default Quality tier. Pass `--bounding-boxes <json-file>` to place an object using `description` and normalized `box` edges (`x_min`, `y_min`, `x_max`, `y_max`). For a move, use `source_image_index` (zero-based), `source_box` and `target_box`. Omit `target_box` to remove the object. Keep the printed request ID for recovery.
+FLUX 3.1 Image (`--image-model flux-3.1-image`) supports 1K, 2K and 4K JPEG/PNG and up to ten ordered edit inputs. Fast is the default. Use `--quality high` for Quality. Pass `--bounding-boxes <json-file>` to place an object using `description` and normalized `box` edges (`x_min`, `y_min`, `x_max`, `y_max`). For a move, use `source_image_index` (zero-based), `source_box` and `target_box`. Omit `target_box` to remove the object. Keep the printed request ID for recovery.
 
 
 

@@ -1,7 +1,6 @@
 import { flux31BoundingBoxesSchema } from '../lib/flux31-layout';
 import { Flux31ImageError, flux31Endpoint, type Flux31ImageReceipt } from '../lib/models/flux31-image';
 import { createImageSubmissionJournal } from '../lib/models/image-submission-journal';
-import { zImageTurboEndpoint } from '../lib/models/fal-z-image-turbo';
 import { imagePricingInput, type ImagePricingInput } from '../lib/billing/image-pricing-policy';
 import { createKlingImage4Journal } from '../lib/models/kling-image4-journal';
 import { isImageBase64 } from '../lib/models/image-data-url';
@@ -231,15 +230,14 @@ Generation timing varies; report actual completion. Unknown submissions are neve
         }
         // Leave headroom for the MCP envelope under the 4.5 MB hosted response limit.
         const originalModel = result.usedModel;
-        const publishOriginal = originalModel === 'kling-image-4.0' || originalModel === 'flux-3.1-image'
-          || (originalModel === 'seedream-5.5' && result.image.length > 4_000_000);
+        const publishOriginal = originalModel === 'kling-image-4.0'
+          || ((originalModel === 'flux-3.1-image' || originalModel === 'seedream-5.5') && result.image.length > 4_000_000);
         const originalUrl = publishOriginal && options?.publishImageOriginal && result.taskId
           ? await options.publishImageOriginal(result.image, result.taskId, originalModel)
           : undefined;
         await options?.onToolComplete?.('makaron_edit_image', result.usedModel, Date.now() - t0, result.usage, { imagePricing });
-        const receiptInfo = result.usedModel === 'z-image-turbo' && result.taskId
-          ? ` Provider: fal; provider model: ${zImageTurboEndpoint(imageInputCount)}; request: ${result.taskId}.`
-          : result.usedModel === 'flux-3.1-image' && result.taskId ? ` Provider: fal; provider model: ${flux31Endpoint(imageInputCount, plan.request.imageQuality)}; task: ${result.taskId}.`
+        const receiptInfo = result.usedModel === 'flux-3.1-image' && result.taskId
+          ? ` Provider: bfl; provider model: ${flux31Endpoint(plan.request.imageQuality)}; task: ${result.taskId}.`
           : result.usedModel === 'kling-image-4.0' && result.taskId ? ` Provider: fal; provider model: kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}; task: ${result.taskId}.` : result.usedModel === 'seedream-5.5' && result.taskId ? ` Provider: evolink; provider model: doubao-seedream-5.5; task: ${result.taskId}.` : '';
         const msg = (result.usedModel
           ? `${result.message} (model: ${result.usedModel})`

@@ -1,4 +1,3 @@
-import { zImageTurboEndpoint } from './models/fal-z-image-turbo';
 import { flux31BoundingBoxesSchema } from './flux31-layout';
 import { Flux31ImageError, flux31Endpoint, type Flux31ImageReceipt } from './models/flux31-image';
 import { createImageSubmissionJournal } from './models/image-submission-journal';
@@ -1646,15 +1645,6 @@ function createGenerateImageTool(
           },
         };
         if (billingModel === 'kling-image-4.0' && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };
-        if (billingModel === 'z-image-turbo' && !skillResult.success) return {
-          success: false, terminal: true, message: skillResult.message,
-          userMessage: {
-            zh: 'Z-Image Turbo 这次未能交付图片。',
-            'zh-Hant': 'Z-Image Turbo 這次未能交付圖片。',
-            en: 'Z-Image Turbo could not deliver an image for this request.',
-            ja: '今回は Z-Image Turbo の画像を取得できませんでした。',
-          },
-        };
         // Reuse the existing terminal-tool contract: the model must not start
         // another paid workflow after the bounded character attempt fails.
         // This is a result for this input, not a project/NSFW state mutation.
@@ -1704,9 +1694,8 @@ function createGenerateImageTool(
           prompt: mjGeneration?.prompt || editPrompt,
           model: skillResult.usedModel || billingModel,
           provider: skillResult.provider,
-          ...(billingModel === 'z-image-turbo' ? { providerModel: zImageTurboEndpoint(imageInputCount) } : {}),
           ...(billingModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
-          ...(billingModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imageInputCount, imagePlan.request.imageQuality) } : {}),
+          ...(billingModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imagePlan.request.imageQuality) } : {}),
           ...(billingModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),
           imageResolution: imagePlan.request.imageResolution ?? (billingModel === 'kling-image-4.0' ? '2K' : billingModel === 'flux-3.1-image' ? '1K' : undefined),
           aspectRatio: imagePlan.request.aspectRatio,
@@ -1764,9 +1753,8 @@ function createGenerateImageTool(
           ...(imageUrl?.startsWith('http') ? { imageUrl } : {}),
           provider: skillResult.provider,
           usedModel: skillResult.usedModel,
-          ...(skillResult.usedModel === 'z-image-turbo' ? { providerModel: zImageTurboEndpoint(imageInputCount) } : {}),
           ...(skillResult.usedModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
-          ...(skillResult.usedModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imageInputCount, imagePlan.request.imageQuality) } : {}),
+          ...(skillResult.usedModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imagePlan.request.imageQuality) } : {}),
           ...(skillResult.usedModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),
           contentBlocked: skillResult.contentBlocked,
         };

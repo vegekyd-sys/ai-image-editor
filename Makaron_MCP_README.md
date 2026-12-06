@@ -31,7 +31,7 @@ AI 图片编辑/生成。支持 4 种 skill 模板。
 | `aspectRatio` | string | | 目标比例，如 `"4:5"` |
 | `background` | string | | `auto` / `opaque` / `transparent`；透明输出严格走 GPT Image 2，provider 未返回真实 PNG/WebP alpha 时失败，不降级为不透明图片 |
 
-FLUX 3.1 Image 用 `model: "flux-3.1-image"` 指定。支持 1K、2K、4K 的 JPEG/PNG 与最多 10 张 HTTPS 参考原图。设 `imageQuality: "low"` 选择 Fast，省略或设为 `high` 选择 Quality。可选 `flux31BoundingBoxes` 用 0–1 的坐标指定物体位置或编辑对象。请为每次生成提供稳定的 `imageRequestId` UUID。
+FLUX 3.1 Image 用 `model: "flux-3.1-image"` 指定。支持 1K、2K、4K 的 JPEG/PNG 与最多 10 张 HTTPS 参考原图。省略 `imageQuality` 或设为 `low` 即走 BFL 原厂 Fast，`high` 选择 Quality。可选 `flux31BoundingBoxes` 用 0–1 的坐标指定物体位置或编辑对象。请为每次生成提供稳定的 `imageRequestId` UUID。
 
 **Skill 说明：**
 - `enhance` — 专业增强（电影感光影、色彩分级、景深）

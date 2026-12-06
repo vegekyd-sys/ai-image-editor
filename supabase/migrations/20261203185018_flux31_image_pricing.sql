@@ -1,4 +1,4 @@
--- Fal returns billable units per task. The adapter supplies the supplier USD cost.
+-- Black Forest Labs returns the exact billed credits with each accepted task.
 -- Keep an administrator's existing price or disabled state on repeated application.
 BEGIN;
 
