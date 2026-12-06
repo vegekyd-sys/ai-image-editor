@@ -2098,11 +2098,11 @@ Options:
   --bounding-boxes <path>   FLUX 3.1 Image layout as a JSON file (or - for stdin).
   --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. Legacy qwen maps to qwen-spicy.
   --skill <id>              enhance, creative, wild, or captions.
-  --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. Z-Image Turbo supports 1K. Auto remains Flare-first.
+  --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. FLUX 3.1 Image defaults to 1K. Auto remains Flare-first.
   --nsfw                  Route NSFW directly to Qwen Spicy.
   --aspect <ratio>          Output aspect ratio, for example 1:1, 16:9, or 9:16.
   --background <mode>       auto, opaque, or transparent.
-  --quality <tier>          GPT Image 2.6: auto, low, medium, high (default low). FLUX 3.1: low = Fast, high or omitted = Quality.
+  --quality <tier>          GPT Image 2.6: auto, low, medium, high (default low). FLUX 3.1: low or omitted = Fast, high = Quality.
   --image-reasoning <tier>  low, medium, high (2.6; default high).
   --output-format <format> png, jpeg, webp, gif, svg (2.6 defaults to JPEG for opaque images, PNG with transparency).
   --frame-count <n>         GIF frames 2-16, default 9; 960px frames up to 9, 816px for 10-12, 720px for 13-16.
@@ -2120,9 +2120,9 @@ Options:
   --help, -h                Show this help.
 
 Notes:
-  Z-Image Turbo supports fast 1K text-to-image and single-image redraw. Pass one
-  --image or one --ref for redraw. The short edge must be at least 512 pixels
-  on the 1K canvas. Default WebP. PNG and JPEG are also available.
+  FLUX 3.1 Image supports fast text-to-image and reference editing with up to ten
+  input images. Default 1K JPEG. For a region edit, pass --bounding-boxes and
+  refer to the object's label in your prompt.
   GPT Image 2.6 defaults to low rendering quality + high reasoning.
   New GIF art and animated memes: use makaron chat with GPT Image 2.6 Flare.
   animated-gif is for existing-frame assembly or explicit timing/export controls.
@@ -2135,6 +2135,7 @@ Notes:
   and fails instead of returning an opaque fallback.
 
 Examples:
+  makaron edit --image-model flux-3.1-image --out poster.jpg "a ceramic studio poster"
   makaron edit --image portrait.jpg --image-model qwen-spicy --out result.jpg "cinematic warm light"
   makaron edit --image product.jpg --ref style.png --aspect 1:1 "use this visual style"
   makaron edit --image-model gpt-image-2.6-flare --background transparent --out sticker.png "a magenta star sticker"
