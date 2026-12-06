@@ -1,6 +1,5 @@
 import type { GenerateImageRequest, ImageBackground, ModelId } from './models/types';
 
-export const Z_IMAGE_TURBO_DEFAULT_FORMAT = 'webp';
 
 export type ActiveImageModelId = Exclude<ModelId, 'openai' | 'qwen' | 'pony' | 'wai' | 'gpt-image-2.5-flare' | 'gpt-image-2.5-sunburst'>;
 export type ImageAspectRatioCapability =
@@ -92,11 +91,12 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
     promptMode: 'context', provider: 'evolink',
     notes: 'Explicit candidate only; never Auto. EvoLink doubao-seedream-5.5 for text-to-image and editing; up to 10 ordered HTTPS inputs including the base. PNG (default) or JPEG, native transparent PNG; no quality/reasoning/GIF/SVG controls. 1K/1.5K/2K/3K, default 1K. Request 3K explicitly; use an explicit aspect ratio for 3K edits that must preserve a non-square canvas. Auto at 3K is 2880×2880; 16:9 is 3840×2160. One paid submission only; save the accepted receipt and query the same task on failure/timeout. No provider/model fallback. Output resolution and each input image affect the Makaron credit estimate. prompt_priority=standard only.',
   },
-  'z-image-turbo': {
-    id: 'z-image-turbo', label: 'Z-Image Turbo', maxInputImages: 1,
-    aspectRatio: { kind: 'enum', values: STANDARD_RATIOS.filter(ratio => ratio !== '21:9') }, resolutions: ['1K'],
-    supportsTransparency: false, supportsNsfw: false, promptMode: 'context', provider: 'fal',
-    notes: 'Select explicitly for fast 1K text-to-image or image-to-image. Pass media_index for one base image, or one reference if there is no base. Omit all image inputs for new generation. 1K long edge. Square by default for text; image-to-image uses the source ratio by default when the short edge fits the 512px minimum. WebP by default. PNG and JPEG are also available. Image-to-image is a guided redraw, without mask or pixel-exact preservation. No alpha, GIF, SVG, or GPT quality/reasoning controls. Both modes use one synchronous fal request with safety checking. Incompatible requests fail before generation; no automatic retry or fallback.',
+  'flux-3.1-image': {
+    id: 'flux-3.1-image', label: 'FLUX 3.1 Image', maxInputImages: 10,
+    aspectRatio: { kind: 'enum', values: [...STANDARD_RATIOS, '2:1', '1:2', '7:5', '5:7'] },
+    resolutions: ['1K', '2K', '4K'], supportsTransparency: false, supportsNsfw: false,
+    promptMode: 'context', provider: 'bfl',
+    notes: 'Explicit Black Forest Labs route for text-to-image and reference editing. Fast and 1K JPEG are the defaults. Choose imageQuality=high for Quality, or request 2K/4K and PNG explicitly. Up to ten ordered HTTPS inputs (each at least 256×256) and 32 normalized placement or edit boxes. Use <label> in the prompt. Makaron exposes bounding boxes; alpha and masks are unavailable. One authenticated request claim before submission, no provider fallback. Check an accepted task before repeating.',
   },
   'wan2.7-image': {
     id: 'wan2.7-image', label: 'Wan 2.7 Image', maxInputImages: 9,
@@ -128,7 +128,7 @@ export function listImageModelCapabilities(): ImageModelCapability[] {
 /** Preserve the existing transparent-output override, including selected Sunburst. */
 export function resolveImageModel(model?: string, background?: ImageBackground): ActiveImageModelId | undefined {
   const id = normalizeImageModelId(model);
-  return background === 'transparent' && id !== 'kling-image-4.0' && id !== 'z-image-turbo' && (!id || !getImageModelCapability(id).supportsTransparency)
+  return background === 'transparent' && id !== 'kling-image-4.0' && id !== 'flux-3.1-image' && (!id || !getImageModelCapability(id).supportsTransparency)
     ? DEFAULT_IMAGE_MODEL : id;
 }
 
@@ -142,12 +142,14 @@ export function getImageRequestConflicts(req: GenerateImageRequest, capability: 
   const conflicts: string[] = [];
   const format = req.outputFormat ?? 'png';
   const is26 = capability.id.startsWith('gpt-image-2.6-');
-  const acceptsRasterFormat = (capability.id === 'seedream-5.5' && ['png', 'jpeg'].includes(format))
-    || (capability.id === 'kling-image-4.0' && format === 'png')
-    || (capability.id === 'z-image-turbo' && ['png', 'jpeg', 'webp'].includes(format));
-  if (!is26 && ((req.outputFormat && !acceptsRasterFormat) || req.imageQuality || req.imageReasoningEffort
+  const isFlux31 = capability.id === 'flux-3.1-image';
+  const acceptsFlux31Quality = isFlux31 && (req.imageQuality === 'low' || req.imageQuality === 'high');
+  const acceptsRasterFormat = (['seedream-5.5', 'flux-3.1-image'].includes(capability.id) && ['png', 'jpeg'].includes(format))
+    || (capability.id === 'kling-image-4.0' && format === 'png');
+  if (!is26 && ((req.outputFormat && !acceptsRasterFormat) || (req.imageQuality && !acceptsFlux31Quality) || req.imageReasoningEffort
     || req.frameCount !== undefined || req.frameDurationMs !== undefined || req.gifFrameSize !== undefined)) {
-    conflicts.push(capability.id === 'z-image-turbo' ? 'Z-Image Turbo accepts JPEG, PNG or WebP without quality, reasoning or frame controls' : 'explicit image format/quality/reasoning controls require GPT Image 2.6');
+    if (isFlux31) conflicts.push('FLUX 3.1 Image accepts JPEG or PNG and imageQuality low (Fast) or high (Quality), without reasoning or frame controls');
+    else conflicts.push('explicit image format/quality/reasoning controls require GPT Image 2.6');
   }
   if (!['png', 'jpeg', 'webp', 'gif', 'svg'].includes(format)) conflicts.push('unsupported outputFormat');
   if (format === 'svg' && (req.image || req.references?.length)) conflicts.push('SVG supports text-to-image only; omit source and references');
@@ -159,6 +161,7 @@ export function getImageRequestConflicts(req: GenerateImageRequest, capability: 
   if (req.frameCount !== undefined && (!Number.isInteger(req.frameCount) || req.frameCount < 2 || req.frameCount > 16)) conflicts.push('frameCount must be an integer 2–16');
   if (req.frameDurationMs !== undefined && (!Number.isInteger(req.frameDurationMs) || req.frameDurationMs < 20 || req.frameDurationMs > 2000 || req.frameDurationMs % 10 !== 0)) conflicts.push('frameDurationMs must be 20–2000 in steps of 10');
   const count = (req.image ? 1 : 0) + (req.references?.length ?? 0);
+  if (req.flux31BoundingBoxes && capability.id !== 'flux-3.1-image') conflicts.push('flux31BoundingBoxes require explicit FLUX 3.1 Image');
   if (capability.id === 'mj-v8.2') {
     if (req.image) conflicts.push('precise source-image editing is not supported; omit the source only for a new generation');
     if ((req.midjourney?.quality === 'hd' || req.imageResolution === '2K') && req.aspectRatio && req.aspectRatio !== 'auto') {
@@ -235,14 +238,12 @@ export function prepareImageModelRequest(req: GenerateImageRequest, model: Activ
 
 /** Prefer delivering an image. Capabilities guide tradeoffs instead of blocking users. */
 export function planImageGeneration(req: GenerateImageRequest): ImageGenerationPlan {
+  if (req.model === 'z-image-turbo') throw new ImageCapabilityError(undefined, ['Z-Image Turbo was retired. Select FLUX 3.1 Image for Fast generation'], ['flux-3.1-image']);
   const normalized = normalizeImageModelId(req.model);
-  if (normalized === 'z-image-turbo') {
-    validateImageModelRequest(req, normalized);
-    return { model: normalized, request: { ...req, model: normalized, imageResolution: '1K', outputFormat: req.outputFormat ?? Z_IMAGE_TURBO_DEFAULT_FORMAT }, adjustments: [] };
-  }
-  if (normalized === 'kling-image-4.0') {
-    validateImageModelRequest(req, normalized);
-    return { model: normalized, request: { ...req, model: normalized }, adjustments: [] };
+  if (normalized === 'kling-image-4.0' || normalized === 'flux-3.1-image' || req.flux31BoundingBoxes) {
+    const model = normalized ?? DEFAULT_IMAGE_MODEL;
+    validateImageModelRequest(req, model);
+    return { model, request: { ...req, model }, adjustments: [] };
   }
   if (req.outputFormat || req.imageQuality || req.imageReasoningEffort || req.frameCount !== undefined || req.frameDurationMs !== undefined || req.gifFrameSize !== undefined) {
     const selected = resolveImageModel(req.model, req.background) ?? DEFAULT_IMAGE_MODEL;

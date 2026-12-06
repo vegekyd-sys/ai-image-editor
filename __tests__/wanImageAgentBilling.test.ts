@@ -12,6 +12,8 @@ import { normalizeGenerateImageMediaIndex } from '@/lib/generate-image-input';
 import { fixedImageBillingSku, imageAdmissionCredits } from '@/lib/billing/image-pricing';
 import { imagePricingInput } from '@/lib/billing/image-pricing-policy';
 import { normalizeImageModelId } from '@/lib/image-model-capabilities';
+import { flux31BoundingBoxesSchema } from '@/lib/flux31-layout';
+import { Flux31ImageError, flux31Endpoint } from '@/lib/models/flux31-image';
 
 const { getToolPrice, getTokenRate } = vi.hoisted(() => ({ getToolPrice: vi.fn(), getTokenRate: vi.fn() }));
 vi.mock('@/lib/billing/pricing', async original => ({ ...await original<typeof import('@/lib/billing/pricing')>(), getToolPrice }));
@@ -38,6 +40,8 @@ function setup(provider = 'azure') {
   const ctx = { supabase: {} as unknown, preferredModel: 'wan2.7-image' as ModelId | undefined, userId: 'test-user', projectId: 'test-project', currentImage: '', referenceImages: [] as string[], snapshotImages: [] as string[], generatedImages: [] as string[], lastUsedModel: undefined, isNsfw: false };
   const context = vm.createContext({
     tool: (definition: unknown) => definition, z, RETAKE_MODELS, DEFAULT_RETAKE_MODEL, IMAGE_MODEL_IDS, isFalGptImage, resolveImageModel, resolveModelChain, imageAdmissionCredits, imagePricingInput, fixedImageBillingSku, normalizeImageModelId,
+    flux31BoundingBoxesSchema, Flux31ImageError, flux31Endpoint,
+    createImageSubmissionJournal: () => ({ claim: async () => {}, save: async () => {} }),
     createKlingImage4Journal: () => ({ beforeKlingImage4Submit: async () => {}, onKlingImage4Receipt: async () => {} }),
     generateImageToolPrompt: '', normalizeGenerateImageMediaIndex, formatImageCapabilitiesForAgent, ImageCapabilityError, planImageGeneration,
     validateImageIndex: (images: string[], index: number) => images[index - 1] ? { idx: index - 1 } : { error: 'Invalid media index' }, getToolPrice, isBillingEnabled,

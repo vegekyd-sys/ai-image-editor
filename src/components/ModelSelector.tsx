@@ -470,7 +470,7 @@ export default function ModelSelector({
   onOpenChange,
   variant = 'icon',
 }: ModelSelectorProps) {
-  const preferredModel = storedPreferredModel === 'auto' ? 'auto' : resolveImageModel(storedPreferredModel)!;
+  const preferredModel = resolveImageModel(storedPreferredModel) ?? 'auto';
   const { locale, t } = useLocale();
   const popoverId = useId();
   const popoverTitleId = `${popoverId}-title`;

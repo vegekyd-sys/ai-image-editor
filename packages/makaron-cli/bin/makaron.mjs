@@ -2094,14 +2094,15 @@ Usage:
 Options:
   --image <file|url>        Base image to edit. Omit for text-to-image.
   --ref <file|url>          Additional reference image. Repeatable; model-specific limit (Nano Banana 2.1: 14 total inputs).
-  --image-request-id <uuid> Stable Kling Image 4.0 generation ID; reuse to inspect a repeated attempt.
-  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or z-image-turbo. Legacy qwen maps to qwen-spicy.
+  --image-request-id <uuid> Stable generation ID for Kling Image 4.0 or FLUX 3.1 Image.
+  --bounding-boxes <path>   FLUX 3.1 Image layout as a JSON file (or - for stdin).
+  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. Legacy qwen maps to qwen-spicy.
   --skill <id>              enhance, creative, wild, or captions.
-  --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. Z-Image Turbo supports 1K. Auto remains Flare-first.
+  --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. FLUX 3.1 Image defaults to 1K. Auto remains Flare-first.
   --nsfw                  Route NSFW directly to Qwen Spicy.
   --aspect <ratio>          Output aspect ratio, for example 1:1, 16:9, or 9:16.
   --background <mode>       auto, opaque, or transparent.
-  --quality <tier>          auto, low, medium, high (2.6; default low).
+  --quality <tier>          GPT Image 2.6: auto, low, medium, high (default low). FLUX 3.1: low or omitted = Fast, high = Quality.
   --image-reasoning <tier>  low, medium, high (2.6; default high).
   --output-format <format> png, jpeg, webp, gif, svg (2.6 defaults to JPEG for opaque images, PNG with transparency).
   --frame-count <n>         GIF frames 2-16, default 9; 960px frames up to 9, 816px for 10-12, 720px for 13-16.
@@ -2119,9 +2120,9 @@ Options:
   --help, -h                Show this help.
 
 Notes:
-  Z-Image Turbo supports fast 1K text-to-image and single-image redraw. Pass one
-  --image or one --ref for redraw. The short edge must be at least 512 pixels
-  on the 1K canvas. Default WebP. PNG and JPEG are also available.
+  FLUX 3.1 Image supports fast text-to-image and reference editing with up to ten
+  input images. Default 1K JPEG. For a region edit, pass --bounding-boxes and
+  refer to the object's label in your prompt.
   GPT Image 2.6 defaults to low rendering quality + high reasoning.
   New GIF art and animated memes: use makaron chat with GPT Image 2.6 Flare.
   animated-gif is for existing-frame assembly or explicit timing/export controls.
@@ -2134,8 +2135,7 @@ Notes:
   and fails instead of returning an opaque fallback.
 
 Examples:
-  makaron edit --image-model z-image-turbo --out poster.webp "a screen-print illustration of an alpine railway"
-  makaron edit --image poster.webp --image-model z-image-turbo --out variant.webp "redraw the poster in a two-color print style"
+  makaron edit --image-model flux-3.1-image --out poster.jpg "a ceramic studio poster"
   makaron edit --image portrait.jpg --image-model qwen-spicy --out result.jpg "cinematic warm light"
   makaron edit --image product.jpg --ref style.png --aspect 1:1 "use this visual style"
   makaron edit --image-model gpt-image-2.6-flare --background transparent --out sticker.png "a magenta star sticker"
@@ -3346,6 +3346,15 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       editSourceFile = args[++i];
       editArgs.image = imageToArg(editSourceFile);
     }
+    else if (args[i] === '--bounding-boxes') {
+      const path = args[++i];
+      if (!path || path.startsWith('--')) { console.error('--bounding-boxes requires a JSON file or - for stdin.'); process.exit(1); }
+      try {
+        const boxes = readJsonInput(path);
+        if (!Array.isArray(boxes) || !boxes.length || boxes.length > 32) throw new Error('expected an array of 1–32 boxes');
+        editArgs.flux31BoundingBoxes = boxes;
+      } catch (error) { console.error(`Invalid --bounding-boxes: ${error.message}`); process.exit(1); }
+    }
     else if (args[i] === '--image-request-id' && args[i + 1]) editArgs.imageRequestId = args[++i];
     else if (args[i] === '--image-model' && args[i + 1]) editArgs.model = args[++i];
     else if (args[i] === '--model' && args[i + 1]) {
@@ -3416,16 +3425,20 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     editArgs.midjourney = mjArgs;
   }
   editArgs.editPrompt = promptParts.join(' ');
-  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|z-image-turbo] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
-  if (editArgs.model === 'z-image-turbo' && Number(Boolean(editSourceFile)) + editReferenceFiles.length > 1) {
-    console.error('Z-Image Turbo accepts one total input. Pass one --image or one --ref.');
+  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
+  if (editArgs.model === 'z-image-turbo') {
+    console.error('Z-Image Turbo was retired. Select --image-model flux-3.1-image for Fast generation.');
     process.exit(1);
   }
-  if (editArgs.model === 'kling-image-4.0') {
+  if (editArgs.flux31BoundingBoxes && editArgs.model !== 'flux-3.1-image') {
+    console.error('--bounding-boxes requires --image-model flux-3.1-image.');
+    process.exit(1);
+  }
+  if (['kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
     editArgs.imageRequestId ||= randomUUID();
     process.stderr.write(`Image request ID: ${editArgs.imageRequestId} (retain it; never repeat an uncertain paid submission with a new ID)\n`);
   }
-  if (['seedream-5.5', 'kling-image-4.0'].includes(editArgs.model)) {
+  if (['seedream-5.5', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
     const sources = [...(editSourceFile ? [editSourceFile] : []), ...editReferenceFiles];
     if (sources.length > 10) { console.error('This model accepts at most 10 inputs including the base.'); process.exit(1); }
     const localFiles = sources.filter(source => !isHttpUrl(source));

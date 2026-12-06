@@ -14,7 +14,8 @@ import { midjourneyBackend } from './midjourney';
 import { estimateKlingImage4Credits, klingImage4Backend } from './kling-image4';
 import { estimateSeedream55Credits, seedream55Backend } from './seedream55';
 import { wanImageBackend } from './wan-image';
-import { estimateZImageTurboCredits, falZImageTurboBackend } from './fal-z-image-turbo';
+
+import { flux31ImageBackend, estimateFlux31ImageCredits } from './flux31-image';
 
 interface ImageModelRegistration {
   backend: ModelBackend;
@@ -64,9 +65,9 @@ const models: Record<ActiveImageModelId, ImageModelRegistration> = {
     backend: seedream55Backend,
     pricing: { kind: 'estimated', billingId: 'seedream-5.5', estimate: estimateSeedream55Credits, billsInputImages: true, outputResolutionAffectsCredits: true },
   },
-  'z-image-turbo': {
-    backend: falZImageTurboBackend,
-    pricing: { kind: 'estimated', billingId: 'z-image-turbo', estimate: estimateZImageTurboCredits },
+  'flux-3.1-image': {
+    backend: flux31ImageBackend,
+    pricing: { kind: 'preflight_only', billingId: 'flux-3.1-image', estimate: estimateFlux31ImageCredits, outputResolutionAffectsCredits: true },
   },
   'kling-image-4.0': {
     backend: klingImage4Backend,

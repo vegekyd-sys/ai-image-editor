@@ -4,6 +4,9 @@ import type { TranslationDictionary } from './index';
 const zhHant = {
 
   ...zh,
+  "changelog.flux31Image.title": "FLUX 3.1 圖片極速生成與編輯",
+  "changelog.flux31Image.item1": "在圖片模型選擇器選擇 FLUX 3.1 Image，即可快速生成 1K 圖片，也支援參考圖編輯。",
+  "changelog.flux31Image.item2": "可以快速做變體，也可以框選區域精準編輯。Z-Image Turbo 已下線。",
   "changelog.zImageTurbo.title": "Z-Image Turbo 極速生圖",
   "changelog.zImageTurbo.item1": "在圖片模型選擇器中選擇 Z-Image Turbo，即可快速生成 1K 圖片。",
   "changelog.zImageTurbo.item2": "也可以上傳一張參考圖重新繪製，預設輸出 WebP。",
@@ -1113,6 +1116,9 @@ const zhHant = {
   'model.zImageTurbo.name': 'Z-Image Turbo',
   'model.zImageTurbo.desc': '極速 1K 文字生圖與單圖重繪',
   'model.zImageTurbo.badge': '極速',
+  'model.flux31Image.name': 'FLUX 3.1 Image',
+  'model.flux31Image.desc': '快速生成 1K 圖片，支援參考圖與框選編輯',
+  'model.flux31Image.badge': '極速',
   'model.klingImage4.name': 'Kling Image 4.0',
   'model.klingImage4.desc': '2K–8K 圖片與參考編輯，最多 10 張輸入圖',
   'model.seedream55.name': 'Seedream 5.5',
