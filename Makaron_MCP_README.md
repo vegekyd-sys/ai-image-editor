@@ -430,3 +430,7 @@ stdio 模式额外支持本地文件路径作为 image 输入，结果保存到 
 ### Seed Audio 1.5
 
 Narration, dialogue, speech-led mixes, sung lyrics and same-speaker audio translation default to Seed Audio 1.5. Pure effects use 1.0 and instrumental background music uses the existing Suno route. In chat, supply the spoken lines. The unversioned Seed Audio ID follows the requested audio kind when starting a new generation. For local stdio, set `MAKARON_API_KEY` to the account that owns the audio job. For hosted MCP use `makaron_create_audio` with `model: "evolink-seed-audio-1.5"` and `kind: "voiceover"`, `"dialogue"`, `"mixed"`, `"translation"` or `"music"` with `instrumental: false` for lyrics. Supply up to six ordered voices or one still and a target up to 360 seconds. The production master defaults to 48 kHz WAV. A stable `request_id` allows recovery with `makaron_get_audio_status`; include the same `project_id` when saving in a project.
+
+### HappyWan Standard
+
+Use `makaron_create_video` with `videoModel: "happywan"` and a stable `billingRequestId`. Supply whole-second durations from 2 to 45 for generation or forward extension. Edit follows the first source video's duration. Reference images, video and audio are passed as separate arrays. Use `generateAudio: false` for silent output. Call `makaron_get_video_status` with the returned task ID to retrieve the existing job.

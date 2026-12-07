@@ -59,7 +59,14 @@ export function seededMediaPrices(): MediaPrice[] {
   const [id, kind, model_id, resolution, operation, output_usd_per_second] = JSON.parse(`[${magi.slice(1, -1).replaceAll("'", '"')}]`)
   const magi2 = { id, kind, model_id, resolution, operation, output_usd_per_second, input_usd_per_second: 0, input_usd_per_image: 0,
     free_image_references: 0, markup: 2, unfiltered_multiplier: 1, is_active: true, updated_at: '2026-11-25T17:00:00Z' } satisfies MediaPrice
-  return [...existing, ...additions, ...kling4, magi2, ...upscale, ...suno, ...flash, ...native4k, { ...upscale[0], id: 'video:bytedance-video-upscale:720p:generate', resolution: '720p', output_usd_per_second: .0072 }, { ...existing.find(p => p.id === 'video:seedance-2.5:480p:generate')!, id: 'video:seedance-2.5-eco:480p:generate', model_id: 'seedance-2.5-eco' }]
+  const happyWanSql = readFileSync('supabase/migrations/20261207184030_happywan_standard_pricing.sql', 'utf8')
+  const happyWan = [...happyWanSql.matchAll(/\('(\d+p)', ([\d.]+)\)/g)].flatMap(([, resolution, rate]) =>
+    [...happyWanSql.matchAll(/\('(generate|edit|extend)'\)/g)].map(([, operation]): MediaPrice => ({
+      id: `video:happywan:${resolution}:${operation}`, kind: 'video', model_id: 'happywan', resolution, operation,
+      output_usd_per_second: Number(rate), input_usd_per_second: Number(rate), input_usd_per_image: 0,
+      free_image_references: 50, markup: 2, unfiltered_multiplier: 1, is_active: true, updated_at: '2026-12-07T18:40:30Z',
+    })))
+  return [...existing, ...additions, ...kling4, magi2, ...happyWan, ...upscale, ...suno, ...flash, ...native4k, { ...upscale[0], id: 'video:bytedance-video-upscale:720p:generate', resolution: '720p', output_usd_per_second: .0072 }, { ...existing.find(p => p.id === 'video:seedance-2.5:480p:generate')!, id: 'video:seedance-2.5-eco:480p:generate', model_id: 'seedance-2.5-eco' }]
 }
 
 export function seededTokenRates(): TokenRate[] {

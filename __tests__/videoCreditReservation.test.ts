@@ -19,7 +19,7 @@ describe('video credit reservation contract', () => {
     expect(snapshotRoute).not.toContain('requireCredits(userId, 50)')
     expect(animateRoute).not.toContain('requireCredits(user.id, 50)')
     expect(snapshotRoute.indexOf('reserveFixedCredits(userId, creditsRequired,'))
-      .toBeLessThan(snapshotRoute.indexOf('const skillResult = await createVideo'))
+      .toBeLessThan(snapshotRoute.indexOf('const skillResult = await submitVideo'))
     expect(animateRoute.indexOf('requireCredits(user.id, creditsRequired)'))
       .toBeLessThan(animateRoute.indexOf('const skillResult = await createVideo'))
     expect(agent.indexOf('requireCredits(ctx.userId, creditsRequired)'))
