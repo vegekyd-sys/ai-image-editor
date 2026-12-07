@@ -1,5 +1,5 @@
 import type { CreateVideoInput, CreateVideoResult } from './skills/create-video'
-import { HAPPYWAN_MODEL, HAPPYWAN_ENDPOINTS } from './happywan-contract'
+import { HAPPYWAN_MODEL } from './happywan-contract'
 import { resolveVideoProviderModel, validateVideoModelRequest } from './video-model-capabilities'
 import { VideoTaskLookupUnavailable } from './video-provider-error'
 
@@ -135,7 +135,7 @@ export async function createHappyWanVideo(input: CreateVideoInput): Promise<Crea
 
   try {
     const response = await fetch(`https://queue.fal.run/${request.endpoint}`, {
-      method: 'POST', headers: auth, body: JSON.stringify(request.payload), signal: AbortSignal.timeout(45_000),
+      method: 'POST', headers: { ...auth, 'x-app-fal-disable-fallback': 'true' }, body: JSON.stringify(request.payload), signal: AbortSignal.timeout(45_000),
     })
     if ([400, 401, 402, 403, 404, 413, 415, 422, 429].includes(response.status)) {
       return { success: false, retryable: false, errorCode: 'HAPPYWAN_REJECTED', message: `HappyWan rejected the submission (HTTP ${response.status}).` }
@@ -175,4 +175,3 @@ export async function getHappyWanVideoTask(taskId: string) {
   return { status: 'completed' as const, videoUrl: result.video.url as string }
 }
 
-export { HAPPYWAN_ENDPOINTS }
