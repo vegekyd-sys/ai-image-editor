@@ -1936,7 +1936,10 @@ function createGenerateAnimationTool(
         const isMagi2 = videoModel === 'magi-2';
         const isHappyWan = videoModel === 'happywan';
         const protectedSubmission = native4k || isMagi2 || isHappyWan;
-        const protectedVideoRequestKey = JSON.stringify({ story_prompt, model: videoModel, resolution: videoSelection.resolution, duration, aspect_ratio, media_refs, audio_refs, video_ref_url, video_ref_type, video_operation, extend_direction, generate_audio, image_workflow, content_filter, output_format, web_search, snapshots: ctx.snapshotImages });
+        const referencedHappyWanMedia = isHappyWan ? [...new Set(
+          Array.from(effectiveStoryPrompt.matchAll(/<<<(?:image|media)_(\d+)>>>/g), match => Number(match[1]))
+        )] : [];
+        const protectedVideoRequestKey = JSON.stringify({ story_prompt, model: videoModel, resolution: videoSelection.resolution, duration, aspect_ratio, media_refs, audio_refs, video_ref_url, video_ref_type, video_operation, extend_direction, generate_audio, image_workflow, content_filter, output_format, web_search, snapshots: isHappyWan ? referencedHappyWanMedia.map(index => imageUrls[index - 1]) : ctx.snapshotImages });
         if (protectedSubmission && protectedVideoReceipts.has(protectedVideoRequestKey)) return protectedVideoReceipts.get(protectedVideoRequestKey)!;
         if (native4k && !ctx.userId) return invalidRequest(videoModel, 'Native 4K requires an authenticated workspace for complete cost disclosure and billing.');
         const happyWanRun = ctx.agentRunId ?? ctx.execution?.runId;
@@ -2177,9 +2180,12 @@ function createGenerateAnimationTool(
             providerAutoVideoUrls = [];
           }
 
+          const providerImages = isHappyWan
+            ? imageUrls.slice(0, Math.max(0, ...scriptRefs)).map((url, index) => scriptRefs.includes(index + 1) ? url : '')
+            : imageUrls;
           const createVideoInput: Parameters<typeof createVideo>[0] = {
             script: effectiveStoryPrompt,
-            images: forceUpscale ? [] : imageUrls,
+            images: forceUpscale ? [] : providerImages,
             duration: effectiveDuration,
             aspectRatio: selectedAspectRatio,
             videoModel,

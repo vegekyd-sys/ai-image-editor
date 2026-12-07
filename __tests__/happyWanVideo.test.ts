@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { validateVideoScript } from '@/lib/video-harness'
 import { createHappyWanVideo, getHappyWanVideoTask, prepareHappyWanRequest } from '@/lib/fal-happywan'
 
 const image = 'https://example.com/subject.png'
@@ -8,6 +9,12 @@ const audio = 'https://example.com/motif.wav'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('HappyWan Standard contract', () => {
+  it('lets the Agent generate from text without selecting unrelated timeline images', () => {
+    const input = { model: 'happywan', prompt: 'A paper boat glides across a puddle.', imageCount: 1, imageUrls: [image] }
+    expect(validateVideoScript(input)).toBeNull()
+    expect(validateVideoScript({ ...input, imageRefs: [image] })).toMatch(/doesn't reference any media/i)
+  })
+
   it('uses one image as a subject reference and passes native audio independently', () => {
     const request = prepareHappyWanRequest({ script: 'Follow <<<media_1>>>.', images: [image], duration: 45, generateAudio: false })
     expect(request.endpoint).toBe('alibaba/happy-wan/reference-to-video')
