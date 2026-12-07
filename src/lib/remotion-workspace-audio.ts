@@ -10,6 +10,9 @@ type Source = { value: unknown; label?: string }
 type Bindings = Map<string, Source | undefined>
 type Frames = { start: number; end: number }
 
+const readOnlyArray: Source = { value: undefined }
+const callbackData: Source = { value: undefined }
+
 function property(source: Source | undefined, key: string): Source | undefined {
   const value = source?.value
   if (value instanceof Map) return value.get(key)
@@ -23,11 +26,18 @@ function keyName(key: t.Node, computed: boolean) {
   if (key.type === 'StringLiteral' || key.type === 'NumericLiteral') return String(key.value)
 }
 
+function isDataKey(key: string | undefined): key is string {
+  return key !== undefined && key !== '__proto__' && key !== 'constructor' && key !== 'prototype'
+}
+
 // Follow only static values. In particular never execute user code to discover a URL.
 function read(node: t.Node | null | undefined, env: Bindings): Source | undefined {
   if (!node) return
   switch (node.type) {
-    case 'Identifier': return env.get(node.name)
+    case 'Identifier': {
+      const source = env.get(node.name)
+      return source === readOnlyArray ? undefined : source
+    }
     case 'StringLiteral':
     case 'BooleanLiteral':
     case 'NumericLiteral': return { value: node.value }
@@ -72,8 +82,15 @@ function isFactory(node: t.Node, env: Bindings) {
     && node.property.type === 'Identifier' && node.property.name === 'createElement'
 }
 
+function isReactFragment(node: t.Node, env: Bindings) {
+  return node.type === 'MemberExpression' && !node.computed
+    && node.object.type === 'Identifier' && node.object.name === 'React' && !env.has('React')
+    && node.property.type === 'Identifier' && node.property.name === 'Fragment'
+}
+
 const factory = Symbol('React.createElement')
 const pureHelpers = new Set(['useCurrentFrame', 'useVideoConfig', 'interpolate', 'spring', 'random', 'staticFile'])
+const mathHelpers = new Set(['abs', 'ceil', 'floor', 'max', 'min', 'round', 'trunc'])
 
 function isFactoryCall(node: t.Node, env: Bindings) {
   return isFactory(node, env) || (node.type === 'Identifier' && env.get(node.name)?.value === factory)
@@ -118,7 +135,134 @@ export function renderedAudioSources(
   // helper cannot expand a small syntax tree into unbounded work.
   let budget = 12000
 
-  function declare(declaration: t.VariableDeclaration, env: Bindings) {
+  function isKnownArray(node: t.Node, env: Bindings): boolean {
+    if (node.type === 'Identifier' && env.get(node.name) === readOnlyArray) return true
+    const value = read(node, env)?.value
+    return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype && !Object.hasOwn(value, 'map')
+  }
+
+  // A verified map's value stays opaque. Only the fact that it returns an
+  // array is available to the effect check for subsequent visual children.
+  function readOnlyMap(node: t.CallExpression, env: Bindings): boolean {
+    const { callee, arguments: args } = node
+    if (callee.type !== 'MemberExpression' || callee.computed
+      || callee.property.type !== 'Identifier' || callee.property.name !== 'map'
+      || args.length !== 1) return false
+    const receiver = callee.object
+    const source = receiver.type === 'LogicalExpression' && (receiver.operator === '??' || receiver.operator === '||')
+      ? receiver.left : receiver
+    if (!isKnownArray(source, env) || !readOnlyExpression(receiver, env)) return false
+
+    const callback = args[0]
+    if ((callback.type !== 'ArrowFunctionExpression' && callback.type !== 'FunctionExpression')
+      || callback.async || (callback.type === 'FunctionExpression' && callback.generator)) return false
+    const scope = new Map(env)
+    const bindLocal = (pattern: t.Node) => {
+      const locals: Bindings = new Map()
+      if (!bind(pattern, undefined, locals)) return false
+      for (const name of locals.keys()) scope.set(name, callbackData)
+      return true
+    }
+    if (!callback.params.every(bindLocal)) return false
+    if (callback.type === 'FunctionExpression' && callback.id) bindLocal(callback.id)
+    if (callback.body.type !== 'BlockStatement') return readOnlyExpression(callback.body, scope)
+
+    // Record all local names before checking calls, including names in the TDZ
+    // which can shadow a trusted helper.
+    for (const statement of callback.body.body) {
+      if (statement.type === 'VariableDeclaration'
+        && (statement.kind !== 'const' || !statement.declarations.every(({ id }) => bindLocal(id)))) return false
+    }
+    return callback.body.body.every(statement => {
+      if (statement.type === 'ReturnStatement') return readOnlyExpression(statement.argument, scope)
+      if (statement.type === 'IfStatement' && !statement.alternate) {
+        const branch = statement.consequent
+        const early = branch.type === 'BlockStatement' && branch.body.length === 1 ? branch.body[0] : branch
+        return early.type === 'ReturnStatement' && readOnlyExpression(statement.test, scope)
+          && readOnlyExpression(early.argument, scope)
+      }
+      return statement.type === 'VariableDeclaration'
+        && statement.declarations.every(({ init }) => readOnlyExpression(init, scope))
+    })
+  }
+
+  // A dynamic key is only an index or property read from callback data. In
+  // particular, evaluating the key cannot invoke a helper or update a binding.
+  function readOnlySelector(node: t.Node, env: Bindings): boolean {
+    if (--budget < 0) return false
+    if (node.type === 'Identifier') return env.get(node.name) === callbackData
+    if (node.type === 'NumericLiteral') return true
+    if (node.type === 'BinaryExpression' && node.operator === '%') {
+      return readOnlySelector(node.left, env) && readOnlySelector(node.right, env)
+    }
+    if (node.type !== 'MemberExpression') return false
+    const key = keyName(node.property, node.computed)
+    if (key === 'length' && isKnownArray(node.object, env)) return readOnlyExpression(node.object, env)
+    return isDataKey(key) && readOnlySelector(node.object, env)
+  }
+
+  function isComputedDataReceiver(node: t.Node, env: Bindings): boolean {
+    if (node.type === 'Identifier' && env.get(node.name) === readOnlyArray) return true
+    const source = read(node, env)
+    if (source?.label !== 'props' && !source?.label?.startsWith('props.')) return false
+    const value = source.value
+    if (!value || typeof value !== 'object') return false
+    const prototype = Object.getPrototypeOf(value)
+    return prototype === Object.prototype || prototype === Array.prototype || prototype === null
+  }
+
+  function readOnlyExpression(node: t.Node | null | undefined, env: Bindings): boolean {
+    if (--budget < 0) return false
+    if (!node) return true
+    const check = (child: t.Node | null | undefined) => readOnlyExpression(child, env)
+    switch (node.type) {
+      case 'Identifier': {
+        const source = env.get(node.name)
+        return source === readOnlyArray || source === callbackData || node.name === 'undefined'
+          || (!!source && source.value !== factory && source.value !== components.get(node.name))
+      }
+      case 'StringLiteral':
+      case 'NumericLiteral':
+      case 'BooleanLiteral':
+      case 'NullLiteral': return true
+      case 'ArrayExpression': return node.elements.every(check)
+      case 'ObjectExpression': return node.properties.every(field => {
+        if (field.type === 'SpreadElement') return check(field.argument)
+        if (field.type !== 'ObjectProperty') return false
+        const key = keyName(field.key, field.computed)
+        return key !== undefined && key !== '__proto__' && check(field.value)
+      })
+      case 'MemberExpression': {
+        const key = keyName(node.property, node.computed)
+        if (key !== undefined) return isDataKey(key) && check(node.object)
+        // This proves the lookup has no effects. read() still leaves its
+        // result unknown, so it cannot establish which audio is rendered.
+        return node.computed && isComputedDataReceiver(node.object, env)
+          && check(node.object) && readOnlySelector(node.property, env)
+      }
+      case 'UnaryExpression': return node.operator !== 'delete' && check(node.argument)
+      case 'BinaryExpression':
+      case 'LogicalExpression': return check(node.left) && check(node.right)
+      case 'ConditionalExpression': return check(node.test) && check(node.consequent) && check(node.alternate)
+      case 'TemplateLiteral': return node.expressions.every(check)
+      case 'CallExpression': {
+        const { callee, arguments: args } = node
+        if (isFactoryCall(callee, env)) {
+          const [tag, ...values] = args
+          return !!tag && (tag.type === 'Identifier' || tag.type === 'StringLiteral' || isReactFragment(tag, env))
+            && values.every(check)
+        }
+        if (callee.type === 'Identifier' && !env.has(callee.name) && pureHelpers.has(callee.name)) return args.every(check)
+        if (callee.type === 'MemberExpression' && !callee.computed
+          && callee.object.type === 'Identifier' && callee.object.name === 'Math' && !env.has('Math')
+          && callee.property.type === 'Identifier' && mathHelpers.has(callee.property.name)) return args.every(check)
+        return readOnlyMap(node, env)
+      }
+      default: return false
+    }
+  }
+
+  function declare(declaration: t.VariableDeclaration, env: Bindings, onReadOnlyMap?: () => void) {
     if (declaration.kind !== 'const') return false
     for (const { id, init } of declaration.declarations) {
       if (env === globals && id.type === 'Identifier' && (init?.type === 'ArrowFunctionExpression' || init?.type === 'FunctionExpression')) {
@@ -126,7 +270,16 @@ export function renderedAudioSources(
         env.set(id.name, { value: init })
         continue
       }
-      if (init && !preservesBindings(init, env)) return false
+      if (init && !preservesBindings(init, env)) {
+        if (!onReadOnlyMap || id.type !== 'Identifier' || init.type !== 'CallExpression' || !readOnlyMap(init, env)) return false
+        onReadOnlyMap()
+        env.set(id.name, readOnlyArray)
+        continue
+      }
+      if (env === globals && id.type === 'Identifier' && init?.type === 'ArrayExpression' && readOnlyExpression(init, env)) {
+        env.set(id.name, readOnlyArray)
+        continue
+      }
       const source = init && isFactory(init, env) ? { value: factory } : read(init, env)
       if (!bind(id, source, env)) return false
     }
@@ -169,9 +322,18 @@ export function renderedAudioSources(
     const env = new Map(globals)
     if (component.params.length > 1 || (component.params[0] && !bind(component.params[0], props, env))) return
     if (component.body.type !== 'BlockStatement') return element(component.body, env, frames, depth)
+    let mapped = false
+    const markMapped = () => { mapped = true }
     for (const statement of component.body.body) {
-      if (statement.type === 'ReturnStatement') return element(statement.argument, env, frames, depth)
-      if (statement.type !== 'VariableDeclaration' || !declare(statement, env)) return
+      if (statement.type === 'ReturnStatement') {
+        // An eager JSX argument could still mutate props before the audio
+        // element is created. Check it before using the new map allowance.
+        if (!mapped || readOnlyExpression(statement.argument, env)) {
+          element(statement.argument, env, frames, depth)
+        }
+        return
+      }
+      if (statement.type !== 'VariableDeclaration' || !declare(statement, env, markMapped)) return
     }
   }
 
@@ -218,9 +380,7 @@ export function renderedAudioSources(
         frames = { start: Math.max(0, frames.start - from), end: Math.min(duration, frames.end - from) }
         if (frames.end <= frames.start) return
       } else if (tag.name !== 'AbsoluteFill') return
-    } else if (tag.type !== 'StringLiteral' && !(tag.type === 'MemberExpression' && !tag.computed
-      && tag.object.type === 'Identifier' && tag.object.name === 'React' && !env.has('React')
-      && tag.property.type === 'Identifier' && tag.property.name === 'Fragment')) return
+    } else if (tag.type !== 'StringLiteral' && !isReactFragment(tag, env)) return
     for (const child of children) element(child, env, frames, depth)
   }
 

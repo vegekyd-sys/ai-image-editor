@@ -7,6 +7,8 @@ import { createTools, type AgentContext } from '@/lib/agent-tools'
 import { projectAudioRef } from '@/lib/composition-audio'
 import { createRemotionExportJob, runRemotionExportJob, type RemotionExportJob } from '@/lib/remotion-export'
 import { renderDesignVideoLambdaToUrl } from '@/lib/remotion-lambda-renderer'
+import { renderedAudioSources } from '@/lib/remotion-workspace-audio'
+import { pickRemotionServerComponentName } from '@/lib/remotion-server'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 
 const files = vi.hoisted(() => new Map<string, string>())
@@ -34,8 +36,40 @@ const projectId = 'fixture-project'
 const root = `${origin}/storage/v1/object/public/images/${userId}/workspace/${projectId}/media/`
 const missing = root + 'missing.wav'
 const readable = root + 'readable.wav'
+const readableMp3 = root + 'readable.mp3'
 const code = 'function Design(props) { return <AbsoluteFill><Audio src={props.audioSrc} /></AbsoluteFill>; }'
 const design = { code, width: 320, height: 180, props: { audioSrc: missing } }
+const mappedDesign = {
+  ...design,
+  code: `const FPS = 24;
+  const LABEL = 'Audio preflight fixture';
+  const CUTS = [{ start: 0.25, titleKey: 'title' }, { start: 0.5, titleKey: 'title' }];
+  const MARKERS = [4, 12];
+  const COLORS = ['#182638', 'white'];
+  function Caption({ title }) { return <div>{title}</div>; }
+  function Composition(props) {
+    const cuts = CUTS.map(function (cut, index) {
+      const title = props[cut.titleKey];
+      const from = cut.start * FPS;
+      return { title, from, index };
+    });
+    return <AbsoluteFill style={{ backgroundColor: COLORS[0], color: COLORS[1] }}>
+      {cuts.map(cut => <Caption key={cut.index} title={cut.title} />)}
+      {props.cues.map(function (cue) {
+        const visual = cuts[cue.index % cuts.length];
+        if (!visual) return null;
+        return <div key={cue.index}>{LABEL} {visual.title} {MARKERS[0]}</div>;
+      })}
+      <Sequence from={4} durationInFrames={12}><div>Sequence</div></Sequence>
+      <Audio src={props.mixAudio} volume={0.8} />
+    </AbsoluteFill>;
+  }`,
+  props: {
+    cuts: [{ start: 0.25, title: 'Synthetic cut' }], title: 'Synthetic cut',
+    cues: [{ index: 0 }, { index: -1 }], mixAudio: missing,
+  },
+  animation: { fps: 24, durationInSeconds: 2 },
+}
 const call = { toolCallId: 'fixture-tool', messages: [], context: {} }
 
 const trackId = '132ac14c-6eda-4fca-9e5e-4f1c9093ee12'
@@ -70,7 +104,7 @@ function fixture(response: () => Response | Promise<Response> = () =>
     }
   }
   const media = vi.fn(async (url: string, _options?: RequestInit) => {
-    if (url === readable) return new Response(new Uint8Array([0x52]), { status: 206 })
+    if (url === readable || url === readableMp3) return new Response(new Uint8Array([0x52]), { status: 206 })
     return response()
   })
   vi.stubEnv('REMOTION_RENDERER', 'lambda')
@@ -94,6 +128,95 @@ afterEach(() => {
 })
 
 describe('workspace audio at the shared export entry point', () => {
+  it('finds the direct mix audio after mapping a top-level array literal', () => {
+    expect(renderedAudioSources(mappedDesign, pickRemotionServerComponentName)).toEqual(new Map([
+      [missing, 'props.mixAudio'],
+    ]))
+  })
+
+  it.each([
+    ['callback assignment', 'props.cuts.map(cut => (props.mixAudio = cut.title))'],
+    ['callback update through an alias', 'props.cuts.map((_cut, i, cuts) => cuts[i].start++)'],
+    ['callback reference escape', 'props.cuts.map(cut => unknown(cut, props))'],
+    ['opaque callback', 'props.cuts.map(toCut)'],
+    ['unproven receiver', 'props.collection.map(cut => cut.start)'],
+    ['shadowed Math', 'props.cuts.map((cut, Math) => Math.round(cut.start))'],
+    ['shadowed Math in a local declaration', 'props.cuts.map(cut => { const Math = props.math; return Math.round(cut.start); })'],
+    ['assignment in a computed key', 'CUTS.map(cut => props[(props.mixAudio = cut.titleKey)])'],
+    ['unknown call in a computed key', 'CUTS.map(cut => props[selectKey(cut, props)])'],
+    ['unknown call in a modulo key', 'CUTS.map((cut, i) => props[i % selectLength(props)])'],
+    ['computed read on an unproven receiver', 'CUTS.map(cut => cut[cut.titleKey])'],
+    ['computed call', 'CUTS.map(cut => props[cut.titleKey](props))'],
+    ['side effect in an early-return test', 'CUTS.map(cut => { if (changeProps(props)) return cut; return null; })'],
+    ['side effect before an early return', 'CUTS.map(cut => { if (cut.start) { props.mixAudio = cut.titleKey; return cut; } return null; })'],
+    ['if with else', 'CUTS.map(cut => { if (cut.start) return cut; else return null; })'],
+  ])('leaves %s to the existing renderer', async (_case, initializer) => {
+    const { jobs, media } = fixture()
+    await expect(createRemotionExportJob({
+      userId, projectId, design: {
+        ...mappedDesign,
+        code: `const CUTS = [{ start: 0.25, titleKey: 'title' }];
+        function Composition(props) {
+          const cuts = ${initializer};
+          return <AbsoluteFill><Audio src={props.mixAudio} /></AbsoluteFill>;
+        }`,
+      },
+    })).resolves.toMatchObject({ status: 'queued' })
+    expect(jobs).toHaveLength(1)
+    expect(media).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['assignment in an eager sibling', '{props.mixAudio = "https://external.example.test/audio.wav"} <Audio src={props.mixAudio} />'],
+    ['reference escape in an eager sibling', '{replaceAudio(props)} <Audio src={props.mixAudio} />'],
+    ['source in an opaque branch', '{props.unknown && <Audio src={props.mixAudio} />}'],
+    ['muted audio', '<Audio src={props.mixAudio} muted />'],
+    ['zero volume', '<Audio src={props.mixAudio} volume={0} />'],
+    ['out of range Sequence', '<Sequence from={96}><Audio src={props.mixAudio} /></Sequence>'],
+    ['unresolved source', '<Audio src={cuts[0].title} />'],
+    ['dynamic audio source', '{props.cues.map(cue => <div key={cue.index} />)} <Audio src={props[props.cues[0].index]} />'],
+    ['reference escape in an early return', '{props.cues.map(cue => { if (cue.index) return changeProps(props); return null; })} <Audio src={props.mixAudio} />'],
+  ])('keeps %s out of the preflight after a read-only map', async (_case, children) => {
+    const { jobs, media } = fixture()
+    await expect(createRemotionExportJob({
+      userId, projectId, design: {
+        ...mappedDesign,
+        code: `function Composition(props) {
+          const cuts = props.cuts.map(cut => ({ ...cut, from: Math.round(cut.start * 24) }));
+          return <AbsoluteFill>${children}</AbsoluteFill>;
+        }`,
+      },
+    })).resolves.toMatchObject({ status: 'queued' })
+    expect(jobs).toHaveLength(1)
+    expect(media).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['origin NoSuchKey', missing, () => Response.json({ statusCode: '404', code: 'NoSuchKey' }, { status: 400 })],
+    ['CDN object not found', missing.replace(origin, 'https://cdn.makaron.app'), () =>
+      Response.json({ statusCode: '404', error: 'not_found', message: 'Object not found' }, { status: 400 })],
+  ])('rejects mapped composition audio missing at %s, then accepts readable audio', async (_case, mixAudio, missingResponse) => {
+    const { jobs, media } = fixture(missingResponse)
+    const submit = (src: string) => POST(new NextRequest('http://localhost/api/remotion/export', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, design: { ...mappedDesign, props: { ...mappedDesign.props, mixAudio: src } } }),
+    }))
+
+    const response = await submit(mixAudio)
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining('props.mixAudio') })
+    expect(media).toHaveBeenCalledExactlyOnceWith(mixAudio, expect.anything())
+    expect(jobs).toHaveLength(0)
+    expect(after).not.toHaveBeenCalled()
+
+    const corrected = await submit(readableMp3)
+    expect(corrected.ok).toBe(true)
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0].metadata?.design).toMatchObject({ props: { mixAudio: readableMp3 } })
+    expect(media).toHaveBeenLastCalledWith(readableMp3, expect.anything())
+    expect(after).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects before queuing or publishing and lets the Agent patch and resubmit the same draft', async () => {
     const { run, materialize, jobs, media, publish, ctx } = fixture()
     const saved = await run({ runtime: 'composition', composition: design }, call)
