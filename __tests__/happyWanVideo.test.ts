@@ -39,7 +39,9 @@ describe('HappyWan Standard contract', () => {
 
   it('treats an explicit terminal queue cancellation as failure', async () => {
     vi.stubEnv('FAL_KEY', 'test')
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ status: 'COMPLETED', error_type: 'request_cancelled' })))
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
+      .mockResolvedValueOnce(Response.json({ detail: 'Request was cancelled' }, { status: 499 })))
     try {
       expect(await getHappyWanVideoTask('fal-happywan-11111111-1111-4111-8111-111111111111')).toMatchObject({ status: 'failed' })
     } finally {

@@ -172,6 +172,9 @@ export async function getHappyWanVideoTask(taskId: string) {
   if (state.status !== 'COMPLETED') return { status: 'processing' as const }
   const response = await read('')
   const result = await response.json().catch(() => null)
+  if (response.status === 499 && result?.detail === 'Request was cancelled') {
+    return { status: 'failed' as const, error: 'HappyWan generation was cancelled.' }
+  }
   if (response.status === 422 || (!response.ok && Array.isArray(result?.detail) && result.detail.some((item: { loc?: string[] }) => item.loc?.[0] === 'body'))) {
     return { status: 'failed' as const, error: 'HappyWan could not generate a video from this request.' }
   }
