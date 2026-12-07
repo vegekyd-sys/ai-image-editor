@@ -183,4 +183,3 @@ export async function getHappyWanVideoTask(taskId: string) {
   }
   return { status: 'completed' as const, videoUrl: result.video.url as string }
 }
-
