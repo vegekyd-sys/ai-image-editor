@@ -1204,7 +1204,6 @@ const isTipsFetchingRef = useRef(isTipsFetching);
         try { const d = await res.json(); setCreditBalance(d.balance ?? 0); } catch { /* */ }
         setCreditExhausted(true);
         setCreditPopupOpen(true);
-        return;
       }
       if (!res.ok) throw new Error('Preview failed');
       const { image, contentBlocked } = await res.json();
