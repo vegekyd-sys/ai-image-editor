@@ -118,8 +118,8 @@ async function pollVideoProvider(taskId: string, userId?: string): Promise<{ tas
     const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync');
     return getSyncLipsyncTask(taskId);
   } else {
-    const { getKlingTask } = await import('@/lib/kling');
-    return getKlingTask(taskId);
+    const { getLegacyVideoTaskStatus } = await import('@/lib/legacy-video-status');
+    return getLegacyVideoTaskStatus(taskId, 'kling');
   }
 }
 

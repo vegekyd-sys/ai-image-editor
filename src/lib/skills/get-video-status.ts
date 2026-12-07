@@ -1,4 +1,5 @@
 import { VideoTaskLookupUnavailable } from '../video-provider-error';
+import { getLegacyVideoTaskStatus } from '../legacy-video-status';
 
 export interface GetVideoStatusInput {
   taskId: string;
@@ -11,6 +12,7 @@ export interface GetVideoStatusResult {
   videoUrl?: string;
   error?: string;
   queryFailed?: boolean;
+  /** The owning provider rejected the lookup. An absent local adapter does not qualify. */
   queryUnavailable?: boolean;
   baseVideoUrl?: string;
   stage?: string;
@@ -202,64 +204,34 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
       };
     }
 
-    // Fallback: piapi/kling-style task ids.
-    const provider = process.env.ANIMATE_PROVIDER || 'kling';
-
-    if (provider === 'piapi') {
-      const { getKlingTask: getKlingTaskPiAPI } = await import('../piapi');
-      const result = await getKlingTaskPiAPI(taskId);
-
-      let message: string;
-      switch (result.status) {
-        case 'pending':
-          message = 'Video task is queued.';
-          break;
-        case 'processing':
-          message = 'Video is rendering. This typically takes 3-5 minutes.';
-          break;
-        case 'completed':
-          message = 'Video rendering completed!';
-          break;
-        case 'failed':
-          message = `Video rendering failed: ${result.error || 'Unknown error'}`;
-          break;
-      }
-
-      return {
-        success: true,
-        status: result.status,
-        videoUrl: result.videoUrl,
-        error: result.error,
-        message,
-      };
-    } else {
-      const { getKlingTask } = await import('../kling');
-      const result = await getKlingTask(taskId);
-
-      let message: string;
-      switch (result.status) {
-        case 'pending':
-          message = 'Video task is queued.';
-          break;
-        case 'processing':
-          message = 'Video is rendering. This typically takes 3-5 minutes.';
-          break;
-        case 'completed':
-          message = 'Video rendering completed!';
-          break;
-        case 'failed':
-          message = `Video rendering failed: ${result.error || 'Unknown error'}`;
-          break;
-      }
-
-      return {
-        success: true,
-        status: result.status,
-        videoUrl: result.videoUrl,
-        error: result.error,
-        message,
-      };
+    const result = await getLegacyVideoTaskStatus(taskId);
+    if ('queryFailed' in result) {
+      return { success: false, status: result.status, message: result.message, queryFailed: result.queryFailed };
     }
+
+    let message: string;
+    switch (result.status) {
+      case 'pending':
+        message = 'Video task is queued.';
+        break;
+      case 'processing':
+        message = 'Video is rendering. This typically takes 3-5 minutes.';
+        break;
+      case 'completed':
+        message = 'Video rendering completed!';
+        break;
+      case 'failed':
+        message = `Video rendering failed: ${result.error || 'Unknown error'}`;
+        break;
+    }
+
+    return {
+      success: true,
+      status: result.status,
+      videoUrl: result.videoUrl,
+      error: result.error,
+      message,
+    };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[get_video_status error]', msg);

@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { authenticateRequest } from '@/lib/api-auth'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
-import { getKlingTask } from '@/lib/kling'
-import { getKlingTask as getKlingTaskPiAPI } from '@/lib/piapi'
+import { getLegacyVideoTaskStatus } from '@/lib/legacy-video-status'
 import { uploadVideo, isPermanentUrl } from '@/lib/supabase/storage'
 import type { VideoMeta } from '@/types'
 import { buildVideoFailureActions } from '@/lib/artifact-actions'
@@ -253,7 +252,6 @@ export async function GET(
     const isMinimax = videoMeta.taskId.startsWith('minimax-h3-')
     const isFalH3Max = videoMeta.taskId.startsWith('fal-h3max-')
     const isSyncLipsync = videoMeta.taskId.startsWith('sync3-')
-    const provider = process.env.ANIMATE_PROVIDER || 'kling'
     let result: { taskId: string; status: string; videoUrl?: string; error?: string } & Partial<import('@/lib/skills/get-video-status').GetVideoStatusResult>
     const realTaskId = isMotionControl ? videoMeta.taskId.slice(3) : videoMeta.taskId
 
@@ -319,10 +317,8 @@ export async function GET(
     } else if (isSyncLipsync) {
       const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync')
       result = await getSyncLipsyncTask(videoMeta.taskId)
-    } else if (provider === 'piapi') {
-      result = await getKlingTaskPiAPI(videoMeta.taskId)
     } else {
-      result = await getKlingTask(videoMeta.taskId)
+      result = await getLegacyVideoTaskStatus(videoMeta.taskId)
     }
 
     if (result.status === 'completed' && result.videoUrl) {

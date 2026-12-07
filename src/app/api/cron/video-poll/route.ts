@@ -4,6 +4,7 @@ import { handleVideoFailure } from '@/lib/video-lifecycle'
 import type { VideoMeta } from '@/types'
 import { reconcileMcpVideos } from '@/lib/billing/mcp-video'
 import { isRemotionExportTaskId, remotionExportJobId } from '@/lib/remotion-export-flags'
+import { getLegacyVideoTaskStatus } from '@/lib/legacy-video-status'
 
 export const maxDuration = 1800
 
@@ -138,8 +139,10 @@ export async function GET(req: NextRequest) {
         const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync')
         result = await getSyncLipsyncTask(vm.taskId)
       } else {
-        const { getKlingTask } = await import('@/lib/kling')
-        result = await getKlingTask(vm.taskId)
+        const legacyResult = await getLegacyVideoTaskStatus(vm.taskId, 'kling')
+        // This deployment cannot observe this task. Skip the provider timeout path.
+        if ('queryFailed' in legacyResult) continue
+        result = legacyResult
       }
 
       if (result.status === 'failed') {
