@@ -7,6 +7,7 @@
 import { parse } from '@babel/parser';
 import traverse from '@babel/traverse';
 import { transform as sucraseTransform } from 'sucrase';
+import { missingCompositionArrayProps } from './remotion-required-array-props';
 import type { EditableField } from '@/types';
 import {
   type EditableCoverage,
@@ -128,6 +129,8 @@ export function validateDesignReport(result: DesignResult): DesignValidationRepo
   // or decorates JSX. Integrity belongs to the composition, not compiler output.
   const captionTextIntegrityError = validateCaptionTextIntegrity(authoredCode);
   if (captionTextIntegrityError) blocking.push(captionTextIntegrityError);
+  const missingArrayProps = missingCompositionArrayProps(authoredCode, result.props);
+  if (missingArrayProps) blocking.push(missingArrayProps);
 
   // Check 2: Hooks evaluated while the composition module is being created.
   const hookError = checkTopLevelHookCalls(result.code);

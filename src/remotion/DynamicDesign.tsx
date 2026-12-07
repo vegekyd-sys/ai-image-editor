@@ -17,6 +17,7 @@ import { transform as sucraseTransform } from 'sucrase';
 import {
   buildRemotionEvaluatorBody,
   normalizeRemotionScopeDeclarations,
+  pickRemotionComponentName,
 } from '../lib/remotion-code-normalization';
 import { createEditableReactRuntime } from '../lib/editor/editable-react-runtime';
 import { normalizeRemotionTextValue } from '../lib/remotion-text-normalization';
@@ -66,26 +67,6 @@ function createRemotionScope(useOffthreadVideo: boolean, useNativeVideo: boolean
   delete scope.default;
   delete scope.__esModule;
   return scope;
-}
-
-function pickRemotionComponentName(code: string): string {
-  const names = [
-    ...Array.from(code.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g), m => m[1]),
-    ...Array.from(code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g), m => m[1]),
-  ];
-
-  const preferred = ['Composition', 'Design', 'AgentDesign', 'DevLog', 'App', 'Main', 'Scene'];
-  for (const name of preferred) {
-    if (names.includes(name)) return name;
-  }
-
-  const descriptive = [...names].reverse().find(name =>
-    /(?:Composition|Design)$/i.test(name) &&
-    !/(?:Caption|Badge|Label|Title|Subtitle|Overlay)$/i.test(name)
-  );
-  if (descriptive) return descriptive;
-
-  return names[names.length - 1] || 'Design';
 }
 
 export function compileDynamicDesignComponent(

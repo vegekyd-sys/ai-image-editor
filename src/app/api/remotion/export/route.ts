@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { authenticateRequest } from '@/lib/api-auth'
+import { MissingCompositionArrayPropsError } from '@/lib/remotion-required-array-props'
 import {
   DEFAULT_REMOTION_RENDER_PROFILE,
   createRemotionExportJob,
@@ -100,6 +101,9 @@ export async function POST(req: NextRequest) {
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
+    if (err instanceof MissingCompositionArrayPropsError) {
+      return NextResponse.json({ error: msg }, { status: 422 })
+    }
     const status = msg === 'Forbidden' ? 403 : msg === 'Project not found' ? 404 : 500
     if (status === 500) {
       // Error messages can contain user file paths or signed URLs.

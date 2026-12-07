@@ -357,3 +357,55 @@ describe('natural Remotion source detection', () => {
     `)).toBe(false);
   });
 });
+
+describe('required array props in the root composition', () => {
+  const unguarded = 'function Composition(props) { return <AbsoluteFill>{props.captions.map(cue => <div key={cue}>{cue}</div>)}</AbsoluteFill>; }';
+
+  it.each([{}, undefined])('reports missing subtitle data without changing props (%j)', props => {
+    const design = { code: unguarded, props };
+    const error = validateDesign(design);
+    expect(error).toContain('missing required array data for "captions"');
+    expect(error).toContain("top-level props");
+    expect(design.props).toEqual(props === undefined ? undefined : {});
+  });
+
+  it('accepts the same composition with its intended subtitle data', () => {
+    const props = { captions: ['Synthetic subtitle'] };
+    expect(validateDesign({ code: unguarded, props })).toBeNull();
+    expect(props.captions).toEqual(['Synthetic subtitle']);
+  });
+
+  it.each([
+    ['default-exported arrow', 'export default (input) => <>{input.captions.map(String)}</>;'],
+    ['default-exported function', 'export default function Composition(props) { return <>{props.captions.map(String)}</>; }'],
+    ['default-exported binding', 'const Show = input => <>{input.captions.map(String)}</>; export default Show;'],
+    ['unconditional initializer', 'function Design(input) { const cues = input.captions.map(String); return <>{cues}</>; }'],
+  ])('checks a direct unguarded map in a %s', (_name, code) => {
+    expect(validateDesign({ code, props: {} })).toContain('missing required array data for "captions"');
+  });
+
+  it.each([
+    ['optional access', 'function Composition(props) { return <>{props.captions?.map(String)}</>; }'],
+    ['optional map', 'function Composition(props) { return <>{props.captions?.map?.(String)}</>; }'],
+    ['logical guard', 'function Composition(props) { return <>{props.captions && props.captions.map(String)}</>; }'],
+    ['ternary branch', 'function Composition(props) { return <>{props.show ? props.captions.map(String) : null}</>; }'],
+    ['block branch', 'function Composition(props) { if (props.show) { return <>{props.captions.map(String)}</>; } return null; }'],
+    ['early return', 'function Composition(props) { if (!props.captions) return null; return <>{props.captions.map(String)}</>; }'],
+    ['deferred callback', 'function Composition(props) { return <div onClick={() => props.captions.map(String)} />; }'],
+    ['local array', 'function Composition(props) { const captions = ["local"]; return <>{captions.map(String)}</>; }'],
+    ['shadowed object', 'function Composition(props) { { const props = { captions: ["local"] }; return <>{props.captions.map(String)}</>; } }'],
+    ['local helper props', 'function CueList(props) { return <>{props.captions.map(String)}</>; } function Composition() { return <CueList captions={["local"]} />; }'],
+    ['nullish fallback', 'function Composition(props) { return <>{(props.captions ?? ["fallback"]).map(String)}</>; }'],
+    ['parameter default', 'function Composition({captions = ["default"]}) { return <>{captions.map(String)}</>; }'],
+    ['component defaultProps', unguarded + '\nComposition.defaultProps = { captions: ["default"] };'],
+    ['conditionally populated prop', unguarded.replace('return', 'props.captions ??= ["default"]; return')],
+    ['computed prop assignment', unguarded.replace('return', 'const key = "captions"; props[key] = ["default"]; return')],
+    ['props passed to an initializer', unguarded.replace('return', 'Object.assign(props, { captions: ["default"] }); return')],
+    ['aliased props filled in a hoisted function', unguarded.replace('return', 'fill(); return').replace(/}$/, 'function fill() { Object.assign(props, { captions: ["default"] }); } }')],
+    ['default export chooses a different root', unguarded + '\nexport default function Show() { return null; }'],
+    ['export alias chooses a different root', unguarded + '\nfunction Show() { return null; } export { Show as default };'],
+    ['legacy CommonJS root', unguarded + '\nmodule.exports.default = () => null;'],
+  ])('leaves a %s to normal rendering', (_name, code) => {
+    expect(validateDesign({ code, props: {} })).toBeNull();
+  });
+});
