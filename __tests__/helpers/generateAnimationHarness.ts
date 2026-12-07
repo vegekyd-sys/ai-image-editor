@@ -10,6 +10,7 @@ import { validateVideoScript } from '@/lib/video-harness';
 import { resolveAudioRefs } from '@/lib/audio-reference-resolver';
 import { compileVideoReplicationPrompt } from '@/lib/video-replication-prompt';
 import { createVideoValidationReporter } from '@/lib/video-submission-validation';
+import { findAudioMarkers, validateVideoAudioPromptReferences } from '@/lib/skills/create-video';
 import { preserveOptionalToolFields } from '@/lib/agent-tool-schema';
 import { calculateMediaQuote, videoPriceId, type VideoQuoteInput } from '@/lib/billing/media-pricing';
 import { seededMediaPrices } from './media-prices';
@@ -60,6 +61,7 @@ export function generateAnimationHarness(kind: 'generate' | 'upscale' = 'generat
   const context = vm.createContext({
     ...capabilities, native4kQuoteResult, native4kNeedsDisclosure, z, tool: (value: unknown) => value, crypto: webcrypto,
     createVideoValidationReporter, compileVideoReplicationPrompt, resolveAudioRefs,
+    findAudioMarkers, validateVideoAudioPromptReferences,
     refreshSnapshotUrls: vi.fn(), createVideo, requireCredits, deductFixedCredits, refundCredits,
     quoteVideo: async (input: VideoQuoteInput) => {
       const price = seededMediaPrices().find(row => row.id === videoPriceId(input));

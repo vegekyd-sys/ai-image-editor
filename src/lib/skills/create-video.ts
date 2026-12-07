@@ -135,11 +135,20 @@ function resolveReferenceAspectRatio(
   return resolveVideoProviderAspectRatio(provider, aspectRatio);
 }
 
-function findAudioMarkers(prompt: string): Set<number> {
+export function findAudioMarkers(prompt: string): Set<number> {
   return new Set([
     ...Array.from(prompt.matchAll(/<<<audio_(\d+)>>>/gi), match => Number(match[1])),
     ...Array.from(prompt.matchAll(/@audio(\d+)/gi), match => Number(match[1])),
   ].filter(n => Number.isInteger(n) && n > 0));
+}
+
+export function validateVideoAudioPromptReferences(audioMarkers: ReadonlySet<number>, audioUrls: string[]): string | undefined {
+  const missing = audioUrls
+    .map((_, index) => index + 1)
+    .filter(index => !audioMarkers.has(index));
+  if (missing.length > 0) {
+    return `Reference audio was passed but not referenced in story_prompt. Add ${missing.map(index => `<<<audio_${index}>>>`).join(', ')} to the story_prompt near the soundtrack/rhythm instruction, and keep audio_refs set.`;
+  }
 }
 
 export function prepareSeedance20References(options: {
@@ -531,15 +540,8 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
 
     if (hasAudioReference && !isMagi2) {
       const audioMarkers = findAudioMarkers(script);
-      const missing = (audioUrls || [])
-        .map((_, index) => index + 1)
-        .filter(index => !audioMarkers.has(index));
-      if (missing.length > 0) {
-        return {
-          success: false,
-          message: `Reference audio was passed but not referenced in story_prompt. Add ${missing.map(index => `<<<audio_${index}>>>`).join(', ')} to the story_prompt near the soundtrack/rhythm instruction, and keep audio_refs set.`,
-        };
-      }
+      const audioPromptError = validateVideoAudioPromptReferences(audioMarkers, audioUrls);
+      if (audioPromptError) return { success: false, message: audioPromptError };
     }
 
     const usableImageCount = images.filter(image => image?.startsWith('http')).length;
