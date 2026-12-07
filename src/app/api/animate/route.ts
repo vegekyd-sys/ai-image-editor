@@ -10,7 +10,7 @@ import {
   refundCredits,
   requireCredits,
 } from '@/lib/billing/credits'
-import { getVideoModelRetirementError, getVideoModelCapability, resolveProductVideoModelId, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo } from '@/lib/video-model-capabilities'
+import { getVideoModelRetirementError, getVideoModelCapability, resolveProductVideoModelId, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo, validateVideoEditAudio } from '@/lib/video-model-capabilities'
 import { native4kQuoteResult, native4kNeedsDisclosure } from '@/lib/billing/seedance25-native4k'
 import { isSeedance25Native4k } from '@/lib/video-model-capabilities'
 import { quoteVideo } from '@/lib/billing/media-pricing'
@@ -55,6 +55,9 @@ export async function POST(req: NextRequest) {
       .single()
 
     if (!project) return NextResponse.json({ error: 'Project not found' }, { status: 404 })
+
+    const editAudioError = validateVideoEditAudio({ model: selectedVideoModel, operation: videoOperation, generateAudio })
+    if (editAudioError) return NextResponse.json({ error: editAudioError }, { status: 400 })
 
     // Auto-route video references: detect video snapshots in imageUrls
     const { data: dbSnaps } = await supabase

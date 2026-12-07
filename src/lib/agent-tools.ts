@@ -2135,6 +2135,8 @@ function createGenerateAnimationTool(
             videoReferenceCount: allVideoUrls.length,
             audioReferenceCount: resolvedAudioRefs.audioUrls.length,
             operation: video_operation,
+            generateAudio: generate_audio,
+            keepOriginalSound: keep_original_sound,
             imageWorkflow: image_workflow,
           });
           if (modelError) {

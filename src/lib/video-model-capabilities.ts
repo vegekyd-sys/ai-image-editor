@@ -1186,6 +1186,21 @@ export function resolvePersistedVideoDuration(options: {
   return options.outputDuration
 }
 
+export function validateVideoEditAudio(options: {
+  model?: string | null
+  operation?: VideoGenerationOperation
+  generateAudio?: boolean
+  keepOriginalSound?: boolean
+}): string | null {
+  if (
+    options.operation === 'edit' && isKling4FamilyModel(options.model)
+    && (options.generateAudio === true || options.keepOriginalSound === false)
+  ) {
+    return `${getVideoModelCapability(options.model).label} video edit preserves source audio; generated replacement audio is not supported.`
+  }
+  return null
+}
+
 export function validateVideoModelRequest(options: {
   model?: string | null
   resolution?: VideoResolutionInput
@@ -1200,11 +1215,15 @@ export function validateVideoModelRequest(options: {
   voiceReferenceCount?: number
   imageWorkflow?: VideoImageWorkflow
   operation?: VideoGenerationOperation
+  generateAudio?: boolean
+  keepOriginalSound?: boolean
 }): string | null {
   const capability = getVideoModelCapability(options.model)
   const normalizedModel = normalizeVideoModelId(options.model)
   const retirementError = getVideoModelRetirementError(normalizedModel)
   if (retirementError) return retirementError
+  const editAudioError = validateVideoEditAudio(options)
+  if (editAudioError) return editAudioError
   if (normalizedModel === 'magi-2') {
     if (options.outputDuration != null && (!Number.isInteger(options.outputDuration) || options.outputDuration < 4 || options.outputDuration > 30)) {
       return 'MAGI-2 output duration must be a whole number from 4 to 30 seconds.'
