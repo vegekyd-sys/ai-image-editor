@@ -20,6 +20,7 @@ vi.mock('@/lib/billing/credits', () => ({ isBillingEnabled: vi.fn(), requireCred
 vi.mock('@/lib/video-upscale-pipeline', () => ({ reconcileVideoPipelines: async () => 0 }))
 vi.mock('@/lib/video-retake', () => ({ reconcileVideoRetakes: async () => 0 }))
 vi.mock('@/lib/seed-audio15-jobs', () => ({ reconcileSeedAudioTasks: async () => 0 }))
+vi.mock('@/lib/video-poster-repair', () => ({ ensureVideoPosterForSnapshot: vi.fn() }))
 vi.mock('@/lib/remotion-export', () => ({
   runNextRemotionExportJob: async () => null,
   drainRemotionExportQueue: vi.fn(),
@@ -40,23 +41,41 @@ const klingBase = 'https://api-beijing.klingai.com/v1/videos/omni-video'
 const piapiBase = 'https://api.piapi.ai/api/v1/task'
 const fetchMock = vi.fn()
 
-function mockDatabase(reservations: string[], snapshots: string[] = []) {
+function mockDatabase(reservations: string[], snapshots: Array<string | { taskId?: string; createdAt: string }> = []) {
   const rows = {
     mcp_video_reservations: reservations.map((task_id, i) => ({ id: `reservation-${i}`, task_id, user_id: 'owner', created_at: old })),
-    snapshots: snapshots.map((taskId, i) => ({
-      id: `snapshot-${i}`, project_id: 'project', created_at: old, projects: { user_id: 'owner' },
-      video_meta: { taskId, status: 'processing', creditsCharged: 50 },
+    snapshots: snapshots.map((snapshot, i) => ({
+      id: `snapshot-${i}`, project_id: 'project', projects: { user_id: 'owner' },
+      created_at: typeof snapshot === 'string' ? old : snapshot.createdAt,
+      video_meta: { taskId: typeof snapshot === 'string' ? snapshot : snapshot.taskId, status: 'processing', creditsCharged: 50 },
     })),
   }
   mocks.from.mockImplementation((table: keyof typeof rows) => {
-    const data = rows[table] ?? []
+    let data = [...(rows[table] ?? [])]
     const query = {
       select: () => query,
       eq: () => query,
       lt: () => query,
       filter: () => query,
-      order: () => query,
-      limit: async () => ({ data, error: null }),
+      or: (expression: string) => {
+        const conditions = expression.split(',').map(condition => {
+          const match = /^video_meta->>taskId\.(not\.like|like)\.([a-z0-9-]+)\*$/.exec(condition)
+          if (!match) throw new Error(`Unexpected snapshot filter: ${condition}`)
+          return { exclude: match[1] === 'not.like', prefix: match[2] }
+        })
+        data = rows.snapshots.filter(snapshot => {
+          const taskId = snapshot.video_meta.taskId
+          return taskId != null && conditions.some(({ exclude, prefix }) => taskId.startsWith(prefix) !== exclude)
+        })
+        return query
+      },
+      order: (column: 'created_at' | 'last_checked_at') => {
+        if (table === 'snapshots' && column === 'created_at') {
+          data.sort((a, b) => a[column].localeCompare(b[column]))
+        }
+        return query
+      },
+      limit: async (count: number) => ({ data: data.slice(0, count), error: null }),
       maybeSingle: async () => ({ data: data[0] ?? null, error: null }),
       update: (values: unknown) => { mocks.update(table, values); return query },
       then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(resolve),
@@ -104,10 +123,46 @@ describe('video status with tasks from another deployment', () => {
     const response = await pollCron(cronRequest())
     expect(response.status).toBe(200)
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(await response.json()).toMatchObject({ mcpProcessed: 0, processed: 0, total: 1 })
+    expect(await response.json()).toMatchObject({ mcpProcessed: 0, processed: 0, total: 0 })
     expect(mocks.rpc).not.toHaveBeenCalled()
     // Retain the existing scan cadence while leaving all billing state untouched.
     expect(mocks.update.mock.calls).toEqual(foreignTasks.map(() => ['mcp_video_reservations', { last_checked_at: now }]))
+  })
+
+  it('shares the 20 Snapshot slots among supported tasks even when 60 older fal tasks cannot be queried', async () => {
+    const olderForeignTasks = Array.from({ length: 60 }, (_, i) => `fal-other-video-${i}`)
+    const createdAt = '2026-12-07T23:45:00.000Z'
+    const queue = 'https://queue.fal.run/minimax'
+    const h3 = [
+      ['fal-h3max-legacy', `${queue}/h3-max/requests/legacy`],
+      ['fal-h3max-turbo-turbo', `${queue}/h3-max-turbo/requests/turbo`],
+      ['fal-h3max-reference-reference', `${queue}/h3-max/requests/reference`],
+    ]
+    const supported = [legacyTask, ...h3.map(([taskId]) => taskId)]
+    mockDatabase([], [
+      ...supported.map(taskId => ({ taskId, createdAt })),
+      { createdAt: old },
+      ...olderForeignTasks,
+    ])
+    const completionUrl = 'https://example.test/video.mp4'
+    fetchMock.mockImplementation(async url => {
+      if (url === `${klingBase}/${legacyTask}`) {
+        return Response.json({ code: 0, data: { task_status: 'succeed', task_result: { videos: [{ url: completionUrl }] } } })
+      }
+      if (h3.some(([, h3Url]) => url === h3Url + '/status')) return Response.json({ status: 'COMPLETED' })
+      if (h3.some(([, h3Url]) => url === h3Url)) return Response.json({ video: { url: completionUrl } })
+      throw new Error(`Unexpected provider lookup: ${url}`)
+    })
+
+    expect(await (await pollCron(cronRequest())).json()).toMatchObject({ mcpProcessed: 0, processed: 4, total: 4 })
+    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual(
+      [`${klingBase}/${legacyTask}`, ...h3.flatMap(([, url]) => [url, url + '/status'])].sort(),
+    )
+    expect(mocks.update.mock.calls).toHaveLength(4)
+    for (const taskId of supported) {
+      expect(mocks.update).toHaveBeenCalledWith('snapshots', { video_meta: expect.objectContaining({ taskId, status: 'completed', videoUrl: completionUrl }) })
+    }
+    expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
   it.each(['kling', 'piapi'])('keeps an unmatched fal namespace out of the %s fallback', async provider => {

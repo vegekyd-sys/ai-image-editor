@@ -1,5 +1,6 @@
 import { VideoTaskLookupUnavailable } from '../video-provider-error';
 import { getLegacyVideoTaskStatus } from '../legacy-video-status';
+import { getFalVideoStatusAdapter } from '../fal-video-status';
 
 export interface GetVideoStatusInput {
   taskId: string;
@@ -48,7 +49,7 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
     const isXai = taskId.startsWith('xai-');
     const isGoogleOmni = taskId.startsWith('google-omni-');
     const isMinimax = taskId.startsWith('minimax-h3-');
-    const isFalH3Max = taskId.startsWith('fal-h3max-');
+    const falAdapter = getFalVideoStatusAdapter(taskId);
     const isSyncLipsync = taskId.startsWith('sync3-');
 
     if (isSyncLipsync) {
@@ -137,10 +138,9 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
       };
     }
 
-    if (isFalH3Max) {
-      const { getFalH3MaxVideoTask } = await import('../fal-h3-max-video');
-      const result = await getFalH3MaxVideoTask(taskId);
-      const label = taskId.startsWith('fal-h3max-reference-') ? 'FAL H3 Max' : 'fal H3 Turbo';
+    if (falAdapter) {
+      const result = await falAdapter.query(taskId);
+      const label = falAdapter.label(taskId);
       return {
         success: result.status !== 'failed',
         status: result.status,
