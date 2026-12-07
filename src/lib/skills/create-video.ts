@@ -59,6 +59,7 @@ export interface CreateVideoResult {
   snapshotId?: string;
   sourceDuration?: number;
   outputDuration?: number;
+  billingQuote?: import('../billing/media-pricing').MediaQuote;
   costQuote?: ReturnType<typeof import('../billing/seedance25-native4k').native4kQuoteResult>['costQuote'];
   success: boolean;
   taskId?: string;
@@ -341,6 +342,7 @@ async function inferKling4ImageAspectRatio(provider: string, images: string[]): 
 export async function createVideo(input: CreateVideoInput): Promise<CreateVideoResult> {
   const retirementError = getVideoModelRetirementError(input.videoModel);
   if (retirementError || input.motionControl) return { success: false, retryable: false, message: retirementError || RETIRED_KLING_MESSAGE };
+  if (normalizeVideoModelId(input.videoModel) === 'happywan' && !input.retake) return (await import('../fal-happywan')).createHappyWanVideo(input);
   if (input.retake) return (await import('../video-retake')).createVideoRetake(input);
   const selected = normalizeVideoModelId(input.videoModel);
   if (selected === 'seedance-2.5-eco' || selected === 'bytedance-video-upscale') {

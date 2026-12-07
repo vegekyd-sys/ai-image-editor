@@ -93,6 +93,8 @@ export async function GET(
     } else if (isMinimax) {
       const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
       result = await getMinimaxVideoTask(taskId)
+    } else if (taskId.startsWith('fal-happywan-')) {
+      result = { taskId: taskId, ...await (await import('@/lib/fal-happywan')).getHappyWanVideoTask(taskId) }
     } else if (isFalH3Max) {
       const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
       result = await getFalH3MaxVideoTask(taskId)

@@ -135,6 +135,13 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
       };
     }
 
+    if (taskId.startsWith('fal-happywan-')) {
+      const { getHappyWanVideoTask } = await import('../fal-happywan');
+      const result = await getHappyWanVideoTask(taskId);
+      return { ...result, success: result.status !== 'failed',
+        message: result.error ?? (result.status === 'completed' ? 'HappyWan video completed.' : 'HappyWan video is rendering.') };
+    }
+
     if (isFalH3Max) {
       const { getFalH3MaxVideoTask } = await import('../fal-h3-max-video');
       const result = await getFalH3MaxVideoTask(taskId);

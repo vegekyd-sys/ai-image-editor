@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { submitMcpVideo } from '@/lib/billing/mcp-video'
 import { NextRequest, NextResponse } from 'next/server'
 import { authenticateRequest } from '@/lib/api-auth'
 import { createVideo } from '@/lib/skills/create-video'
@@ -41,7 +44,7 @@ export async function POST(req: NextRequest) {
     const authResult = await authenticateRequest(req)
     authDuration = durationMs(authStartedAt)
     if ('error' in authResult) return authResult.error
-    const { userId, supabase } = authResult.auth
+    const { userId, supabase, apiKeyId } = authResult.auth
 
     const {
       projectId,
@@ -64,12 +67,22 @@ export async function POST(req: NextRequest) {
       outputFormat,
       webSearch,
       maxCredits,
+      billingRequestId,
+      videoUrls,
     } = await req.json()
     const selectedVideoModel = resolveProductVideoModelId(videoModel)
     const videoCapability = getVideoModelCapability(selectedVideoModel)
     const videoRoute = resolveVideoGenerationRoute({ model: selectedVideoModel, resolution: videoResolution })
     const native4k = isSeedance25Native4k(selectedVideoModel, videoRoute.resolution)
     const isMagi2 = selectedVideoModel === 'magi-2'
+    const isHappyWan = selectedVideoModel === 'happywan'
+    const requestId = isHappyWan ? billingRequestId ?? randomUUID() : undefined
+    if (isHappyWan && !z.string().uuid().safeParse(requestId).success) {
+      return NextResponse.json({ error: 'HappyWan requires a valid billing request UUID.' }, { status: 400 })
+    }
+    const submitVideo = isHappyWan
+      ? (input: Parameters<typeof createVideo>[0]) => submitMcpVideo(input, { userId, apiKeyId: apiKeyId ?? null, toolName: 'create_video' })
+      : createVideo
     if (isMagi2) {
       const promptError = validateMagi2Prompt(prompt)
       if (promptError) return NextResponse.json({ error: promptError }, { status: 400 })
@@ -149,10 +162,14 @@ export async function POST(req: NextRequest) {
       model: selectedVideoModel,
       operation: videoOperation,
     })
-    const originalVideoUrls = [...(inputVideoUrl ? [inputVideoUrl] : []), ...autoVideoUrls]
+    const extraVideoUrls: string[] = isHappyWan && Array.isArray(videoUrls) ? videoUrls : []
+    if (extraVideoUrls.length + autoVideoUrls.length + Number(Boolean(inputVideoUrl)) > (videoCapability.maxVideoReferences ?? 10)) {
+      return NextResponse.json({ error: 'Too many video references.' }, { status: 400 })
+    }
+    const originalVideoUrls = [...(inputVideoUrl ? [inputVideoUrl] : []), ...autoVideoUrls, ...extraVideoUrls]
     let providerInputVideoUrl = inputVideoUrl
-    let providerAutoVideoUrls = autoVideoUrls
-    if (originalVideoUrls.length > 0) {
+    let providerAutoVideoUrls = [...autoVideoUrls, ...extraVideoUrls]
+    if (originalVideoUrls.length > 0 && !isHappyWan) {
       const { prepareProviderVideoReferences } = await import('@/lib/provider-video-reference')
       const prepared = await prepareProviderVideoReferences({
         supabase,
@@ -188,7 +205,7 @@ export async function POST(req: NextRequest) {
       reservedCredits = reservation.charged
     }
     const grokSubscriptionPreferred = selectedVideoModel === 'grok' && await isGrokSubscriptionAllowedUser(userId)
-    if (!grokSubscriptionPreferred && !native4k && !isMagi2) {
+    if (!grokSubscriptionPreferred && !native4k && !isMagi2 && !isHappyWan) {
       try {
         const billingStartedAt = performance.now()
         await reserveApiCredits()
@@ -203,14 +220,15 @@ export async function POST(req: NextRequest) {
 
     try {
       const providerStartedAt = performance.now()
-      const skillResult = await createVideo({
+      const skillResult = await submitVideo({
         script: prompt,
         images: inputImageUrls,
         duration: effectiveDuration,
         aspectRatio,
         videoModel: selectedVideoModel,
-        videoResolution: videoRoute.resolution,
+        videoResolution: isHappyWan ? videoResolution : videoRoute.resolution,
         projectId,
+        ...(requestId ? { billingRequestId: requestId, maxCredits, billingSource: apiKeyId ? 'mcp' : 'app' } : {}),
         billingToolName: toolName,
         reservedUpscaleCredits: reservedCredits > 0 ? billingQuote.upscaleCredits ?? 0 : 0,
         videoUrl: providerInputVideoUrl,
@@ -220,7 +238,7 @@ export async function POST(req: NextRequest) {
         referenceVideoMetas: isMagi2 && providerInputVideoUrl ? [{}, ...referenceVideoMetas] : referenceVideoMetas.length ? referenceVideoMetas : undefined,
         keepOriginalSound,
         videoOperation,
-        ...(isMagi2 ? {
+        ...(isMagi2 || isHappyWan ? {
           imageWorkflow,
           audioUrls: Array.isArray(audioUrls) ? audioUrls : undefined,
         } : {}),
@@ -242,13 +260,14 @@ export async function POST(req: NextRequest) {
         } : undefined,
       })
       providerDuration = durationMs(providerStartedAt)
+      if (isHappyWan && skillResult.billingQuote) billingQuote = skillResult.billingQuote
 
       if (disclosureQuote) {
         const quote = native4kQuoteResult(disclosureQuote)
         return NextResponse.json({ ...quote, error: quote.message }, { status: 409 })
       }
       if (!skillResult.success || !skillResult.taskId) {
-        if ((native4k || isMagi2) && skillResult.submissionUncertain) return NextResponse.json({
+        if ((native4k || isMagi2 || isHappyWan) && skillResult.submissionUncertain) return NextResponse.json({
           error: skillResult.message, code: 'SUBMISSION_UNCERTAIN', retryable: false,
           message: 'Credits remain reserved. Reconcile the original request; do not submit another paid job.',
         }, { status: 409 })
@@ -269,10 +288,10 @@ export async function POST(req: NextRequest) {
       }
 
       const taskId = skillResult.taskId
-      if (native4k || isMagi2) acceptedProtectedTaskId = taskId
+      if (native4k || isMagi2 || isHappyWan) acceptedProtectedTaskId = taskId
       const actualVideoModel = skillResult.videoModel || selectedVideoModel
       const actualVideoRoute = resolveVideoGenerationRoute({ model: actualVideoModel, resolution: videoRoute.resolution })
-      const snapshotId = crypto.randomUUID()
+      const snapshotId = requestId ?? crypto.randomUUID()
       const referencedImageUrls = scriptRefs
         .filter(ref => !videoRefIndices.has(ref))
         .map(ref => originalImageUrlsByIndex[ref - 1])
@@ -306,10 +325,14 @@ export async function POST(req: NextRequest) {
         contentFilter: actualVideoModel === 'seedance-2.5' ? contentFilter !== false : undefined,
         createdAt: new Date().toISOString(),
         creditsCharged: reservedCredits,
-        ...(reservedCredits > 0 ? { billingQuote } : {}),
+        ...(reservedCredits > 0 || isHappyWan ? { billingQuote } : {}),
         ...(providerCostUsd != null ? { providerCostUsd } : {}),
       }
 
+      if (isHappyWan) {
+        const existing = dbSnaps?.find(snapshot => snapshot.id === snapshotId)
+        if (existing) return NextResponse.json({ snapshotId, taskId, videoMeta: existing.video_meta })
+      }
       const persistStartedAt = performance.now()
       let { error } = await supabase.rpc('insert_video_snapshot_atomic', {
         p_snapshot_id: snapshotId,
@@ -343,6 +366,10 @@ export async function POST(req: NextRequest) {
       }
       persistDuration = durationMs(persistStartedAt)
 
+      if (error && isHappyWan && error.code === '23505') {
+        const replay = await supabase.from('snapshots').select('video_meta').eq('project_id', projectId).eq('id', snapshotId).maybeSingle()
+        if (replay.data) return NextResponse.json({ snapshotId, taskId, videoMeta: replay.data.video_meta })
+      }
       if (error) throw error
 
       if (skillResult.provider === 'grok-subscription') {
@@ -371,7 +398,7 @@ export async function POST(req: NextRequest) {
       return response
     } catch (error) {
       if (acceptedProtectedTaskId) return NextResponse.json({
-        error: 'Native 4K was accepted but saving failed. Restore this task; do not resubmit.',
+        error: 'The provider accepted the video, but the project save failed. Restore the existing task.',
         code: 'PERSISTENCE_RECONCILIATION_REQUIRED', taskId: acceptedProtectedTaskId, retryable: false,
       }, { status: 409 })
       if (reservedCredits > 0) {

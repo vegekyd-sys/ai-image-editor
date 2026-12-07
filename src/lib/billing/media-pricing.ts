@@ -1,3 +1,4 @@
+import { HAPPYWAN_MODEL, HAPPYWAN_PROMO_END, HAPPYWAN_RATES, happyWanRateFactor } from '@/lib/happywan-contract'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { getVideoModelCapability, normalizeVideoModelId, resolveVideoGenerationRoute, type VideoGenerationOperation, type VideoResolutionInput } from '@/lib/video-model-capabilities'
 
@@ -81,7 +82,21 @@ export class PricingUnavailableError extends Error {
 export async function getMediaPrices(): Promise<MediaPrice[]> {
   const { data, error } = await getSupabaseAdmin().from('media_pricing').select('*').order('id')
   if (error || !data?.length) throw new PricingUnavailableError('Media pricing unavailable. Please retry after pricing is configured.')
-  return data as MediaPrice[]
+  const prices = data as MediaPrice[]
+  if (process.env.VERCEL_ENV === 'preview' && process.env.HAPPYWAN_PREVIEW_PRICING === '1') {
+    for (const [resolution, rate] of Object.entries(HAPPYWAN_RATES)) {
+      for (const operation of ['generate', 'edit', 'extend']) {
+        const id = `video:${HAPPYWAN_MODEL}:${resolution}:${operation}`
+        if (!prices.some(row => row.id === id)) prices.push({
+          id, kind: 'video', model_id: HAPPYWAN_MODEL, resolution, operation,
+          output_usd_per_second: rate, input_usd_per_second: rate, input_usd_per_image: 0,
+          free_image_references: 50, markup: 2, unfiltered_multiplier: 1,
+          is_active: true, updated_at: 'happywan-preview-standard-v1',
+        })
+      }
+    }
+  }
+  return prices
 }
 
 function nonNegative(value: number, name: string): number {
@@ -182,7 +197,7 @@ export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: reado
       billingBasis: [...(base.billingBasis ?? []), ...(upscale.billingBasis ?? [])] }
   }
   const id = videoPriceId(input)
-  const price = prices.find(row => row.id === id)
+  let price = prices.find(row => row.id === id)
   if (!price) throw new PricingUnavailableError(`Video pricing is not configured: ${id}`)
   if (normalizeVideoModelId(input.model) === 'bytedance-video-upscale') {
     const fps = input.outputFps ?? 30
@@ -190,6 +205,14 @@ export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: reado
     // The supplier publishes 30fps and 60fps bands; never assume a discount
     // for 24fps or underquote a source above 30fps.
     return calculateMediaQuote({ ...price, output_usd_per_second: price.output_usd_per_second * (fps > 30 ? 2 : 1) }, input)
+  }
+  if (price.model_id === HAPPYWAN_MODEL) {
+    const factor = happyWanRateFactor()
+    price = {
+      ...price, output_usd_per_second: price.output_usd_per_second * factor,
+      input_usd_per_second: price.input_usd_per_second * factor,
+      updated_at: `${price.updated_at}|fal-${factor === 1 ? 'standard' : `promo-through-${HAPPYWAN_PROMO_END}`}`,
+    }
   }
   const maximum = getVideoModelCapability(input.model).maxImageReferences
   return calculateMediaQuote(price, { ...input, imageCount: maximum == null ? input.imageCount : Math.min(input.imageCount ?? 0, maximum) })

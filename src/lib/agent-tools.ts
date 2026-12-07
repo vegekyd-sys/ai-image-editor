@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { flux31BoundingBoxesSchema } from './flux31-layout';
 import { Flux31ImageError, flux31Endpoint, type Flux31ImageReceipt } from './models/flux31-image';
 import { createImageSubmissionJournal } from './models/image-submission-journal';
@@ -1784,15 +1785,15 @@ function createGenerateAnimationTool(
         image_workflow: z.enum(['reference-to-video', 'image-to-video']).optional().describe('Seedance 2.5 Flash only: images default to feature references. Select image-to-video for 1–2 explicit first/last frames. MAGI-2 routes by input: omit this field and include media for reference-to-video, or omit media for text-to-video.'),
         duration: z.number().optional().describe('Seedance2.5Flash generation uses4–30s integers; edit follows source duration and ignores output duration. Duration in seconds. Sync Lipsync v3 follows a 2-60s source; fal H3 Turbo accepts exactly 5, 10, or 15 seconds; FAL H3 Max accepts integer 5–15 seconds. Seedance 2.5 accepts 4-30s; pass -1 for Seedance 2.5 provider-managed source duration, including reference-to-video requests that repaint the full source clip and dedicated video_operation="edit". Wan 3.0 accepts 2-30s; SeeDance/SeeDance Mini and MiniMax H3 accept 4-15s; Kling 4.0 accepts integer 3-30s in one call; Kling 4.0 Flash accepts integer 3-20s; Grok accepts 1-15s; Google Omni accepts 3-15s (extend adds 3-10s).'),
         aspect_ratio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '3:2', '2:3']).optional().describe('Output aspect ratio. Pass it only when the user asks for a specific shape and the selected model can honor it. Kling 4.0 / Flash support 16:9/9:16/1:1/21:9; when omitted they follow the first reference image, or 16:9 for text-only. Seedance supports 16:9/9:16/1:1/4:3/3:4/21:9/adaptive. Grok reference-to-video accepts supported fixed ratios.'),
-        model: z.string().optional().describe('Video model/provider id. Defaults to kling-4-flash (Kling 4.0 Flash, 720p, 3-20s). Use magi-2 only when explicitly selected (Sand AI via EvoLink; 1080p, integer 4–30s; pure text or up to 10 image, 5 video and 5 audio feature references, including mixed inputs; generate only; every mode requires a non-blank story_prompt up to 15,000 characters). Supported ids include seedance-2.5-flash (EvoLink; 4–30s integers at480p/720p, default720p; up to10images/5videos/5audios; reference or explicit first/last frame generation; edit follows4–30s source; no extend/draft/MOV/web search; no fallback), seedance-fast, seedance-mini, seedance, seedance-2.5-eco (the default for Seedance 2.5), seedance-2.5-native (explicit native only:480p/720p/1080p/4k; 4K is high-cost supplier generation, not Eco enhancement; only explicit native 4K requests or explicit Native + 4K selection qualify. Ordinary/HD/high-quality requests and failures never upgrade to native 4K. First omit max_credits for a complete quote, disclose it, then submit with the quoted ceiling), wan-3.0, wan-3.0-prime, kling-4 (Kling 4.0; 3–30s, 720p/1080p; text/image/video references; edit preserves source audio), kling-4-flash (Kling 4.0 Flash, the default; faster/lower-cost, same inputs, 3–20s, 720p only, video inputs <=20s total), grok, google-omni, minimax-h3, minimax-h3-max, fal-h3-max, and sync-lipsync-v3. Never substitute kling-4-flash and kling-4 for each other; an explicit choice stays on that model. Only video_intent="replicate" with a valid replication_contract defaults to wan-3.0-prime at 720p when neither the user nor app selector chose a model. Only when no model is explicitly selected, default to seedance-2.5-eco for non-NSFW direct 21-30s requests, kling-4 for requests that need 1080p, and wan-3.0-prime for the NSFW semantic route. fal H3 Turbo supports only native T2V or one-image I2V at 480p/768p for exactly 5/10/15s. Use sync-lipsync-v3 only with exactly one source video and one replacement audio ref. For google-omni, write story_prompt in English even when the user writes another language (Google validates English only); keep only quoted spoken lines in the language to be heard.'),
+        model: z.string().optional().describe('Video model/provider id. Explicit happywan (fal Standard): 480p/720p/1080p, whole 2–45s, up to 50 images + 10 videos + 10 audios (45 seconds combined per time-based input kind), native audio toggle. A single image is a subject reference. Edit follows Video 1 length; forward extend returns only the new segment. Defaults to kling-4-flash (Kling 4.0 Flash, 720p, 3-20s). Use magi-2 only when explicitly selected (Sand AI via EvoLink; 1080p, integer 4–30s; pure text or up to 10 image, 5 video and 5 audio feature references, including mixed inputs; generate only; every mode requires a non-blank story_prompt up to 15,000 characters). Supported ids include seedance-2.5-flash (EvoLink; 4–30s integers at480p/720p, default720p; up to10images/5videos/5audios; reference or explicit first/last frame generation; edit follows4–30s source; no extend/draft/MOV/web search; no fallback), seedance-fast, seedance-mini, seedance, seedance-2.5-eco (the default for Seedance 2.5), seedance-2.5-native (explicit native only:480p/720p/1080p/4k; 4K is high-cost supplier generation, not Eco enhancement; only explicit native 4K requests or explicit Native + 4K selection qualify. Ordinary/HD/high-quality requests and failures never upgrade to native 4K. First omit max_credits for a complete quote, disclose it, then submit with the quoted ceiling), wan-3.0, wan-3.0-prime, kling-4 (Kling 4.0; 3–30s, 720p/1080p; text/image/video references; edit preserves source audio), kling-4-flash (Kling 4.0 Flash, the default; faster/lower-cost, same inputs, 3–20s, 720p only, video inputs <=20s total), grok, google-omni, minimax-h3, minimax-h3-max, fal-h3-max, and sync-lipsync-v3. Never substitute kling-4-flash and kling-4 for each other; an explicit choice stays on that model. Only video_intent="replicate" with a valid replication_contract defaults to wan-3.0-prime at 720p when neither the user nor app selector chose a model. Only when no model is explicitly selected, default to seedance-2.5-eco for non-NSFW direct 21-30s requests, kling-4 for requests that need 1080p, and wan-3.0-prime for the NSFW semantic route. fal H3 Turbo supports only native T2V or one-image I2V at 480p/768p for exactly 5/10/15s. Use sync-lipsync-v3 only with exactly one source video and one replacement audio ref. For google-omni, write story_prompt in English even when the user writes another language (Google validates English only); keep only quoted spoken lines in the language to be heard.'),
         video_resolution: z.enum(['360p', '480p', '720p', '768p', '1080p', '2k', '4k', 'auto']).optional().describe('Shared output-resolution control for every video model. Seedance2.5 Native supports480p/720p/1080p/4k; select seedance-2.5-native explicitly for native4K, while seedance-2.5/Eco remains480p plus enhancement. Native1080p/4k MP4 is10bit HEVC; playback depends on codec support. Infer it from the complete user intent, choose a value supported by the selected model, or use auto/default when unspecified. Kling 4.0 Flash is 720p only; Kling 4.0 supports 720p/1080p. fal H3 Max supports 480p/768p/1080p (1080p uses latent refinement from 768p), default 768p. fal H3 Turbo supports 480p/768p and defaults to native 768p. Grok 1.5 supports 480p/720p/native 1080p for text-to-video; any image/voice reference and video edit/extend are capped at 720p. Gemini Omni 1.2 supports 360p drafts, 720p native/default, and upscaled 1080p/4k.'),
         media_refs: z.array(z.string()).optional().describe('Additional image URLs NOT already in Media Index (e.g. workspace files from list_files). Images in Media Index are auto-available — just use <<<media_N>>> in script. Passing Media Index URLs here will be rejected.'),
-        audio_refs: z.array(z.string()).optional().describe('Reference audio labels from the Audio Index block, e.g. ["audio_1"], or HTTPS provider URLs returned by run_code Node media preparation. Use for voice identity, beat sync, pacing, or music reference. Mention each one as <<<audio_N>>> in story_prompt. Supported by SeeDance models, Wan 3.0, MiniMax H3, FAL H3 Max, and MAGI-2.'),
+        audio_refs: z.array(z.string()).optional().describe('Reference audio labels from the Audio Index block, e.g. ["audio_1"], or HTTPS provider URLs returned by run_code Node media preparation. Use for voice identity, beat sync, pacing, or music reference. Mention each one as <<<audio_N>>> in story_prompt. Supported by HappyWan, SeeDance, Wan 3.0, MiniMax H3, FAL H3 Max, and MAGI-2.'),
         reference_voice_ids: z.array(z.string()).max(3).optional().describe('Grok Imagine Video 1.5 preset xAI voice ids, e.g. ["eve"] or ["eve","leo"]. Reference them as <AUDIO_0>, <AUDIO_1> in story_prompt. Do not use Audio Index labels or uploaded URLs here.'),
         video_ref_url: z.string().optional().describe('External reference video URL (from workspace/skill assets via list_files). For timeline videos, just use <<<media_N>>> — they are auto-routed. Only use this for external URLs not in Media Index. SeeDance 2.0 video references must be <=50MB, width/height 300-6000px, aspect ratio 0.4-2.5, frame pixels 409,600-2,086,876. Seedance 2.5 accepts .mp4/.mov <=200MB, width/height 300-6000px, frame pixels 409,600-8,295,044, 4-30s each and <=30s total. MiniMax H3 video references must be <=50MB, width/height 256-5760px, aspect ratio 0.4-2.5, with at most 3 videos totaling <=15s. Kling 4.0 video references: each >=3s, <=30s combined (Flash <=20s), <=200MB each, 720-2160px per side, 24-60fps; max 5 videos for generation or exactly one for editing. Google Omni accepts one reference video in Makaron. Grok edit accepts one MP4 up to 8.7 seconds; Grok extend accepts one MP4 from 2 to 15 seconds.'),
         video_ref_type: z.enum(['base', 'feature']).optional().describe('How to use an external reference video. feature (default): reference motion/style. base: direct edit. For Gemini Omni or Seedance 2.5 continuation, also set video_operation="extend". Timeline videos are auto-routed from <<<media_N>>>.'),
         keep_original_sound: z.boolean().optional().describe('Provider-native source-sound toggle. Use only when the selected model explicitly supports it, Kling 4.0 / Flash edit (always preserves original audio). For other models, describe the sound request naturally in story_prompt.'),
-        video_operation: z.enum(['generate', 'edit', 'extend']).optional().describe('Typed video operation. Grok, Gemini Omni, and Seedance 2.5 support edit/extend; both require a video reference. Grok edit preserves source duration/aspect and caps output at 720p; Grok extend adds 2-10s.'),
+        video_operation: z.enum(['generate', 'edit', 'extend']).optional().describe('Typed video operation. HappyWan, Grok, Gemini Omni and Seedance 2.5 support edit/extend and need a source video. HappyWan uses the first video as the source. Grok edit preserves source duration/aspect and caps output at 720p; Grok extend adds 2-10s.'),
         extend_direction: z.enum(['forward', 'backward']).optional().describe('Direction for Seedance 2.5 video extension. Gemini Omni only extends forward.'),
         generate_audio: z.boolean().optional().describe('Generate synchronized model-native audio. Supported providers default to true. Set false only when the user explicitly requests a silent video; otherwise describe the desired sound naturally in story_prompt and let the video model render it.'),
         content_filter: z.boolean().optional().describe('Seedance 2.5-only output content filter. Omit it for every other model. Seedance 2.5 defaults to true; set false only after explicit user confirmation, including the Mature Mode recovery action, because it costs 10% more. Never infer or auto-enable Mature Mode from prompt wording.'),
@@ -1933,10 +1934,17 @@ function createGenerateAnimationTool(
         const videoModel = videoSelection.model;
         const native4k = isSeedance25Native4k(videoModel, videoSelection.resolution);
         const isMagi2 = videoModel === 'magi-2';
-        const protectedSubmission = native4k || isMagi2;
+        const isHappyWan = videoModel === 'happywan';
+        const protectedSubmission = native4k || isMagi2 || isHappyWan;
         const protectedVideoRequestKey = JSON.stringify({ story_prompt, model: videoModel, resolution: videoSelection.resolution, duration, aspect_ratio, media_refs, audio_refs, video_ref_url, video_ref_type, video_operation, extend_direction, generate_audio, image_workflow, content_filter, output_format, web_search, snapshots: ctx.snapshotImages });
         if (protectedSubmission && protectedVideoReceipts.has(protectedVideoRequestKey)) return protectedVideoReceipts.get(protectedVideoRequestKey)!;
         if (native4k && !ctx.userId) return invalidRequest(videoModel, 'Native 4K requires an authenticated workspace for complete cost disclosure and billing.');
+        const happyWanRun = ctx.agentRunId ?? ctx.execution?.runId;
+        if (isHappyWan && (!happyWanRun || !ctx.userId || !ctx.projectId)) {
+          return invalidRequest(videoModel, 'HappyWan requires an authenticated project and Agent run.');
+        }
+        const happyWanRequestId = isHappyWan ? createHash('sha256').update(happyWanRun + protectedVideoRequestKey).digest('hex')
+          .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-4$3-8$4-$5') : undefined;
         let disclosureQuote: Awaited<ReturnType<typeof quoteVideo>> | undefined;
         const retirementError = getVideoModelRetirementError(videoModel);
         if (retirementError) return invalidRequest(videoModel, retirementError);
@@ -1960,7 +1968,7 @@ function createGenerateAnimationTool(
           if (resolvedAudioRefs.error) {
             return { success: false as const, message: resolvedAudioRefs.error };
           }
-          if (resolvedAudioRefs.audioUrls.length > 0 && videoRoute.provider !== 'seedance' && videoRoute.provider !== 'mulerouter' && videoRoute.provider !== 'minimax' && videoRoute.provider !== 'fal-sync' && videoModel !== 'fal-h3-max' && !isMagi2) {
+          if (resolvedAudioRefs.audioUrls.length > 0 && videoRoute.provider !== 'seedance' && videoRoute.provider !== 'mulerouter' && videoRoute.provider !== 'minimax' && videoRoute.provider !== 'fal-sync' && videoModel !== 'fal-h3-max' && !isMagi2 && !isHappyWan) {
             return {
               success: false as const,
               message: videoRoute.provider === 'google-omni'
@@ -2065,7 +2073,7 @@ function createGenerateAnimationTool(
             };
           }
           const allVideoUrls = [...(video_ref_url ? [video_ref_url] : []), ...autoVideoUrls];
-          if (video_ref_url && autoVideoUrls.length > 0 && videoModel !== 'seedance-2.5' && videoModel !== 'seedance-2.5-eco' && videoModel !== 'seedance-2.5-flash' && videoModel !== 'wan-3.0' && videoModel !== 'wan-3.0-prime' && !isMagi2) {
+          if (video_ref_url && autoVideoUrls.length > 0 && videoModel !== 'seedance-2.5' && videoModel !== 'seedance-2.5-eco' && videoModel !== 'seedance-2.5-flash' && videoModel !== 'wan-3.0' && videoModel !== 'wan-3.0-prime' && !isMagi2 && !isHappyWan) {
             return {
               success: false as const,
               message: 'Do not mix video_ref_url with timeline video markers in one generation. For a local segment edit, pass only the extracted segment as video_ref_url and remove any <<<media_N>>> markers that point to timeline videos.',
@@ -2148,7 +2156,7 @@ function createGenerateAnimationTool(
           });
           let providerVideoRefUrl = video_ref_url;
           let providerAutoVideoUrls = autoVideoUrls;
-          if (allVideoUrls.length > 0 && ctx.userId && ctx.projectId && !isGoogleOmniStateful && !forceUpscale) {
+          if (allVideoUrls.length > 0 && ctx.userId && ctx.projectId && !isHappyWan && !isGoogleOmniStateful && !forceUpscale) {
             const { prepareProviderVideoReferences } = await import('@/lib/provider-video-reference');
             const referenceSupabase = ctx.supabase || (await import('@/lib/supabase/service')).getSupabaseAdmin();
             const prepared = await prepareProviderVideoReferences({
@@ -2245,7 +2253,11 @@ function createGenerateAnimationTool(
           };
           const grokSubscriptionPreferred = videoModel === 'grok'
             && await isGrokSubscriptionAllowedUser(ctx.userId);
-          if (grokSubscriptionPreferred) {
+          if (isHappyWan) {
+            createVideoInput.billingRequestId = happyWanRequestId;
+            createVideoInput.billingSource = 'app';
+            createVideoInput.maxCredits = max_credits;
+          } else if (grokSubscriptionPreferred) {
             createVideoInput.onBeforeGrokApiFallback = reserveGrokApiCredits;
           } else if ((videoRoute.provider === 'fal-h3-max' || videoModel === 'seedance-2.5-flash' || protectedSubmission || forceUpscale) && ctx.userId) {
             createVideoInput.onBeforeProviderSubmit = async usage => {
@@ -2276,7 +2288,10 @@ function createGenerateAnimationTool(
               status: 'processing' as const,
               message: 'Google Omni video job queued in Makaron.',
             }
-            : await createVideo(createVideoInput);
+            : isHappyWan
+              ? await submitMcpVideo(createVideoInput, { userId: ctx.userId!, apiKeyId: null, toolName: reservationToolName })
+              : await createVideo(createVideoInput);
+          if (isHappyWan && skillResult.billingQuote) billingQuote = skillResult.billingQuote;
 
           if (disclosureQuote) {
             native4kDisclosures.add(protectedVideoRequestKey);
@@ -2330,7 +2345,7 @@ function createGenerateAnimationTool(
           const supabase = getSupabaseAdmin();
           const sourceUrls = [...referencedImageUrls, ...allVideoUrls].filter((u): u is string => !!u);
 
-          const snapshotId = crypto.randomUUID();
+          const snapshotId = happyWanRequestId ?? crypto.randomUUID();
           const { VIDEO_PLACEHOLDER_IMAGE } = await import('@/lib/editor/timeline-derivations');
           const videoMeta: import('@/types').VideoMeta = {
             taskId,
@@ -2356,7 +2371,7 @@ function createGenerateAnimationTool(
             providerUrl: skillResult.videoUrl,
             createdAt: new Date().toISOString(),
             creditsCharged: reservedVideoCredits,
-            ...(reservedVideoCredits > 0 ? { billingQuote } : {}),
+            ...(reservedVideoCredits > 0 || isHappyWan ? { billingQuote } : {}),
             ...(completion_actions?.length ? {
               completionActions: completion_actions.slice(0, 4).map(action => ({
                 label: action.label,
@@ -2379,7 +2394,7 @@ function createGenerateAnimationTool(
             type: 'video',
             video_meta: videoMeta,
           });
-          if (insertError) {
+          if (insertError && !(isHappyWan && insertError.code === '23505')) {
             console.error('[generate_animation] snapshot insert failed:', insertError.message);
             throw new Error(`DB insert failed: ${insertError.message}`);
           }

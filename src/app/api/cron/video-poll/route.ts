@@ -96,7 +96,8 @@ export async function GET(req: NextRequest) {
       if (changed) processed++
       continue
     }
-    const isMagi2 = vm.model === 'magi-2'
+    const isHappyWan = vm.taskId.startsWith('fal-happywan-')
+    const needsPermanentSource = vm.model === 'magi-2' || isHappyWan
     const createdAt = vm.createdAt || snap.created_at
     const createdAtMs = new Date(createdAt).getTime()
     const age = Number.isFinite(createdAtMs) ? Date.now() - createdAtMs : 0
@@ -131,6 +132,8 @@ export async function GET(req: NextRequest) {
       } else if (vm.taskId.startsWith('minimax-h3-')) {
         const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
         result = await getMinimaxVideoTask(vm.taskId)
+      } else if (isHappyWan) {
+        result = await (await import('@/lib/fal-happywan')).getHappyWanVideoTask(vm.taskId)
       } else if (vm.taskId.startsWith('fal-h3max-')) {
         const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
         result = await getFalH3MaxVideoTask(vm.taskId)
@@ -142,28 +145,32 @@ export async function GET(req: NextRequest) {
         result = await getKlingTask(vm.taskId)
       }
 
+      if (isHappyWan && ownerUserId && (result.status === 'completed' || result.status === 'failed')) {
+        await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, vm.taskId, result.status)
+      }
       if (result.status === 'failed') {
         if (vm.taskId.startsWith('video-retake-')) processed++
         else if (await tryHandleVideoFailure(snap.id, result.error)) processed++
       } else if (result.status === 'completed' && result.videoUrl) {
         const updatedMeta = { ...vm, status: 'completed' as const, videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? vm.resolution } : {}) }
-        if (isMagi2 && ownerUserId) {
+        if (needsPermanentSource && ownerUserId) {
           const { uploadVideo } = await import('@/lib/supabase/storage')
           const response = await fetch(result.videoUrl, { signal: AbortSignal.timeout(90_000) })
-          if (!response.ok) throw new Error(`MAGI-2 output download failed (HTTP ${response.status}).`)
+          if (!response.ok) throw new Error(`Provider output download failed (HTTP ${response.status}).`)
           const buffer = new Uint8Array(await response.arrayBuffer())
-          const { probeMP4Dimensions } = await import('@/lib/mp4-probe')
+          const { probeMP4Dimensions, probeMP4Duration } = await import('@/lib/mp4-probe')
           const dimensions = probeMP4Dimensions(buffer)
-          if (!dimensions) throw new Error('MAGI-2 result is not a readable MP4.')
+          if (!dimensions) throw new Error('Provider result is not a readable MP4.')
           const permanentUrl = await uploadVideo(admin, ownerUserId, snap.project_id, snap.id, buffer)
-          if (!permanentUrl) throw new Error('Could not save the MAGI-2 original.')
+          if (!permanentUrl) throw new Error('Could not save the provider original.')
           Object.assign(updatedMeta, dimensions, {
+            ...(isHappyWan ? { duration: probeMP4Duration(buffer) ?? vm.duration } : {}),
             videoUrl: permanentUrl,
             videoPath: `${ownerUserId}/${snap.project_id}/videos/${snap.id}.mp4`,
           })
         }
         const update = admin.from('snapshots').update({ video_meta: updatedMeta }).eq('id', snap.id)
-        if (isMagi2) update.eq('video_meta->>taskId', vm.taskId).eq('video_meta->>status', 'processing')
+        if (needsPermanentSource) update.eq('video_meta->>taskId', vm.taskId).eq('video_meta->>status', 'processing')
         await update
         if (ownerUserId) {
           const { ensureVideoPosterForSnapshot } = await import('@/lib/video-poster-repair')
@@ -179,12 +186,12 @@ export async function GET(req: NextRequest) {
         processed++
       }
       // still processing after 30min → mark timeout
-      if (!isMagi2 && result.status !== 'completed' && result.status !== 'failed' && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
+      if (!needsPermanentSource && result.status !== 'completed' && result.status !== 'failed' && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
         if (await tryHandleVideoFailure(snap.id, 'Timed out after 30 minutes')) processed++
       }
     } catch (e) {
       console.error(`[cron/video-poll] Error polling ${snap.id}:`, e)
-      if (!isMagi2 && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
+      if (!needsPermanentSource && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
         if (await tryHandleVideoFailure(snap.id, 'Provider polling failed after 30 minutes')) processed++
       }
     }

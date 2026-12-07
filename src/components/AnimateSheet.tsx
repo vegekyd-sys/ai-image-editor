@@ -8,7 +8,7 @@ import MediaRefText from '@/components/MediaRefText';
 import { resolveRetakeDetailPrompt } from '@/lib/video-retake-references';
 import { getThumbnailUrl } from '@/lib/supabase/storage';
 import { getModelInfo, getVideoModels } from '@/lib/model-registry';
-import { getDefaultVideoModelId, getVideoModelCapability, normalizeVideoResolution } from '@/lib/video-model-capabilities';
+import { getDefaultVideoModelId, getVideoModelCapability, normalizeVideoResolution, type VideoGenerationOperation, type VideoAspectRatioInput } from '@/lib/video-model-capabilities';
 
 interface AnimateSheetProps {
   snapshots: Snapshot[];
@@ -43,8 +43,20 @@ export default function AnimateSheet({
   const { prompt, userHint, status, error, duration, videoModel = getDefaultVideoModelId(), videoResolution = 'auto' } = animationState;
   const videoModels = getVideoModels();
   const videoCapability = getVideoModelCapability(videoModel);
+  const isHappyWan = videoModel === 'happywan';
+  const [happyWanOperation, setHappyWanOperation] = useState<VideoGenerationOperation>('generate');
+  const [happyWanSourceId, setHappyWanSourceId] = useState('');
+  const [happyWanAudio, setHappyWanAudio] = useState(true);
+  const [happyWanAspect, setHappyWanAspect] = useState<VideoAspectRatioInput>('auto');
+  const happyWanRequest = useRef<{ body: string; id: string } | null>(null);
+  const submittingHappyWan = useRef(false);
+  const happyWanSources = isHappyWan ? snapshots.filter(s => s.type === 'video' && s.videoMeta?.videoUrl && s.videoMeta.duration) : [];
+  const happyWanSource = happyWanSources.find(s => s.id === happyWanSourceId);
+  const happyWanEdit = isHappyWan && happyWanOperation === 'edit';
+  const quoteDuration = isHappyWan ? (happyWanEdit ? happyWanSource?.videoMeta?.duration : duration ?? 5) : duration;
+
   const resolutionOptions = videoCapability.supportedResolutions ?? [];
-  const durationOptions = videoCapability.supportedDurations
+  const durationOptions = isHappyWan ? Array.from({ length: 44 }, (_, i) => i + 2) : videoCapability.supportedDurations
     ?? [3, 4, 5, 7, 10, 15, 20, 30]
       .filter(seconds => seconds >= videoCapability.minOutputDuration && seconds <= videoCapability.maxOutputDuration);
   const resolvedResolution = videoResolution === 'auto'
@@ -68,22 +80,22 @@ export default function AnimateSheet({
 
   const allSnapshots = snapshots.filter(s => s.imageUrl?.startsWith('http'));
   const activeSnapshots = allSnapshots.filter((_, i) => !excludedIndices.has(i));
-  const activeUrls = activeSnapshots.map(s => s.imageUrl!);
+  const activeUrls = activeSnapshots.filter(s => !isHappyWan || s.type !== 'video').map(s => s.imageUrl!);
   const imageCount = activeUrls.length;
   const isMagi2 = videoModel === 'magi-2';
-  const tooManyImages = isMagi2 && imageCount > (videoCapability.maxImageReferences ?? 10);
-  const validImageCount = !tooManyImages && (isMagi2 || imageCount > 0);
+  const tooManyImages = (isMagi2 || isHappyWan) && imageCount > (videoCapability.maxImageReferences ?? 10);
+  const validImageCount = !tooManyImages && (isMagi2 || isHappyWan || imageCount > 0);
   const [quote, setQuote] = useState<{ key: string; credits: number } | null>(null);
-  const quoteKey = JSON.stringify({ model: videoModel, resolution: videoResolution, durationSec: duration, imageCount, ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
+  const quoteKey = JSON.stringify({ model: videoModel, resolution: videoResolution, durationSec: quoteDuration, imageCount, ...(isHappyWan ? { operation: happyWanOperation, referenceVideoDurationSec: happyWanSource?.videoMeta?.duration ?? undefined } : {}), ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
   useEffect(() => {
-    if (isDetail || duration == null) return;
+    if (isDetail || quoteDuration == null) return;
     const controller = new AbortController();
     fetch('/api/billing/video-quote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: quoteKey, signal: controller.signal })
       .then(async response => { if (!response.ok) throw new Error(); return response.json(); })
       .then(result => setQuote({ key: quoteKey, credits: result.credits }))
       .catch(() => { if (!controller.signal.aborted) setQuote(null); });
     return () => controller.abort();
-  }, [isDetail, duration, quoteKey]);
+  }, [isDetail, quoteDuration, quoteKey]);
 
   // ── Drag-to-dismiss (mobile only) ──
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -135,29 +147,40 @@ export default function AnimateSheet({
 
   const handleGenerateScript = useCallback(() => {
     if (!validImageCount || activeUrls.length < 1) return;
-    const urls = isMagi2 || activeUrls.length <= 7
+    const urls = isHappyWan || isMagi2 || activeUrls.length <= 7
       ? activeUrls
       : [0, 1, 2, Math.floor(activeUrls.length / 2), activeUrls.length - 3, activeUrls.length - 2, activeUrls.length - 1]
         .map(i => activeUrls[Math.min(i, activeUrls.length - 1)]);
     onStateChange({ imageUrls: urls, error: null, prompt: '' });
     onGeneratePrompt?.(urls);
-  }, [activeUrls, isMagi2, validImageCount, onStateChange, onGeneratePrompt]);
+  }, [activeUrls, isHappyWan, isMagi2, validImageCount, onStateChange, onGeneratePrompt]);
 
   const handleGenerate = useCallback(async () => {
-    if (!prompt.trim() || !validImageCount) return;
-    const urls = isMagi2 || activeUrls.length <= 7
+    if (!prompt.trim() || !validImageCount || (isHappyWan && (submittingHappyWan.current || quote?.key !== quoteKey))) return;
+    const urls = isHappyWan || isMagi2 || activeUrls.length <= 7
       ? activeUrls
       : [0, 1, 2, Math.floor(activeUrls.length / 2), activeUrls.length - 3, activeUrls.length - 2, activeUrls.length - 1]
         .map(i => activeUrls[Math.min(i, activeUrls.length - 1)]);
     onStateChange({ imageUrls: urls, status: 'submitting', error: null });
     try {
+      const body = {
+        projectId, imageUrls: urls, prompt: prompt.trim(), duration: isHappyWan ? quoteDuration : duration, videoModel, videoResolution,
+        ...(isHappyWan ? { videoOperation: happyWanOperation, videoUrl: happyWanSource?.videoMeta?.videoUrl,
+          aspectRatio: happyWanOperation === 'generate' ? happyWanAspect : 'auto', generateAudio: happyWanAudio } : {}),
+      };
+      if (isHappyWan) {
+        submittingHappyWan.current = true;
+        const fingerprint = JSON.stringify(body);
+        if (happyWanRequest.current?.body !== fingerprint) happyWanRequest.current = { body: fingerprint, id: crypto.randomUUID() };
+      }
       const res = await fetch('/api/video-snapshot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projectId, imageUrls: urls, prompt: prompt.trim(), duration, videoModel, videoResolution }),
+        body: JSON.stringify({ ...body, ...(isHappyWan ? { billingRequestId: happyWanRequest.current?.id, maxCredits: quote?.credits } : {}) }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to create task');
+      happyWanRequest.current = null;
       onStateChange({ taskId: json.taskId, snapshotId: json.snapshotId, status: 'polling', pollSeconds: 0 });
     } catch (err) {
       const raw = String(err);
@@ -165,10 +188,14 @@ export default function AnimateSheet({
         : raw.includes('500') || raw.includes('502') || raw.includes('503') ? t('animate.errFailed')
         : raw.replace(/Error:\s*/g, '').replace(/<[^>]+>/g, '').slice(0, 100);
       onStateChange({ error: friendly, status: 'error' });
+    } finally {
+      submittingHappyWan.current = false;
     }
-  }, [prompt, projectId, activeUrls, duration, videoModel, videoResolution, isMagi2, validImageCount, onStateChange, t]);
+  }, [prompt, projectId, activeUrls, duration, videoModel, videoResolution, isMagi2, isHappyWan, quote, quoteKey,
+    happyWanOperation, happyWanSource, happyWanAspect, happyWanAudio, quoteDuration, validImageCount, onStateChange, t]);
 
-  const canGenerate = prompt.trim().length > 0 && status === 'ready' && validImageCount;
+  const canGenerate = prompt.trim().length > 0 && status === 'ready' && validImageCount
+    && (!isHappyWan || (quote?.key === quoteKey && (happyWanOperation === 'generate' || Boolean(happyWanSource))));
   const canGenerateScript = validImageCount && imageCount > 0 && (status === 'idle' || status === 'error' || status === 'ready');
 
   // Detail filmstrip: use ALL snapshots (unfiltered) so @N matches Agent's Media Index
@@ -650,7 +677,7 @@ export default function AnimateSheet({
                   }}>{t('animate.model')}</div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {videoModels.map(m => (
-                      <button key={m.id} onClick={() => onStateChange({ videoModel: m.id, videoResolution: 'auto' })}
+                      <button key={m.id} onClick={() => onStateChange({ videoModel: m.id, videoResolution: 'auto', ...(m.id === 'happywan' ? { duration: 5 } : {}) })}
                         style={{
                           flex: '1 1 120px', padding: '8px 12px', borderRadius: 10,
                           border: `1px solid ${videoModel === m.id ? 'rgba(232,121,249,0.5)' : 'rgba(255,255,255,0.08)'}`,
@@ -666,7 +693,7 @@ export default function AnimateSheet({
               )}
 
               {status !== 'submitting' && tooManyImages && (
-                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t('animate.magi2.referenceLimit')}</p>
+                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t(isHappyWan ? 'animate.happywan.referenceLimit' : 'animate.magi2.referenceLimit')}</p>
               )}
 
               {/* Resolution selector */}
@@ -701,6 +728,47 @@ export default function AnimateSheet({
                 </div>
               )}
 
+              {isHappyWan && status !== 'submitting' && (
+                <div className="mb-3 flex flex-wrap items-end gap-3 text-sm text-white/80">
+                  <label className="grid gap-1">
+                    {t('animate.happywan.operation')}
+                    <select className="rounded-lg border border-white/20 bg-neutral-900 px-2 py-1.5"
+                      value={happyWanOperation} onChange={e => { setHappyWanOperation(e.target.value as VideoGenerationOperation); setHappyWanSourceId(''); }}>
+                      <option value="generate">{t('animate.happywan.generate')}</option>
+                      <option value="edit">{t('animate.happywan.edit')}</option>
+                      <option value="extend">{t('animate.happywan.extend')}</option>
+                    </select>
+                  </label>
+                  {happyWanOperation === 'generate' ? (
+                    <label className="grid gap-1">
+                      {t('animate.happywan.aspect')}
+                      <select className="rounded-lg border border-white/20 bg-neutral-900 px-2 py-1.5"
+                        value={happyWanAspect ?? 'auto'} onChange={e => setHappyWanAspect(e.target.value as VideoAspectRatioInput)}>
+                        <option value="auto">{t('model.resolution.auto')}</option>
+                        {videoCapability.supportedAspectRatios?.map(ratio => <option key={ratio}>{ratio}</option>)}
+                      </select>
+                    </label>
+                  ) : (
+                    <label className="grid gap-1">
+                      {t('animate.happywan.source')}
+                      <select className="rounded-lg border border-white/20 bg-neutral-900 px-2 py-1.5"
+                        value={happyWanSourceId} onChange={e => setHappyWanSourceId(e.target.value)}>
+                        <option value="">{t('animate.happywan.selectSource')}</option>
+                        {happyWanSources.map(source => (
+                          <option key={source.id} value={source.id}>
+                            {t('animate.happywan.source')} {snapshots.indexOf(source) + 1} · {t('animate.seconds', seconds(source.videoMeta!.duration!))}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <label className="flex min-h-9 items-center gap-2">
+                    <input type="checkbox" checked={happyWanAudio} onChange={e => setHappyWanAudio(e.target.checked)} />
+                    {t('animate.happywan.audio')}
+                  </label>
+                </div>
+              )}
+
               {/* Duration + cost row */}
               {status !== 'submitting' && (
                 <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
@@ -709,8 +777,10 @@ export default function AnimateSheet({
                       fontSize: '0.7rem', color: 'rgba(255,255,255,0.35)',
                       fontWeight: 600, marginBottom: 5, letterSpacing: '0.03em',
                     }}>{t('animate.duration')}</div>
-                    <select
-                      value={duration ?? 'smart'}
+                    {happyWanEdit ? (
+                      <div className="text-sm text-white/60">{quoteDuration ? t('animate.seconds', seconds(quoteDuration)) : t('animate.happywan.sourceDuration')}</div>
+                    ) : <select
+                      value={isHappyWan ? duration ?? 5 : duration ?? 'smart'}
                       onChange={e => {
                         const v = e.target.value;
                         onStateChange({ duration: v === 'smart' ? null : Number(v) });
@@ -726,8 +796,8 @@ export default function AnimateSheet({
                       {durationOptions.map(s => (
                         <option key={s} value={s}>{t('animate.seconds', s)}</option>
                       ))}
-                      <option value="smart">{t('animate.smart')}</option>
-                    </select>
+                      {!isHappyWan && <option value="smart">{t('animate.smart')}</option>}
+                    </select>}
                   </div>
                   <div style={{ flex: 1 }}>
                     <div style={{
@@ -739,7 +809,7 @@ export default function AnimateSheet({
                       borderRadius: 10, border: '1px solid rgba(255,255,255,0.06)',
                       fontSize: '0.82rem', color: 'rgba(255,255,255,0.4)',
                     }}>
-                      {duration != null
+                      {quoteDuration != null
                         ? quote?.key === quoteKey
                           ? t('mediaPricing.quoteCredits').replace('{credits}', String(quote.credits))
                           : t('mediaPricing.quoteUnavailable')

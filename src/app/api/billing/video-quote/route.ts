@@ -10,6 +10,8 @@ export async function POST(req: Request) {
     model: z.string(), resolution: z.enum(['auto','360p','480p','720p','768p','1080p','2k','4k']),
     imageUrls: z.array(z.string().url()).max(9).optional(),
     durationSec: z.number().positive().max(120), imageCount: z.number().int().nonnegative().max(100),
+    operation: z.enum(['generate', 'edit', 'extend']).optional(),
+    referenceVideoDurationSec: z.number().finite().nonnegative().max(45).optional(),
   }).strict().safeParse(await req.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
   try {

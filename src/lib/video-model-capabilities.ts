@@ -1,3 +1,4 @@
+import { HAPPYWAN_MODEL, HAPPYWAN_ENDPOINTS, HAPPYWAN_RATES, happyWanRateFactor } from './happywan-contract'
 import { estimateH3MaxReferenceInput } from './h3-max-reference-estimate'
 
 export interface VideoModelCapability {
@@ -36,7 +37,7 @@ export interface VideoModelCapability {
   defaultResolution?: VideoResolution
   supportedAspectRatios?: VideoAspectRatio[]
   estimatedCostPerSecondUsdByResolution?: Partial<Record<VideoResolution, number>>
-  provider?: 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'piapi' | 'evolink'
+  provider?: 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'fal-happywan' | 'piapi' | 'evolink'
   providerModel?: string
   /** Selection policy is exposed with capabilities; live totals still come from quoteVideo. */
   highCostResolutions?: VideoResolution[]
@@ -99,6 +100,19 @@ export const DEFAULT_VIDEO_REPLICATION_MODEL_ID = 'wan-3.0-prime'
 export const DEFAULT_VIDEO_REPLICATION_RESOLUTION: VideoResolution = '720p'
 
 const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
+  [HAPPYWAN_MODEL]: {
+    id: HAPPYWAN_MODEL, label: 'HappyWan', minOutputDuration: 2, maxOutputDuration: 45,
+    maxReferenceVideoDuration: 45, supportsVideoReference: true, supportsBaseVideoEdit: true,
+    supportsVideoExtend: true, maxImageReferences: 50, maxVideoReferences: 10,
+    maxAudioReferences: 10, maxTotalReferences: 70, maxPromptCharacters: 20_000,
+    referenceVideoSize: { maxFileSizeMb: 100, description: 'MP4/MOV, 24–60 fps, 2–45 seconds, at most 100 MB per clip' },
+    defaultImageWorkflow: 'reference-to-video', longVideoChunkSeconds: 45,
+    supportedResolutions: ['480p', '720p', '1080p'], defaultResolution: '720p',
+    supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    estimatedCostPerSecondUsdByResolution: HAPPYWAN_RATES,
+    estimatedInputCostUsdPerVideoSecondByResolution: HAPPYWAN_RATES,
+    provider: 'fal-happywan', providerModel: HAPPYWAN_ENDPOINTS.text,
+  },
   'kling-4': {
     id: 'kling-4',
     pricing: { requiresReferenceTariff: true }, label: 'Kling 4.0', minOutputDuration: 3, maxOutputDuration: 30,
@@ -664,6 +678,7 @@ export function normalizeVideoModelId(model?: string | null): string {
   if (['kling4-flash', 'kling-4.0-flash', 'kling 4.0 flash', 'kling 4 flash'].includes(normalized)) return 'kling-4-flash'
   if (['seedance25-flash', 'seedance-2-5-flash', 'seedance 2.5 flash'].includes(normalized)) return 'seedance-2.5-flash'
   if (normalized === 'seedance-2.5-native') return 'seedance-2.5'
+  if (['happywan', 'happy wan', 'happy-wan', 'happywan-1.0'].includes(normalized)) return HAPPYWAN_MODEL
   if (['fal-h3-max', 'fal h3 max'].includes(normalized)) return 'fal-h3-max'
   if (['fal h3 turbo'].includes(normalized)) return 'minimax-h3-max'
   if (normalized === 'seedance2-fast' || normalized === 'seedance-2.0-fast' || normalized === 'seedance_fast') {
@@ -868,7 +883,7 @@ function getSeedanceProviderBase(model?: string | null): string | undefined {
 
 export function supportsNativeTextToVideo(model?: string | null): boolean {
   const id = normalizeVideoModelId(model)
-  return id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
+  return id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
 }
 
 export function resolveVideoProviderModel(options: {
@@ -904,6 +919,10 @@ export function resolveVideoProviderModel(options: {
     return options.operation === 'edit' ? `${prefix}-video-edit` : hasReferenceMedia ? `${prefix}-reference-to-video` : `${prefix}-text-to-video`
   }
 
+  if (route.model === HAPPYWAN_MODEL) {
+    if (options.operation === 'edit' || options.operation === 'extend') return HAPPYWAN_ENDPOINTS[options.operation]
+    return HAPPYWAN_ENDPOINTS[hasReferenceMedia ? 'reference' : 'text']
+  }
   if (route.model === 'fal-h3-max') return hasReferenceMedia ? 'minimax/h3-max/reference-to-video' : 'minimax/h3-max/text-to-video'
 
   if (route.model === 'minimax-h3-max') {
@@ -1042,6 +1061,9 @@ export function estimateVideoProviderCostUsd(options: {
   // $0.01/s. Generation/reference modes use the 1.5 resolution table above.
   const perSecond = isGrokVideoInput ? 0.07 : route.estimatedCostPerSecondUsd
   if (perSecond == null) return undefined
+  if (normalizedModel === HAPPYWAN_MODEL) {
+    return (options.durationSec + (options.referenceVideoDurationSec ?? 0)) * perSecond * happyWanRateFactor()
+  }
   if (normalizedModel === 'kling-4' && (options.operation === 'edit' || (options.referenceVideoDurationSec ?? 0) > 0)) {
     const sourceSeconds = options.operation === 'edit' ? Math.ceil(options.referenceVideoDurationSec ?? 0) : options.referenceVideoDurationSec ?? 0
     return (options.durationSec + Math.max(options.durationSec, sourceSeconds)) * (route.resolution === '1080p' ? .141 : .094)
@@ -1144,6 +1166,9 @@ export function resolveVideoOutputDuration(options: {
 }): number | undefined {
   const capability = getVideoModelCapability(options.model)
   const normalizedModel = normalizeVideoModelId(options.model)
+  if (normalizedModel === HAPPYWAN_MODEL) {
+    return options.operation === 'edit' ? options.referenceVideoDuration : options.requestedDuration ?? 5
+  }
   if (normalizedModel === 'seedance-2.5-flash' && options.operation === 'edit') return options.referenceVideoDuration
   if (normalizedModel === 'grok' && options.operation === 'edit') {
     return options.referenceVideoDuration
@@ -1205,6 +1230,18 @@ export function validateVideoModelRequest(options: {
   const normalizedModel = normalizeVideoModelId(options.model)
   const retirementError = getVideoModelRetirementError(normalizedModel)
   if (retirementError) return retirementError
+  if (normalizedModel === HAPPYWAN_MODEL) {
+    if (options.operation !== 'edit' && options.outputDuration != null
+      && (!Number.isInteger(options.outputDuration) || options.outputDuration < 2 || options.outputDuration > 45)) {
+      return 'HappyWan duration must be a whole number from 2 to 45 seconds.'
+    }
+    if (options.operation && options.operation !== 'generate' && !options.hasVideoReference) {
+      return 'HappyWan editing and extension require a source video.'
+    }
+    if (options.operation && options.operation !== 'generate' && options.aspectRatio && options.aspectRatio !== 'auto') {
+      return 'HappyWan editing and extension keep the source aspect ratio. Use Auto.'
+    }
+  }
   if (normalizedModel === 'magi-2') {
     if (options.outputDuration != null && (!Number.isInteger(options.outputDuration) || options.outputDuration < 4 || options.outputDuration > 30)) {
       return 'MAGI-2 output duration must be a whole number from 4 to 30 seconds.'

@@ -111,7 +111,9 @@ async function pollVideoProvider(taskId: string, userId?: string): Promise<{ tas
   } else if (isMinimax) {
     const { getMinimaxVideoTask } = await import('@/lib/minimax-video');
     return getMinimaxVideoTask(taskId);
-  } else if (isFalH3Max) {
+  } else if (taskId.startsWith('fal-happywan-')) {
+      return { taskId: taskId, ...await (await import('@/lib/fal-happywan')).getHappyWanVideoTask(taskId) };
+    } else if (isFalH3Max) {
     const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video');
     return getFalH3MaxVideoTask(taskId);
   } else if (isSyncLipsync) {
@@ -602,6 +604,9 @@ export async function GET(
               try {
                 const taskId = videoMeta.taskId as string;
                 const pollResult = await pollVideoProvider(taskId, ownerUserId);
+                if (videoMeta.taskId.startsWith('fal-happywan-') && (pollResult.status === 'completed' || pollResult.status === 'failed')) {
+                  await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(run.user_id, videoMeta.taskId, pollResult.status);
+                }
                 if (pollResult.status === 'completed' && pollResult.videoUrl) {
                   if (taskId.startsWith('video-retake-') && isPermanentUrl(pollResult.videoUrl)) {
                     // Retake has already published its immutable full video and settled billing.

@@ -71,10 +71,10 @@ function persistProviderVideoAfterResponse(options: {
       const buffer = await fetchProviderVideoBuffer(options.providerVideoUrl)
       if (!buffer) return
 
-      const { probeMP4Dimensions } = await import('@/lib/mp4-probe')
-      const isMagi2 = options.videoMeta.model === 'magi-2'
+      const { probeMP4Dimensions, probeMP4Duration } = await import('@/lib/mp4-probe')
+      const needsPermanentSource = ['magi-2', 'happywan'].includes(options.videoMeta.model ?? '')
       const measured = probeMP4Dimensions(buffer)
-      if (isMagi2 && !measured) return
+      if (needsPermanentSource && !measured) return
       const dims = measured || { width: 1080, height: 1920 }
 
       const permanentUrl = await uploadVideo(options.admin, options.ownerUserId, options.projectId, options.snapshotId, buffer)
@@ -84,9 +84,10 @@ function persistProviderVideoAfterResponse(options: {
           status: 'completed',
           videoUrl: permanentUrl,
           providerUrl: options.providerVideoUrl,
-          videoPath: isMagi2
+          videoPath: needsPermanentSource
             ? `${options.ownerUserId}/${options.projectId}/videos/${options.snapshotId}.mp4`
             : `${options.ownerUserId}/projects/${options.projectId}/animation/${options.snapshotId}.mp4`,
+          ...(options.videoMeta.model === 'happywan' ? { duration: probeMP4Duration(buffer) ?? options.videoMeta.duration } : {}),
           width: dims.width,
           height: dims.height,
         }
@@ -94,7 +95,7 @@ function persistProviderVideoAfterResponse(options: {
           .from('snapshots')
           .update({ video_meta: finalMeta })
           .eq('id', options.snapshotId)
-        if (isMagi2) update.eq('video_meta->>taskId', options.videoMeta.taskId)
+        if (needsPermanentSource) update.eq('video_meta->>taskId', options.videoMeta.taskId)
         await update
         console.log(`Video snapshot ${options.snapshotId} persisted (${dims.width}x${dims.height})`)
 
@@ -150,8 +151,8 @@ export async function GET(
     const videoMeta = snap.video_meta as VideoMeta
 
     // If already completed with permanent URL, return immediately (no provider call)
-    const isMagi2 = videoMeta.model === 'magi-2'
-    if (videoMeta.status === 'completed' && videoMeta.videoUrl && (!isMagi2 || isPermanentUrl(videoMeta.videoUrl))) {
+    const needsPermanentSource = ['magi-2', 'happywan'].includes(videoMeta.model ?? '')
+    if (videoMeta.status === 'completed' && videoMeta.videoUrl && (!needsPermanentSource || isPermanentUrl(videoMeta.videoUrl))) {
       const isPermanent = isPermanentUrl(videoMeta.videoUrl)
       const isRemotionExport = videoMeta.taskId?.startsWith('remotion-export-') === true
       if (isPermanent || isRemotionExport) {
@@ -310,6 +311,8 @@ export async function GET(
     } else if (isMinimax) {
       const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
       result = await getMinimaxVideoTask(videoMeta.taskId)
+    } else if (videoMeta.taskId.startsWith('fal-happywan-')) {
+      result = { taskId: videoMeta.taskId, ...await (await import('@/lib/fal-happywan')).getHappyWanVideoTask(videoMeta.taskId) }
     } else if (isFalH3Max) {
       const { waitForFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
       // H3 Max Turbo usually finishes a 5s/768p clip in roughly the time one normal
@@ -325,12 +328,15 @@ export async function GET(
       result = await getKlingTask(videoMeta.taskId)
     }
 
+    if (videoMeta.taskId.startsWith('fal-happywan-') && (result.status === 'completed' || result.status === 'failed')) {
+      await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, videoMeta.taskId, result.status)
+    }
     if (result.status === 'completed' && result.videoUrl) {
       const updatedMeta: VideoMeta = { ...videoMeta, status: 'completed', videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? videoMeta.resolution } : {}) }
 
       // Keep the MAGI-2 snapshot eligible for background polling while its
       // provider URL is copied to permanent project storage.
-      if (!isMagi2) {
+      if (!needsPermanentSource) {
         await admin.from('snapshots').update({ video_meta: updatedMeta }).eq('id', snapshotId)
       }
 

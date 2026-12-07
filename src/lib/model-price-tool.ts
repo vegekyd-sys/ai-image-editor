@@ -14,7 +14,7 @@ export const modelPriceRequestSchema = z.object({
   model: z.string().min(1).describe('Exact model from capabilities. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route. No auto or unknown-model substitution.'),
   resolution: z.string().optional().describe('Output resolution. Always pass the requested size here, e.g. "2K" for images or "720p" for videos. Omit only to quote the model default.'),
   operation: z.enum(['generate', 'edit', 'extend']).optional(),
-  duration_seconds: z.number().finite().positive().optional().describe('Requested output seconds; required for video/audio. Actual audio duration may differ.'),
+  duration_seconds: z.number().finite().positive().optional().describe('Requested output seconds. For HappyWan edit, use the first source clip length; include all video inputs separately.'),
   image_count: quantity.int().max(100).describe('Total input images, including edit base and every reference. Explicitly use 0 for none.'),
   video_reference_count: quantity.int().max(100).default(0),
   reference_video_seconds: quantity.optional().describe('Sum of input video seconds, including edit source; do not omit when video references exist.'),
@@ -117,6 +117,11 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       if (inputCountError) return unresolved(r, 'unsupported', inputCountError);
       const billsSource = pricing?.billsSourceDuration === 'always' || (r.operation === 'edit' && pricing?.billsSourceDuration === 'edit');
       if (billsSource && r.duration_seconds !== r.reference_video_seconds) return unresolved(r, 'unsupported', 'This operation bills measured source duration. Quote with output seconds equal to source seconds; a shorter requested edit is not a cheaper charge.');
+      if (model === 'happywan' && r.operation === 'edit'
+        && (r.duration_seconds! < 2 || r.duration_seconds! > 45 || r.duration_seconds! > r.reference_video_seconds!
+          || (r.video_reference_count === 1 && r.duration_seconds !== r.reference_video_seconds))) {
+        return unresolved(r, 'unsupported', 'HappyWan output follows the first source video. Use its length for the output and include all input videos in reference seconds.');
+      }
       const invalid = validateVideoModelRequest({ model, resolution, operation: r.operation, outputDuration: r.operation === 'edit' && pricing?.adaptiveEditDuration ? -1 : r.duration_seconds,
         referenceVideoDuration: r.reference_video_seconds, hasVideoReference: r.video_reference_count > 0,
         imageReferenceCount: r.image_count, videoReferenceCount: r.video_reference_count, audioReferenceCount: r.audio_reference_count });
