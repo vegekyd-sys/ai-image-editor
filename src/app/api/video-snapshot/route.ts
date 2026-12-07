@@ -12,7 +12,7 @@ import {
   reserveFixedCredits,
 } from '@/lib/billing/credits'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
-import { getVideoModelCapability, resolveProductVideoModelId, resolvePersistedVideoDuration, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo } from '@/lib/video-model-capabilities'
+import { getVideoModelCapability, resolveProductVideoModelId, resolvePersistedVideoDuration, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo, validateVideoResolutionRequest } from '@/lib/video-model-capabilities'
 import { native4kQuoteResult, native4kNeedsDisclosure } from '@/lib/billing/seedance25-native4k'
 import { isSeedance25Native4k } from '@/lib/video-model-capabilities'
 import { quoteVideo } from '@/lib/billing/media-pricing'
@@ -76,6 +76,16 @@ export async function POST(req: NextRequest) {
     const native4k = isSeedance25Native4k(selectedVideoModel, videoRoute.resolution)
     const isMagi2 = selectedVideoModel === 'magi-2'
     const isHappyWan = selectedVideoModel === 'happywan'
+    if (isHappyWan) {
+      const resolutionError = validateVideoResolutionRequest({ model: selectedVideoModel, resolution: videoResolution })
+      if (resolutionError) return NextResponse.json({ error: resolutionError }, { status: 400 })
+      if (videoOperation != null && !['generate', 'edit', 'extend'].includes(videoOperation)) {
+        return NextResponse.json({ error: 'HappyWan supports generate, edit and extend.' }, { status: 400 })
+      }
+      if (maxCredits != null && !z.number().int().positive().safeParse(maxCredits).success) {
+        return NextResponse.json({ error: 'HappyWan credit ceiling must be a positive integer.' }, { status: 400 })
+      }
+    }
     const requestId = isHappyWan ? billingRequestId ?? randomUUID() : undefined
     if (isHappyWan && !z.string().uuid().safeParse(requestId).success) {
       return NextResponse.json({ error: 'HappyWan requires a valid billing request UUID.' }, { status: 400 })

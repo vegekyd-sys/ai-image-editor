@@ -1,3 +1,4 @@
+import { normalizeVideoModelId, validateVideoResolutionRequest } from '@/lib/video-model-capabilities'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { authenticateRequest } from '@/lib/api-auth'
@@ -14,6 +15,10 @@ export async function POST(req: Request) {
     referenceVideoDurationSec: z.number().finite().nonnegative().max(45).optional(),
   }).strict().safeParse(await req.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
+  if (normalizeVideoModelId(parsed.data.model) === 'happywan') {
+    const error = validateVideoResolutionRequest(parsed.data)
+    if (error) return NextResponse.json({ error }, { status: 400 })
+  }
   try {
     const dimensions = parsed.data.model === 'fal-h3-max' && parsed.data.imageUrls
       ? await (await import('@/lib/provider-image-preflight')).measureProviderImages(parsed.data.imageUrls, 'fal-h3-max') : undefined
