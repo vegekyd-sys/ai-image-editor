@@ -51,6 +51,10 @@ export function prepareHappyWanRequest(input: CreateVideoInput) {
   })
   if (invalid) throw new Error(invalid)
   if (!prompt || Array.from(prompt).length > 20_000) throw new Error('HappyWan requires a prompt of at most 20,000 characters.')
+  if ((input.imageWorkflow && input.imageWorkflow !== 'reference-to-video') ||
+    (input.generateAudio != null && typeof input.generateAudio !== 'boolean')) {
+    throw new Error('HappyWan requires subject references and a boolean native-audio setting.')
+  }
   if (!['generate', 'edit', 'extend'].includes(operation) || input.previousInteractionId || input.webSearch
     || input.outputFormat === 'mov' || input.keepOriginalSound || input.referenceVoiceIds?.length
     || input.contentFilter === false || (input.videoExtendDirection && (operation !== 'extend' || input.videoExtendDirection !== 'forward'))) {
@@ -162,7 +166,9 @@ export async function getHappyWanVideoTask(taskId: string) {
   if (!status.ok) throw new Error(`HappyWan status HTTP ${status.status}`)
   const state = await status.json()
   if (state.status === 'IN_QUEUE') return { status: 'pending' as const }
-  if (state.status === 'FAILED') return { status: 'failed' as const, error: 'HappyWan did not produce a video.' }
+  if (state.status === 'FAILED' || (state.status === 'COMPLETED' && typeof state.error_type === 'string' && state.error_type)) {
+    return { status: 'failed' as const, error: 'HappyWan did not produce a video.' }
+  }
   if (state.status !== 'COMPLETED') return { status: 'processing' as const }
   const response = await read('')
   const result = await response.json().catch(() => null)

@@ -1231,6 +1231,9 @@ export function validateVideoModelRequest(options: {
   const retirementError = getVideoModelRetirementError(normalizedModel)
   if (retirementError) return retirementError
   if (normalizedModel === HAPPYWAN_MODEL) {
+    if (options.imageWorkflow === 'image-to-video') {
+      return 'HappyWan uses images as subject references. First-frame, last-frame and dual-frame modes are unavailable.'
+    }
     if (options.operation !== 'edit' && options.outputDuration != null
       && (!Number.isInteger(options.outputDuration) || options.outputDuration < 2 || options.outputDuration > 45)) {
       return 'HappyWan duration must be a whole number from 2 to 45 seconds.'
