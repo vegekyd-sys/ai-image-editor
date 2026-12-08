@@ -3,7 +3,7 @@ import { after } from 'next/server'
 import { authenticateRequest } from '@/lib/api-auth'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { getLegacyVideoTaskStatus } from '@/lib/legacy-video-status'
-import { getFalVideoStatusAdapter } from '@/lib/fal-video-status'
+import { getVideoStatusAdapter } from '@/lib/video-status-adapters'
 import { uploadVideo, isPermanentUrl } from '@/lib/supabase/storage'
 import type { VideoMeta } from '@/types'
 import { buildVideoFailureActions } from '@/lib/artifact-actions'
@@ -251,7 +251,7 @@ export async function GET(
     const isXai = videoMeta.taskId.startsWith('xai-')
     const isGoogleOmni = videoMeta.taskId.startsWith('google-omni-')
     const isMinimax = videoMeta.taskId.startsWith('minimax-h3-')
-    const falAdapter = getFalVideoStatusAdapter(videoMeta.taskId)
+    const statusAdapter = getVideoStatusAdapter(videoMeta.taskId)
     const isSyncLipsync = videoMeta.taskId.startsWith('sync3-')
     let result: { taskId: string; status: string; videoUrl?: string; error?: string } & Partial<import('@/lib/skills/get-video-status').GetVideoStatusResult>
     const realTaskId = isMotionControl ? videoMeta.taskId.slice(3) : videoMeta.taskId
@@ -309,11 +309,8 @@ export async function GET(
     } else if (isMinimax) {
       const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
       result = await getMinimaxVideoTask(videoMeta.taskId)
-    } else if (falAdapter) {
-      // H3 Max Turbo usually finishes a 5s/768p clip in roughly the time one normal
-      // provider poll takes end-to-end. Keep this request open briefly so the
-      // App receives the Fal playback URL without several authenticated round trips.
-      result = await falAdapter.query(videoMeta.taskId, { waitForTerminal: true })
+    } else if (statusAdapter) {
+      result = await statusAdapter.query(videoMeta.taskId, { waitForTerminal: true })
     } else if (isSyncLipsync) {
       const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync')
       result = await getSyncLipsyncTask(videoMeta.taskId)

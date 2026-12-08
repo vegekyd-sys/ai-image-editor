@@ -36,8 +36,11 @@ it('completes a CLI response through the owned Retake job without browser pollin
   expect(body).toMatchObject({ status: 'completed', incomplete: false, output: [{ type: 'video', status: 'completed', url }] });
 });
 
-it('keeps an artifact from an unsupported fal adapter in progress without polling Kling', async () => {
-  mocks.taskId = 'fal-future-video-task';
+it.each([
+  'fal-future-video-task',
+  'modelstudio-happywan-01999999-0000-7000-8000-000000000001',
+])('keeps the artifact %s in progress without polling Kling when its adapter is absent', async taskId => {
+  mocks.taskId = taskId;
   try {
     const response = await GET(new NextRequest('https://example.com/api/agent/run/run'), { params: Promise.resolve({ id: 'run' }) });
     expect(response.status).toBe(200);

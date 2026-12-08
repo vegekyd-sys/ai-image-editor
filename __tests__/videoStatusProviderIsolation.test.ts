@@ -41,6 +41,10 @@ const klingBase = 'https://api-beijing.klingai.com/v1/videos/omni-video'
 const piapiBase = 'https://api.piapi.ai/api/v1/task'
 const fetchMock = vi.fn()
 
+function modelStudioTask(index: number) {
+  return `modelstudio-happywan-01999999-0000-7000-8000-${String(index).padStart(12, '0')}`
+}
+
 function mockDatabase(reservations: string[], snapshots: Array<string | { taskId?: string; createdAt: string }> = []) {
   const rows = {
     mcp_video_reservations: reservations.map((task_id, i) => ({ id: `reservation-${i}`, task_id, user_id: 'owner', created_at: old })),
@@ -58,14 +62,21 @@ function mockDatabase(reservations: string[], snapshots: Array<string | { taskId
       lt: () => query,
       filter: () => query,
       or: (expression: string) => {
-        const conditions = expression.split(',').map(condition => {
+        const filter = /^and\(([^()]+)\),(.+)$/.exec(expression)
+        if (!filter) throw new Error(`Unexpected snapshot filter: ${expression}`)
+        const readPrefixes = (conditions: string, operator: string) => conditions.split(',').map(condition => {
           const match = /^video_meta->>taskId\.(not\.like|like)\.([a-z0-9-]+)\*$/.exec(condition)
-          if (!match) throw new Error(`Unexpected snapshot filter: ${condition}`)
-          return { exclude: match[1] === 'not.like', prefix: match[2] }
+          if (!match || match[1] !== operator) throw new Error(`Unexpected snapshot filter: ${condition}`)
+          return match[2]
         })
+        const explicitPrefixes = readPrefixes(filter[1], 'not.like')
+        const installedPrefixes = readPrefixes(filter[2], 'like')
         data = rows.snapshots.filter(snapshot => {
           const taskId = snapshot.video_meta.taskId
-          return taskId != null && conditions.some(({ exclude, prefix }) => taskId.startsWith(prefix) !== exclude)
+          return taskId != null && (
+            installedPrefixes.some(prefix => taskId.startsWith(prefix))
+            || !explicitPrefixes.some(prefix => taskId.startsWith(prefix))
+          )
         })
         return query
       },
@@ -129,8 +140,21 @@ describe('video status with tasks from another deployment', () => {
     expect(mocks.update.mock.calls).toEqual(foreignTasks.map(() => ['mcp_video_reservations', { last_checked_at: now }]))
   })
 
-  it('shares the 20 Snapshot slots among supported tasks even when 60 older fal tasks cannot be queried', async () => {
-    const olderForeignTasks = Array.from({ length: 60 }, (_, i) => `fal-other-video-${i}`)
+  it('skips the same ModelStudio HappyWan task in Snapshot cron and MCP reconciliation', async () => {
+    const taskId = modelStudioTask(1)
+    mockDatabase([taskId], [taskId])
+
+    const response = await pollCron(cronRequest())
+    expect(response.status).toBe(200)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(await response.json()).toMatchObject({ mcpProcessed: 0, processed: 0, total: 0 })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+    expect(mocks.update.mock.calls).toEqual([['mcp_video_reservations', { last_checked_at: now }]])
+  })
+
+  it.each(['fal', 'ModelStudio HappyWan'])('shares Snapshot slots among supported tasks behind 60 older %s tasks', async namespace => {
+    const olderForeignTasks = Array.from({ length: 60 }, (_, i) =>
+      namespace === 'fal' ? `fal-other-video-${i}` : modelStudioTask(i + 1))
     const createdAt = '2026-12-07T23:45:00.000Z'
     const queue = 'https://queue.fal.run/minimax'
     const h3 = [
@@ -165,19 +189,21 @@ describe('video status with tasks from another deployment', () => {
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
-  it.each(['kling', 'piapi'])('keeps an unmatched fal namespace out of the %s fallback', async provider => {
+  it.each(['kling', 'piapi'])('keeps unmatched provider namespaces out of the %s fallback', async provider => {
     vi.stubEnv('ANIMATE_PROVIDER', provider)
-    const result = await getVideoStatus({ taskId: 'fal-other-video-test', userId: 'owner' })
+    for (const taskId of ['fal-other-video-test', modelStudioTask(1)]) {
+      const result = await getVideoStatus({ taskId, userId: 'owner' })
+      expect(result).toMatchObject({ success: false, status: 'processing', queryFailed: true })
+      expect(result).not.toHaveProperty('queryUnavailable')
+    }
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(result).toMatchObject({ success: false, status: 'processing', queryFailed: true })
-    expect(result).not.toHaveProperty('queryUnavailable')
   })
 
-  it('returns a status lookup failure without a terminal generation status in both public polling routes', async () => {
+  it.each([foreignTask, modelStudioTask(1)])('returns a nonterminal query failure in both public polling routes for %s', async taskId => {
     vi.stubEnv('ANIMATE_PROVIDER', 'piapi')
-    mockDatabase([], [foreignTask])
+    mockDatabase([], [taskId])
     const request = new NextRequest('https://example.test')
-    const animation = await pollAnimation(request, { params: Promise.resolve({ taskId: foreignTask }) })
+    const animation = await pollAnimation(request, { params: Promise.resolve({ taskId }) })
     const snapshot = await pollSnapshot(request, { params: Promise.resolve({ snapshotId: 'snapshot-0' }) })
 
     expect(fetchMock).not.toHaveBeenCalled()
@@ -185,7 +211,7 @@ describe('video status with tasks from another deployment', () => {
     expect(mocks.rpc).not.toHaveBeenCalled()
     for (const response of [animation, snapshot]) {
       expect(response.status).toBe(200)
-      expect(await response.json()).toMatchObject({ taskId: foreignTask, status: 'processing', queryFailed: true })
+      expect(await response.json()).toMatchObject({ taskId, status: 'processing', queryFailed: true })
     }
   })
 
@@ -226,12 +252,15 @@ describe('video status with tasks from another deployment', () => {
     vi.stubEnv('ANIMATE_PROVIDER', provider)
     const base = provider === 'piapi' ? piapiBase : klingBase
     fetchMock.mockImplementation(async () => Response.json({ code: 0, data: { status: 'processing', task_status: 'processing' } }))
-    mockDatabase([], [legacyTask])
     const request = new NextRequest('https://example.test')
 
-    expect(await getVideoStatus({ taskId: legacyTask })).toMatchObject({ success: true, status: 'processing' })
-    expect((await pollAnimation(request, { params: Promise.resolve({ taskId: legacyTask }) })).status).toBe(200)
-    expect((await pollSnapshot(request, { params: Promise.resolve({ snapshotId: 'snapshot-0' }) })).status).toBe(200)
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(Array(3).fill(`${base}/${legacyTask}`))
+    const taskIds = [legacyTask, 'modelstudio-legacy-task']
+    for (const taskId of taskIds) {
+      mockDatabase([], [taskId])
+      expect(await getVideoStatus({ taskId })).toMatchObject({ success: true, status: 'processing' })
+      expect((await pollAnimation(request, { params: Promise.resolve({ taskId }) })).status).toBe(200)
+      expect((await pollSnapshot(request, { params: Promise.resolve({ snapshotId: 'snapshot-0' }) })).status).toBe(200)
+    }
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(taskIds.flatMap(taskId => Array(3).fill(`${base}/${taskId}`)))
   })
 })

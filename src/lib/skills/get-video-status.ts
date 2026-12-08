@@ -1,6 +1,6 @@
 import { VideoTaskLookupUnavailable } from '../video-provider-error';
 import { getLegacyVideoTaskStatus } from '../legacy-video-status';
-import { getFalVideoStatusAdapter } from '../fal-video-status';
+import { getVideoStatusAdapter } from '../video-status-adapters';
 
 export interface GetVideoStatusInput {
   taskId: string;
@@ -49,7 +49,7 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
     const isXai = taskId.startsWith('xai-');
     const isGoogleOmni = taskId.startsWith('google-omni-');
     const isMinimax = taskId.startsWith('minimax-h3-');
-    const falAdapter = getFalVideoStatusAdapter(taskId);
+    const statusAdapter = getVideoStatusAdapter(taskId);
     const isSyncLipsync = taskId.startsWith('sync3-');
 
     if (isSyncLipsync) {
@@ -138,9 +138,9 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
       };
     }
 
-    if (falAdapter) {
-      const result = await falAdapter.query(taskId);
-      const label = falAdapter.label(taskId);
+    if (statusAdapter) {
+      const result = await statusAdapter.query(taskId);
+      const label = statusAdapter.label(taskId);
       return {
         success: result.status !== 'failed',
         status: result.status,

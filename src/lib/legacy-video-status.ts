@@ -1,5 +1,5 @@
 import type { KlingTaskResult } from './kling'
-import { FAL_VIDEO_TASK_PREFIX } from './fal-video-status'
+import { hasReservedVideoTaskPrefix } from './video-status-adapters'
 
 type UnsupportedVideoLookup = {
   taskId: string
@@ -13,9 +13,7 @@ export async function getLegacyVideoTaskStatus(
   taskId: string,
   provider = process.env.ANIMATE_PROVIDER || 'kling',
 ): Promise<KlingTaskResult | UnsupportedVideoLookup> {
-  // Deployments share task records. A fal model can be registered in the
-  // submitting deployment but absent here. Reserve opaque IDs for legacy routing.
-  if (taskId.startsWith(FAL_VIDEO_TASK_PREFIX)) {
+  if (hasReservedVideoTaskPrefix(taskId)) {
     return {
       taskId,
       status: 'processing',

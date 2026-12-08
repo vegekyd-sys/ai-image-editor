@@ -3,7 +3,7 @@ import { after } from 'next/server'
 import { authenticateRequest } from '@/lib/api-auth'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { getLegacyVideoTaskStatus } from '@/lib/legacy-video-status'
-import { getFalVideoStatusAdapter } from '@/lib/fal-video-status'
+import { getVideoStatusAdapter } from '@/lib/video-status-adapters'
 import { uploadVideo } from '@/lib/supabase/storage'
 
 export const maxDuration = 300
@@ -41,7 +41,7 @@ export async function GET(
     const isXai = taskId.startsWith('xai-')
     const isGoogleOmni = taskId.startsWith('google-omni-')
     const isMinimax = taskId.startsWith('minimax-h3-')
-    const falAdapter = getFalVideoStatusAdapter(taskId)
+    const statusAdapter = getVideoStatusAdapter(taskId)
     const isSyncLipsync = taskId.startsWith('sync3-')
     let result: { taskId: string; status: string; videoUrl?: string; error?: string }
     const realTaskId = isMotionControl ? taskId.slice(3) : taskId
@@ -92,8 +92,8 @@ export async function GET(
     } else if (isMinimax) {
       const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
       result = await getMinimaxVideoTask(taskId)
-    } else if (falAdapter) {
-      result = await falAdapter.query(taskId)
+    } else if (statusAdapter) {
+      result = await statusAdapter.query(taskId)
     } else if (isSyncLipsync) {
       const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync')
       result = await getSyncLipsyncTask(taskId)
