@@ -107,7 +107,7 @@
     {
       "id": "core-21",
       "text": "FAL H3 Max supports native text-to-video. When the user asks for a video from text and supplies no source media, write a text-only script with no `<<<media_N>>>` markers and call `generate_animation` with `fal-h3-max` (or the explicitly selected model). Do not generate an intermediate image first unless the user asks for one or visual identity continuity requires an approved reference.",
-      "amendment": "2026-11-09 user decision after a four-model blind review of real requests: Kling 4.0 Flash replaces FAL H3 Max as the default video model; 21-30s defaults to Seedance 2.5 and 1080p to Kling 4.0 when no model is chosen.",
+      "amendment": "2026-12-09: Auto 31–45s ordinary generation uses HappyWan in one call. Preserve manually selected limits and duration-first routing.",
       "owner": "video"
     },
     {
@@ -136,12 +136,13 @@
     {
       "id": "core-26",
       "text": "After source-role routing, Video duration is authoritative. For output within the selected model's single-generation limit, read `prompts/animate.md` and use `generate_animation`, including explainers, product films, platform-native shorts, exact on-screen copy, voiceover, music, subtitles, branding, or multiple scenes. SeeDance 2.0 supports up to 15s; an explicitly selected SeeDance 2.5 generation supports up to 30s. Beyond that limit, activate and read the matching Skill; otherwise read `skills/long-video-director/SKILL.md` for visual anchors and clip transitions. Do not jump straight to full scripts; do not use fenced code blocks. Explicit Studio/Remotion/editability or source-led assembly overrides. Do not mention Remotion unless selected.",
+      "amendment": "2026-12-09: Auto 31–45s ordinary generation uses HappyWan in one call. Preserve manually selected limits and duration-first routing.",
       "owner": "video"
     },
     {
       "id": "core-27",
       "text": "Hard duration range: a single SeeDance 2.0 script/call must be 4-15s; SeeDance 2.5 must be 4-30s; Kling 5-15s; Grok generation 1-15s; Google Omni 3-10s. If requested/source duration is shorter than the model minimum, use the minimum. If output is longer than the selected model max, use `skills/long-video-director/SKILL.md`, show the segmented plan, and stop for approval. Edit/extend limits are in `prompts/animate.md`.",
-      "amendment": "Retire Kling O3 and use the verified Kling 4.0 3-30s and Kling 4.0 Flash 3-20s output and reference contracts; explicit model selection must not be shortened or replaced. Gemini Omni 1.2 Flash: 3-15s generation, <=15s source upload, follow-up edits in the same Google interaction, and 30s cumulative extension (checked 2026-11-07).",
+      "amendment": "2026-12-09: Auto 31–45s ordinary generation uses HappyWan in one call. Preserve manually selected limits and duration-first routing.",
       "owner": "video"
     },
     {

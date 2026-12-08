@@ -823,4 +823,6 @@ Narration, dialogue, speech-led mixes, sung lyrics and same-speaker audio transl
 
 ### HappyWan Standard
 
+With no video model selected, new 31–45 second videos use HappyWan. Auto uses Kling 4 Flash through 20 seconds and Seedance 2.5 Eco at 21–30 seconds. Use `makaron price video --model auto --duration 45 --resolution 720p` to see the selected model and estimated credits.
+
 Choose `--video-model happywan` (Alibaba Model Studio Singapore Standard) for a single 2–45 second generation at 480p, 720p (default), or 1080p. Pass feature images, video or WAV/MP3 references with repeatable `--image`, `--video` and `--audio`. Prompts can address the numbered assets as `Image 1`, `Video 1` and `Audio 1`. A single image is a subject reference. Use `--video-operation edit` for a source-length edit, or `--video-operation extend --duration 5` for a new 5-second continuation using video inputs. The first video is the source for those operations and supplies the output aspect ratio. Use `--no-generated-audio` to request a silent result. Quote the output and all source/reference video seconds with `makaron price`. Reuse the same `--request-id` to check an ambiguous submission.

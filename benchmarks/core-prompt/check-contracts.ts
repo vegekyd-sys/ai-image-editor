@@ -36,7 +36,13 @@ async function main() {
   'reference-to-video at 480p/768p (default',
   'reference-to-video at 480p/768p/1080p (default').replace(
   'Use `seedance-2.5` for a non-NSFW single 21-30 second generation',
-  'Use `seedance-2.5-eco` for a non-NSFW single 21-30 second generation');
+  'Use `seedance-2.5-eco` for a non-NSFW single 21-30 second generation').replace(
+  'up to 30 seconds, while older models remain shorter.',
+  'up to 30 seconds; HappyWan supports up to 45 seconds.').replace(
+  'defaults to Seedance 2.5. Explicit Kling 4.0',
+  'defaults to Seedance 2.5. Ordinary 31-45 second Auto generation uses HappyWan in a single call; pass the exact whole-second output duration. HappyWan generation supports 2–45 seconds. Explicit Kling 4.0').replace(
+  'Use Kling 4.0 (`kling-4`) when the user wants 1080p and chose no model.',
+  'Use Kling 4.0 (`kling-4`) for compatible 1080p requests through 30 seconds when the user chose no model.');
  assert.ok(video.includes(activeVideoDescription));
  assert.ok(coding.includes(baseline.toolDescriptions.coding));
  assert.ok(coding.includes(baseline.workspaceAuthoring));

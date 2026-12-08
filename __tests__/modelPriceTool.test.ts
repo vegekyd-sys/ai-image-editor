@@ -57,6 +57,15 @@ describe('read-only Agent price awareness', () => {
     db.rows.media_pricing = db.rows.media_pricing.filter(row => row.id !== 'video:seedance-2.5:4k:generate');
     expect(await estimateModelPrice(request({ model: 'seedance-2.5-native', resolution: '4k' }))).toMatchObject({ status: 'unknown' });
   });
+  it('quotes the same model and credits for Auto and its resolved model at each duration boundary', async () => {
+    for (const [duration, model] of [[20, 'kling-4-flash'], [21, 'seedance-2.5-eco'], [30, 'seedance-2.5-eco'], [31, 'happywan'], [45, 'happywan']] as const) {
+      const auto = await estimateModelPrice(request({ model: 'auto', duration_seconds: duration, resolution: '720p' }));
+      const sameModel = await estimateModelPrice(request({ model, duration_seconds: duration, resolution: '720p' }));
+      expect(auto).toMatchObject({ status: 'estimated', model, credits: sameModel.credits });
+    }
+    expect(await estimateModelPrice(request({ model: 'auto', duration_seconds: 46 }))).toMatchObject({ status: 'unsupported', reason: expect.stringContaining('up to 45 seconds') });
+    expect(await estimateModelPrice(request({ model: 'kling-4', duration_seconds: 31 }))).toMatchObject({ status: 'unsupported' });
+  });
   it('explains input floor with the authoritative quote, not just output seconds', async () => {
     const estimate = await estimateModelPrice(request({ model: 'seedance-2.5-native', resolution: '720p', duration_seconds: 10, video_reference_count: 1, reference_video_seconds: 3 }));
     expect(estimate).toMatchObject({ status: 'estimated', credits: 720,
@@ -190,7 +199,7 @@ describe('read-only Agent price awareness', () => {
   });
   it('is wired into shared Agent tools and retains the routing policy', async () => {
     expect(readFileSync('src/lib/agent-tools.ts', 'utf8')).toContain('query_model_prices: createModelPriceTool()');
-    expect(readFileSync('src/lib/prompts/agent.md', 'utf8')).toContain('For price inquiries, use `query_model_prices`. Otherwise route normally.');
+    expect(readFileSync('src/lib/prompts/agent.md', 'utf8')).toContain('For price inquiries, use `query_model_prices`.');
     expect((await queryModelPrices({ requests: [] })).policy).toContain('keep existing defaults');
   });
 });

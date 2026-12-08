@@ -433,4 +433,6 @@ Narration, dialogue, speech-led mixes, sung lyrics and same-speaker audio transl
 
 ### HappyWan Standard
 
+For new video generation, omit `videoModel` or pass `"auto"` to select by the requested output duration. Auto uses Kling 4 Flash through 20 seconds, Seedance 2.5 Eco at 21–30 seconds, and HappyWan at 31–45 seconds. Explicit model selections keep their own limits.
+
 Use `makaron_create_video` with `videoModel: "happywan"` and a stable `billingRequestId`. HappyWan uses Alibaba Model Studio Singapore Standard. Supply whole-second durations from 2 to 45 for generation or forward extension. Extension accepts video inputs. Edit follows the first source video's duration. Reference images, video and audio are passed as separate arrays. Use `generateAudio: false` for silent output. Call `makaron_get_video_status` with the returned task ID to retrieve the existing job.

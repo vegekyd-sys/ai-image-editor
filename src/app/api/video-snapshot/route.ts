@@ -12,7 +12,7 @@ import {
   reserveFixedCredits,
 } from '@/lib/billing/credits'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
-import { getVideoModelCapability, resolveProductVideoModelId, resolvePersistedVideoDuration, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo, validateVideoResolutionRequest } from '@/lib/video-model-capabilities'
+import { getVideoModelCapability, resolveRequestedVideoGeneration, resolvePersistedVideoDuration, resolveVideoGenerationRoute, resolveVideoOutputDuration, supportsNativeTextToVideo, validateVideoResolutionRequest } from '@/lib/video-model-capabilities'
 import { native4kQuoteResult, native4kNeedsDisclosure } from '@/lib/billing/seedance25-native4k'
 import { isSeedance25Native4k } from '@/lib/video-model-capabilities'
 import { quoteVideo } from '@/lib/billing/media-pricing'
@@ -70,7 +70,9 @@ export async function POST(req: NextRequest) {
       billingRequestId,
       videoUrls,
     } = await req.json()
-    const selectedVideoModel = resolveProductVideoModelId(videoModel)
+    const selection = resolveRequestedVideoGeneration({ model: videoModel, duration, operation: videoOperation })
+    if (selection.model === undefined) return NextResponse.json({ error: selection.error }, { status: 400 })
+    const selectedVideoModel = selection.model
     const videoCapability = getVideoModelCapability(selectedVideoModel)
     const videoRoute = resolveVideoGenerationRoute({ model: selectedVideoModel, resolution: videoResolution })
     const native4k = isSeedance25Native4k(selectedVideoModel, videoRoute.resolution)

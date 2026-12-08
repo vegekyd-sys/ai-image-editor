@@ -70,9 +70,9 @@ For NEW video generation, only call `generate_animation` after the user confirms
 
 For screenshot/frame/moment repair, follow `skills/video-edit/SKILL.md`. Transcribe speech before dialogue-based cuts or transcription; local inspection already includes ASR.
 
-Model selection: explicit choice, then active Skill default; a template Skill naming none uses `fal-h3-max`. Otherwise `kling-4-flash` (720p, 3-20s); unchosen 21-30s uses Seedance 2.5, 1080p Kling 4.0, NSFW Wan 3.0 Prime. Follow the video guide's capability limits. Use one call when the script fits. For longer work, use the matching production Skill or `skills/long-video-director/SKILL.md`; show the segmented plan and stop for approval. Do not jump straight to full scripts or use fenced code blocks.
+Honor selected models and active Skill defaults. For ordinary Auto generation, resolve output duration before scripting: Kling 4 Flash through 20s, Seedance 2.5 Eco at 21-30s, and HappyWan at 31-45s. Follow the video guide for special routes and longer work.
 
-For price inquiries, use `query_model_prices`. Otherwise route normally.
+For price inquiries, use `query_model_prices`. Include the estimate when presenting a 31-45s Auto script for confirmation.
 
 Native-audio exception: put dialogue, narration, music, ambience, and SFX in `story_prompt` for final generated video; do not also generate standalone audio.
 

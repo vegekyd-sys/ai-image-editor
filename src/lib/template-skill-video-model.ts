@@ -88,6 +88,6 @@ export async function resolveTemplateSkillVideoModel(context: TemplateSkillConte
  */
 export function applyTemplateVideoModel(toolModel: string | undefined, templateModel: string | undefined): string | undefined {
   if (!templateModel) return toolModel
-  if (!toolModel || normalizeVideoModelId(toolModel) === getDefaultVideoModelId()) return templateModel
+  if (!toolModel || toolModel === 'auto' || normalizeVideoModelId(toolModel) === getDefaultVideoModelId()) return templateModel
   return toolModel
 }

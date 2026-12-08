@@ -1,4 +1,4 @@
-import { normalizeVideoModelId, validateVideoResolutionRequest } from '@/lib/video-model-capabilities'
+import { resolveRequestedVideoGeneration, resolveVideoGenerationRoute, validateVideoModelRequest, validateVideoResolutionRequest } from '@/lib/video-model-capabilities'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { authenticateRequest } from '@/lib/api-auth'
@@ -15,15 +15,22 @@ export async function POST(req: Request) {
     referenceVideoDurationSec: z.number().finite().nonnegative().max(45).optional(),
   }).strict().safeParse(await req.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
-  if (normalizeVideoModelId(parsed.data.model) === 'happywan') {
-    const error = validateVideoResolutionRequest(parsed.data)
-    if (error) return NextResponse.json({ error }, { status: 400 })
-  }
+  const data = parsed.data
+  const selection = resolveRequestedVideoGeneration({ model: data.model, duration: data.durationSec, operation: data.operation })
+  if (selection.model === undefined) return NextResponse.json({ error: selection.error }, { status: 400 })
+  const model = selection.model
+  const route = resolveVideoGenerationRoute({ model, resolution: data.resolution })
+  const error = data.model === 'auto' ? validateVideoModelRequest({
+    model, resolution: data.resolution, outputDuration: data.durationSec, operation: data.operation,
+    imageReferenceCount: data.imageCount, hasVideoReference: (data.referenceVideoDurationSec ?? 0) > 0,
+    referenceVideoDuration: data.referenceVideoDurationSec,
+  }) : model === 'happywan' ? validateVideoResolutionRequest({ model, resolution: data.resolution }) : null
+  if (error) return NextResponse.json({ error }, { status: 400 })
   try {
     const dimensions = parsed.data.model === 'fal-h3-max' && parsed.data.imageUrls
       ? await (await import('@/lib/provider-image-preflight')).measureProviderImages(parsed.data.imageUrls, 'fal-h3-max') : undefined
-    const quote = await quoteVideo({ ...parsed.data, ...(dimensions ? { imageCount: dimensions.length, referenceImagePixels: dimensions.reduce((sum, image) => sum + image.width * image.height, 0) } : {}) })
-    return NextResponse.json({ credits: quote.credits, priceVersion: quote.priceVersion }, { headers: { 'Cache-Control': 'no-store' } })
+    const quote = await quoteVideo({ ...data, model, resolution: route.resolution, ...(dimensions ? { imageCount: dimensions.length, referenceImagePixels: dimensions.reduce((sum, image) => sum + image.width * image.height, 0) } : {}) })
+    return NextResponse.json({ model, resolution: route.resolution, credits: quote.credits, priceVersion: quote.priceVersion }, { headers: { 'Cache-Control': 'no-store' } })
   } catch {
     return NextResponse.json({ error: 'pricing_unavailable' }, { status: 503 })
   }

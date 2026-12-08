@@ -41,8 +41,8 @@
   },
   "core-27": {
     "baselineSha256": "758e186d8be92cf86743abed86256c48e34e0c1f13bbe0fa491970f1fece7616",
-    "reason": "Retire Kling O3 and use the verified Kling 4.0 3-30s and Kling 4.0 Flash 3-20s output and reference contracts; explicit model selection must not be shortened or replaced. Gemini Omni 1.2 Flash: 3-15s generation, <=15s source upload, follow-up edits in the same Google interaction, and 30s cumulative extension (checked 2026-11-07).",
-    "replacement": "Hard duration range: a single SeeDance 2.0 script/call must be 4-15s; SeeDance 2.5 must be 4-30s; Kling 4.0 3-30s; Kling 4.0 Flash 3-20s; Grok generation 1-15s; Google Omni 3-15s. If requested/source duration is shorter than the model minimum, use the minimum. If output is longer than the selected model max, use `skills/long-video-director/SKILL.md`, show the segmented plan, and stop for approval. Edit/extend limits are in `prompts/animate.md`."
+    "reason": "2026-12-09: Auto 31–45s ordinary generation uses HappyWan in one call. Preserve manually selected limits and duration-first routing.",
+    "replacement": "Hard duration range: a single SeeDance 2.0 script/call must be 4-15s; SeeDance 2.5 must be 4-30s; Kling 4.0 3-30s; Kling 4.0 Flash 3-20s; Grok generation 1-15s; Google Omni 3-15s; HappyWan generation 2-45 whole seconds. If requested/source duration is shorter than the model minimum, use the minimum. If output is longer than the selected model max, use `skills/long-video-director/SKILL.md`, show the segmented plan, and stop for approval. Edit/extend limits are in `prompts/animate.md`."
   },
   "core-31": {
     "baselineSha256": "944d597d2a8707774f3ccbb567c3e25b0b184035636921009f06ae132392e420",
@@ -61,12 +61,17 @@
   },
   "core-21": {
     "baselineSha256": "a437e203483fc47eb05e9d8f149883a756fab359f81fb88919add73342a1253f",
-    "reason": "2026-11-09 user decision after a four-model blind review of real requests: Kling 4.0 Flash replaces FAL H3 Max as the default video model; 21-30s defaults to Seedance 2.5 and 1080p to Kling 4.0 when no model is chosen.",
-    "replacement": "Kling 4.0 Flash supports native text-to-video. When the user asks for a video from text and supplies no source media, write a text-only script with no `<<<media_N>>>` markers and call `generate_animation` with `kling-4-flash` (or the explicitly selected model). Do not generate an intermediate image first unless the user asks for one or visual identity continuity requires an approved reference."
+    "reason": "2026-12-09: Auto 31–45s ordinary generation uses HappyWan in one call. Preserve manually selected limits and duration-first routing.",
+    "replacement": "Kling 4.0 Flash supports native text-to-video. When the user asks for a video from text and supplies no source media, write a text-only script with no `<<<media_N>>>` markers and call `generate_animation` for the requested duration. Use Auto unless a model was selected or the workflow requires another route. Do not generate an intermediate image first unless the user asks for one or visual identity continuity requires an approved reference."
   },
   "core-37": {
     "baselineSha256": "d659a59aef33d1aa48c2b7c6fae2abfcd650c4c9919c2f2b3dde827d12fed0bb",
     "reason": "2026-11-09 user decision after a four-model blind review of real requests: Kling 4.0 Flash replaces FAL H3 Max as the default video model; 21-30s defaults to Seedance 2.5 and 1080p to Kling 4.0 when no model is chosen.",
     "replacement": "Model selection happens after workflow routing. Default video model is Kling 4.0 Flash (`kling-4-flash`) 720p, 3-20s; keep its story_prompt within 2500 characters. Without an explicit model, a non-NSFW direct 21-30 second request defaults to `seedance-2.5` and a 1080p request to `kling-4`; any NSFW/adult-explicit video request defaults to `wan-3.0-prime` instead, just as NSFW image requests use Qwen. Resolution is one shared video setting: infer `video_resolution` from the full request for any model, or keep its default when unspecified. Wan exposes `wan-3.0` and `wan-3.0-prime` with 480p-4K. Use `google-omni` only when requested; no `audio_refs`."
+  },
+  "core-26": {
+    "baselineSha256": "82ad1d151cda1dfef0f0e8c2d773832ee5cdef035dd5323ab7608731f073a75e",
+    "reason": "2026-12-09: Auto 31–45s ordinary generation uses HappyWan in one call. Preserve manually selected limits and duration-first routing.",
+    "replacement": "After source-role routing, Video duration is authoritative. For output within the selected model's single-generation limit, read `prompts/animate.md` and use `generate_animation`, including explainers, product films, platform-native shorts, exact on-screen copy, voiceover, music, subtitles, branding, or multiple scenes. SeeDance 2.0 supports up to 15s; an explicitly selected SeeDance 2.5 generation supports up to 30s, and HappyWan supports up to 45s. In Auto, 31-45s ordinary generation uses HappyWan in one call. Beyond that limit, activate and read the matching Skill; otherwise read `skills/long-video-director/SKILL.md` for visual anchors and clip transitions. Do not jump straight to full scripts; do not use fenced code blocks. Explicit Studio/Remotion/editability or source-led assembly overrides. Do not mention Remotion unless selected."
   }
 }

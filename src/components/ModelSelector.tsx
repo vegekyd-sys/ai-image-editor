@@ -910,6 +910,11 @@ export default function ModelSelector({
                 paddingBottom: canScrollDown ? 24 : 0,
               }}
             >
+              {activeTab === 'video' && videoAuto && (
+                <p className="px-3 pb-2 text-[11px] leading-snug text-white/65" data-testid="video-auto-duration-hint">
+                  {t('model.videoAutoDuration')}
+                </p>
+              )}
               {models.map(model => {
                 if (activeTab === 'video') {
                   return (

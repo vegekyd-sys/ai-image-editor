@@ -15,7 +15,7 @@ import { writeVideoScript } from '../lib/skills/write-video-script';
 import { createVideo, type CreateVideoInput, type CreateVideoResult } from '../lib/skills/create-video';
 import { quoteVideo } from '../lib/billing/media-pricing';
 import { native4kQuoteResult, native4kNeedsDisclosure } from '../lib/billing/seedance25-native4k';
-import { isSeedance25Native4k, getDefaultVideoModelId, isKling4FamilyModel, resolveProductVideoModelId } from '../lib/video-model-capabilities';
+import { isSeedance25Native4k, getDefaultVideoModelId, isKling4FamilyModel, resolveProductVideoModelId, resolveRequestedVideoGeneration } from '../lib/video-model-capabilities';
 import { getVideoStatus } from '../lib/skills/get-video-status';
 import { RETAKE_MODELS, DEFAULT_RETAKE_MODEL } from '../lib/video-retake-contract';
 import { analyzeVideo } from '../lib/skills/analyze-video';
@@ -426,9 +426,9 @@ Style: Cinematic, warm golden light.`,
       audioUrls: z.array(z.string().url()).max(10).optional().describe('Public reference audio URLs. Sync Lipsync v3 requires exactly one replacement track; Seedance 2.5 accepts up to 10.'),
       referenceVoiceIds: z.array(z.string()).max(3).optional().describe('Grok Imagine Video 1.5 preset voice ids (up to 3), such as eve or leo. These are provider voice names, not uploaded audio URLs.'),
       referenceVideoDuration: z.number().positive().optional().describe('Known source-video duration in seconds. Pass this for Grok edit/extend so duration validation and input-video billing match the actual source.'),
-      duration: z.number().optional().describe('Duration in seconds. fal H3 Max accepts integer 5-15s; fal H3 Turbo accepts exactly 5/10/15s. Both default to 5s. Seedance 2.5 accepts 4-30s; Wan 3.0 accepts 2-30s; SeeDance 2.0 and MiniMax H3 accept 4-15s; Kling 4.0 accepts integer 3-30s; Kling 4.0 Flash accepts integer 3-20s.'),
+      duration: z.number().optional().describe('Requested output seconds. Auto generation uses Kling 4 Flash through 20s, Seedance 2.5 Eco at 21–30s, and HappyWan at 31–45s. HappyWan accepts whole 2–45s. fal H3 Max accepts integer 5-15s; fal H3 Turbo accepts exactly 5/10/15s. Both default to 5s. Seedance 2.5 accepts 4-30s; Wan 3.0 accepts 2-30s; SeeDance 2.0 and MiniMax H3 accept 4-15s; Kling 4.0 accepts integer 3-30s; Kling 4.0 Flash accepts integer 3-20s.'),
       aspectRatio: z.enum(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '3:2', '2:3']).optional().describe('Aspect ratio. Use auto/adaptive or a provider-supported ratio. Seedance supports 21:9. Grok reference-to-video supports fixed provider ratios.'),
-      videoModel: z.enum(['seedance-fast', 'seedance-mini', 'seedance', 'seedance-2.5', 'seedance-2.5-flash', 'seedance-2.5-eco', 'seedance-2.5-native', 'wan-3.0', 'wan-3.0-prime', 'kling-4', 'kling-4-flash', 'magi-2', 'happywan', 'grok', 'google-omni', 'minimax-h3', 'minimax-h3-max', 'fal-h3-max', 'sync-lipsync-v3']).optional().describe('Video model. Default fal-h3-max supports image/video/audio reference-to-video at 768p. Wan exposes wan-3.0 and wan-3.0-prime; minimax-h3-max is the near-real-time T2V/single-image I2V route and does not accept reference video or audio.'),
+      videoModel: z.enum(['auto', 'seedance-fast', 'seedance-mini', 'seedance', 'seedance-2.5', 'seedance-2.5-flash', 'seedance-2.5-eco', 'seedance-2.5-native', 'wan-3.0', 'wan-3.0-prime', 'kling-4', 'kling-4-flash', 'magi-2', 'happywan', 'grok', 'google-omni', 'minimax-h3', 'minimax-h3-max', 'fal-h3-max', 'sync-lipsync-v3']).optional().describe('Video model. Omit or use auto to choose by requested generation duration. Explicit IDs use their own limits. FAL H3 Max supports image/video/audio reference-to-video at 768p. Wan exposes wan-3.0 and wan-3.0-prime; minimax-h3-max is the near-real-time T2V/single-image I2V route and does not accept reference video or audio.'),
       videoResolution: z.enum(['auto', '360p', '480p', '720p', '768p', '1080p', '2k', '4k']).optional().describe('Shared output-resolution control for every video model. Seedance2.5-native supports480p/720p/1080p/4k without enhancement; native1080p/4k MP4 requires HEVC playback. fal H3 Turbo supports 480p/768p and defaults to native 768p; MiniMax H3 supports 768p/2k; other capabilities follow the selected model.'),
       operation: z.enum(['generate', 'edit', 'extend']).optional().describe('Typed operation. Grok, Gemini Omni, and Seedance 2.5 support edit/extend; both require videoUrls. Grok and Omni extend forward only.'),
       imageWorkflow: z.enum(['reference-to-video', 'image-to-video']).optional().describe('Seedance 2.5 Flash only: images default to feature references. Select image-to-video for 1–2 first/last frames. For MAGI-2, omit this field and pass media references directly.'),
@@ -440,8 +440,13 @@ Style: Cinematic, warm golden light.`,
     },
     async (params) => {
       try {
+        const selection = resolveRequestedVideoGeneration({ model: params.videoModel, duration: params.duration, operation: params.operation });
+        if (selection.model === undefined) {
+          return { content: [{ type: 'text' as const, text: `[NON_RETRYABLE:invalid_duration] ${selection.error}` }] };
+        }
+        const videoModel = selection.model;
         if (options?.onToolStart) {
-          const check = await options.onToolStart('makaron_create_video', params.videoModel);
+          const check = await options.onToolStart('makaron_create_video', videoModel);
           if (!check.allowed) return { content: [{ type: 'text' as const, text: check.message || 'Insufficient credits' }] };
         }
         const t0 = Date.now();
@@ -456,7 +461,7 @@ Style: Cinematic, warm golden light.`,
           referenceVideoDuration: params.referenceVideoDuration,
           duration: params.duration,
           aspectRatio: params.aspectRatio,
-          videoModel: resolveProductVideoModelId(params.videoModel),
+          videoModel,
           videoResolution: params.videoResolution,
           videoOperation: params.operation,
           imageWorkflow: params.imageWorkflow,
@@ -467,17 +472,17 @@ Style: Cinematic, warm golden light.`,
           webSearch: params.webSearch,
           userId: options?.userId,
           onBeforeGrokApiFallback: options?.onBeforeGrokApiFallback
-            ? () => options.onBeforeGrokApiFallback!('makaron_create_video', params.videoModel)
+            ? () => options.onBeforeGrokApiFallback!('makaron_create_video', videoModel)
             : undefined,
         }, 'makaron_create_video');
 
         if (result.success) {
-          await options?.onToolComplete?.('makaron_create_video', params.videoModel, Date.now() - t0, undefined, {
-            videoDurationSec: params.videoModel === 'grok' && params.operation === 'edit'
+          await options?.onToolComplete?.('makaron_create_video', videoModel, Date.now() - t0, undefined, {
+            videoDurationSec: videoModel === 'grok' && params.operation === 'edit'
               ? (params.referenceVideoDuration ?? params.duration ?? 10)
-              : (params.duration ?? (params.videoModel === 'minimax-h3-max' ? 5 : 10)),
+              : (params.duration ?? (['happywan', 'minimax-h3-max', 'kling-4-flash', 'kling-4'].includes(videoModel) ? 5 : 10)),
             imageCount: params.images.length,
-            videoModel: resolveProductVideoModelId(params.videoModel),
+            videoModel,
             videoResolution: params.videoResolution,
             videoOperation: params.operation,
             referenceVideoDurationSec: params.referenceVideoDuration,

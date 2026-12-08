@@ -13,7 +13,7 @@ vi.mock('../src/lib/provider-image-preflight', async importOriginal => ({
 
 import { createVideo, prepareKling4References } from '../src/lib/skills/create-video'
 import { validateVideoScript } from '../src/lib/video-harness'
-import { getDefaultVideoModelId, resolveAgentVideoSelection, validateVideoModelRequest } from '../src/lib/video-model-capabilities'
+import { getDefaultVideoModelId, resolveAgentVideoSelection, resolveRequestedVideoGeneration, validateVideoModelRequest } from '../src/lib/video-model-capabilities'
 
 const png = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#888' } }).png().toBuffer()
 
@@ -34,6 +34,27 @@ describe('Kling 4.0 Flash as the default video model', () => {
     expect(getDefaultVideoModelId()).toBe('kling-4-flash')
     expect(resolveAgentVideoSelection({ toolModel: 'seedance-2.5' })).toMatchObject({ model: 'seedance-2.5-eco', locked: false })
     expect(resolveAgentVideoSelection({ appModel: 'fal-h3-max', appAuto: false, toolModel: 'kling-4-flash' })).toMatchObject({ model: 'fal-h3-max', locked: true })
+  })
+
+  it.each([
+    [20, 'kling-4-flash'],
+    [21, 'seedance-2.5-eco'],
+    [30, 'seedance-2.5-eco'],
+    [31, 'happywan'],
+    [45, 'happywan'],
+  ])('uses the same Auto model in the API and Agent at %ss', (duration, model) => {
+    expect(resolveRequestedVideoGeneration({ model: 'auto', duration })).toEqual({ model })
+    expect(resolveAgentVideoSelection({ appAuto: true, duration })).toMatchObject({ model, locked: false })
+  })
+
+  it('rejects 46s Auto and preserves selected models and edit defaults', () => {
+    expect(resolveRequestedVideoGeneration({ duration: 46 }).error).toMatch(/up to 45 seconds/)
+    expect(resolveAgentVideoSelection({ appAuto: true, duration: 46 }).error).toMatch(/up to 45 seconds/)
+    expect(resolveAgentVideoSelection({ appAuto: false, appModel: 'kling-4', duration: 45 })).toMatchObject({ model: 'kling-4', locked: true })
+    expect(resolveAgentVideoSelection({ appAuto: true, toolModel: 'wan-3.0-prime', duration: 45 })).toMatchObject({ model: 'wan-3.0-prime' })
+    expect(resolveRequestedVideoGeneration({ model: 'kling-4-flash', duration: 31 })).toEqual({ model: 'kling-4-flash' })
+    expect(resolveRequestedVideoGeneration({ operation: 'edit', duration: 45 })).toEqual({ model: 'kling-4-flash' })
+    expect(resolveRequestedVideoGeneration({ operation: 'extend', duration: 45 })).toEqual({ model: 'kling-4-flash' })
   })
 
   it('maps one shared media namespace onto separate Kling image and video inputs', () => {

@@ -1426,11 +1426,17 @@ try {
     assert.equal(invalid.code, 1);
     assert.match(invalid.stderr, /3 to 30/);
     assert.equal(requests.length, afterValid);
-    // Default model: Kling 4.0 Flash; an unchosen 21-30s request goes to Seedance 2.5.
-    await expectSuccess(['video', 'create', '--script', 'A paper boat drifts at dawn', '--duration', '8']);
-    assert.equal(requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments.videoModel, 'kling-4-flash');
-    await expectSuccess(['video', 'create', '--script', 'A paper boat drifts at dawn', '--duration', '25']);
-    assert.equal(requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments.videoModel, 'seedance-2.5');
+    for (const [duration, model] of [[20, 'kling-4-flash'], [21, 'seedance-2.5-eco'], [30, 'seedance-2.5-eco'], [31, 'happywan'], [45, 'happywan']]) {
+      await expectSuccess(['video', 'create', '--script', 'A paper boat drifts at dawn', '--duration', String(duration)]);
+      const args = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments;
+      assert.equal(args.videoModel, model);
+      assert.equal(args.duration, duration);
+    }
+    const beforeUnsupported = requests.length;
+    const unsupported = await runCli(['video', 'create', '--script', 'A paper boat drifts', '--duration', '46']);
+    assert.equal(unsupported.code, 1);
+    assert.match(unsupported.stderr, /up to 45 seconds/);
+    assert.equal(requests.length, beforeUnsupported);
     const beforeLong = requests.length;
     const longScript = await runCli(['video', 'create', '--script', 'x'.repeat(2501), '--duration', '5']);
     assert.equal(longScript.code, 1);

@@ -1,4 +1,5 @@
 import { HAPPYWAN_MODEL, HAPPYWAN_PROVIDER, HAPPYWAN_RATES } from './happywan-contract'
+import { selectAutoVideoModel } from '../../packages/makaron-cli/bin/video-duration.mjs'
 import { estimateH3MaxReferenceInput } from './h3-max-reference-estimate'
 
 export interface VideoModelCapability {
@@ -721,6 +722,15 @@ export function resolveProductVideoModelId(model?: string | null): string {
   return id === 'seedance-2.5' && String(model).trim().toLowerCase() !== 'seedance-2.5-native' ? 'seedance-2.5-eco' : id
 }
 
+export function resolveRequestedVideoGeneration(options: {
+  model?: string | null
+  duration?: number | null
+  operation?: VideoGenerationOperation | null
+}): { model: string; error?: never } | { model?: never; error: string } {
+  if (!options.model || options.model === 'auto') return selectAutoVideoModel(options)
+  return { model: resolveProductVideoModelId(options.model) }
+}
+
 /** Kling 4.0 and Kling 4.0 Flash share one EvoLink adapter and request contract. */
 export function isKling4FamilyModel(model?: string | null): boolean {
   const id = normalizeVideoModelId(model)
@@ -823,16 +833,22 @@ export function resolveAgentVideoSelection(options: {
   appAuto?: boolean | null
   toolModel?: string | null
   toolResolution?: VideoResolutionInput
-}): { model: string; resolution: VideoResolutionInput; locked: boolean } {
+  duration?: number | null
+  operation?: VideoGenerationOperation
+}): { model: string; resolution: VideoResolutionInput; locked: boolean; error?: string } {
   const appModel = resolveProductVideoModelId(options.appModel)
   const appResolution = options.appResolution ?? 'auto'
   const appAuto = options.appAuto ?? (appModel === DEFAULT_MODEL_ID && appResolution === 'auto')
   const locked = !appAuto
+  const requested = locked || (!options.toolModel && (options.duration == null || options.duration <= 20))
+    ? { model: appModel, error: undefined }
+    : resolveRequestedVideoGeneration({ model: options.toolModel, duration: options.duration, operation: options.operation })
 
   return {
-    model: locked ? appModel : resolveProductVideoModelId(options.toolModel || appModel),
+    model: requested.model ?? appModel,
     resolution: locked ? appResolution : (options.toolResolution ?? appResolution),
     locked,
+    ...(requested.error ? { error: requested.error } : {}),
   }
 }
 

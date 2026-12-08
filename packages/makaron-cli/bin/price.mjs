@@ -31,6 +31,7 @@ Usage:
   makaron price --input <file|-> [--json]
 
   --model <id>                Repeat to compare up to six models with the same parameters
+                              Use auto to quote a new video by its output duration
   --duration <seconds>        Requested output duration for video/audio
   --resolution <tier>         Output resolution (for example 720p or 2K)
   --operation <mode>          generate, edit or extend

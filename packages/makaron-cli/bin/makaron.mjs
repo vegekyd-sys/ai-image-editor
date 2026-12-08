@@ -19,6 +19,7 @@ import { createInterface } from 'readline';
 import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { printPriceHelp, runPrice } from './price.mjs';
+import { selectAutoVideoModel } from './video-duration.mjs';
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
@@ -2163,6 +2164,8 @@ Generation options:
                             wan-3.0, wan-3.0-prime, kling-4, kling-4-flash, happywan, magi-2, grok, google-omni,
                             minimax-h3, minimax-h3-max, fal-h3-max, or sync-lipsync-v3.
   --duration <seconds>      Output duration supported by the selected model.
+                            Auto generation uses Kling 4 Flash through 20s,
+                            Seedance 2.5 Eco at 21–30s and HappyWan at 31–45s.
   --video-resolution <res> auto, 480p, 720p, 768p, 1080p, 2k, or 4k.
   --aspect <ratio>          9:16, 16:9, 1:1, or another supported ratio.
   --video-operation <mode> generate, edit, or extend (HappyWan / Seedance 2.5 / Grok / Gemini Omni 1.2); Kling 4 / Kling 4 Flash support generate/edit.
@@ -3583,6 +3586,12 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       }
       else if (args[i] === '--wait') wait = true;
     }
+    const autoModel = !videoModel || videoModel === 'auto'
+      ? videoOperation && videoOperation !== 'generate'
+        ? { model: duration != null && duration > 20 ? 'seedance-2.5' : 'kling-4-flash' }
+        : selectAutoVideoModel({ duration, operation: videoOperation })
+      : undefined;
+    if (autoModel?.error) { console.error(autoModel.error); process.exit(1); }
     const selectedVideoModel = ['fal h3 turbo', 'h3 max', 'h3-max', 'h3max', 'h3 max turbo', 'h3-max-turbo', 'h3maxturbo', 'minimax-h3max', 'minimax-h3-max-turbo'].includes(videoModel)
       ? 'minimax-h3-max'
       : ['happywan', 'happy wan', 'happy-wan', 'happywan-1.0'].includes(String(videoModel).toLowerCase()) ? 'happywan'
@@ -3594,7 +3603,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       : ['kling4', 'kling-4.0', 'kling 4.0', 'kling 4'].includes(String(videoModel).toLowerCase()) ? 'kling-4'
       : ['kling4-flash', 'kling-4.0-flash', 'kling 4.0 flash', 'kling 4 flash'].includes(String(videoModel).toLowerCase()) ? 'kling-4-flash'
       : ['omni', 'gemini-omni', 'gemini-omni-1.2', 'gemini-omni-1.2-flash', 'omni-1.2', 'gemini omni', 'gemini omni 1.2'].includes(String(videoModel).toLowerCase()) ? 'google-omni'
-        : (videoModel || (duration != null && duration > 20 ? 'seedance-2.5' : 'kling-4-flash'));
+        : (autoModel?.model ?? videoModel);
     if (billingRequestId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(billingRequestId)) {
       console.error('--request-id must be a UUID. Reuse it only for the identical submission.'); process.exit(1);
     }

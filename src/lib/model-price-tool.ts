@@ -5,13 +5,13 @@ import { quoteImage } from './billing/image-pricing';
 import { imagePricingInput } from './billing/image-pricing-policy';
 import { getImageModelRegistration } from './models';
 import { listImageModelCapabilities, normalizeImageModelId, planImageGeneration, validateImageModelRequest } from './image-model-capabilities';
-import { listVideoModelCapabilities, resolveProductVideoModelId, resolveVideoGenerationRoute, validateVideoModelRequest, validateVideoPricingInputCounts, type VideoResolution } from './video-model-capabilities';
+import { listVideoModelCapabilities, resolveRequestedVideoGeneration, resolveVideoGenerationRoute, validateVideoModelRequest, validateVideoPricingInputCounts, type VideoResolution } from './video-model-capabilities';
 import { listAudioModelCapabilities, normalizeAudioModelId, validateAudioRequest } from './audio-model-capabilities';
 
 const quantity = z.number().finite().nonnegative();
 export const modelPriceRequestSchema = z.object({
   kind: z.enum(['image', 'video', 'audio']),
-  model: z.string().min(1).describe('Exact model from capabilities. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route. No auto or unknown-model substitution.'),
+  model: z.string().min(1).describe('Exact model from capabilities. For an unselected video generation use auto with the target duration. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route.'),
   resolution: z.string().optional().describe('Output resolution. Always pass the requested size here, e.g. "2K" for images or "720p" for videos. Omit only to quote the model default.'),
   operation: z.enum(['generate', 'edit', 'extend']).optional(),
   duration_seconds: z.number().finite().positive().optional().describe('Requested output seconds. For HappyWan edit, use the first source clip length; include all video inputs separately.'),
@@ -91,12 +91,17 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
   const r = parsed.data;
   try {
     if (r.kind === 'video') {
-      const model = resolveProductVideoModelId(r.model);
+      if (r.model === 'auto' && r.operation && r.operation !== 'generate') {
+        return unresolved(r, 'unsupported', 'Choose a video model when estimating an edit or extension.');
+      }
+      const selection = resolveRequestedVideoGeneration({ model: r.model, duration: r.duration_seconds, operation: r.operation });
+      if (selection.model === undefined) return unresolved(r, 'unsupported', selection.error);
+      const model = selection.model;
       const capability = listVideoModelCapabilities().find(c => c.id === model);
       if (!capability) return unresolved(r, 'unsupported', 'Model is not in the active video registry; no substitution.');
       const pricing = capability.pricing;
       if (r.options && Object.keys(r.options).length) return unresolved(r, 'unsupported', 'This model does not accept extra quote options. Pass output size in the resolution field.');
-      const resolution = r.resolution?.toLowerCase() as VideoResolution | undefined;
+      const resolution = r.resolution === 'auto' ? undefined : r.resolution?.toLowerCase() as VideoResolution | undefined;
       const route = resolveVideoGenerationRoute({ model, resolution });
       if (resolution && !capability.supportedResolutions?.includes(resolution)) return unresolved(r, 'unsupported', 'Resolution is not enabled for this model in this checkout. No Eco/upscale substitution.');
       const missing: string[] = [];

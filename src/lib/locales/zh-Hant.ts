@@ -70,6 +70,11 @@ const zhHant = {
 
   'model.kling4.name': 'Kling 4.0',
   'model.kling4.desc': '文字生成與圖/影片參考，3–30 秒；影片編輯保留原聲。',
+  'model.videoAutoDuration': '自動模式會為 31–45 秒的新影片選用 HappyWan。',
+  'changelog.happyWan.title': 'HappyWan 上線，一次生成最長 45 秒',
+  'changelog.happyWan.item1': '支援文字生成影片，也可以混合參考圖片、影片和音訊，並同步生成聲音。',
+  'changelog.happyWan.item2': '影片模型設為「自動」時，31–45 秒的新影片預設由 HappyWan 一次生成。',
+  'changelog.happyWan.item3': '可手動選擇 HappyWan 編輯或續寫影片，也可在 Retake 中重做選取的片段。',
   'model.happywan.name': 'HappyWan',
   'model.happywan.desc': '一次生成最長 45 秒，可同步生成聲音。支援純文字生成，也可混合參考圖片、影片和音訊。還能編輯現有影片，或從片尾延長。',
   'animate.happywan.referenceLimit': '最多選擇 50 張參考圖片。',
