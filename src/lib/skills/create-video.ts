@@ -342,7 +342,7 @@ async function inferKling4ImageAspectRatio(provider: string, images: string[]): 
 export async function createVideo(input: CreateVideoInput): Promise<CreateVideoResult> {
   const retirementError = getVideoModelRetirementError(input.videoModel);
   if (retirementError || input.motionControl) return { success: false, retryable: false, message: retirementError || RETIRED_KLING_MESSAGE };
-  if (normalizeVideoModelId(input.videoModel) === 'happywan' && !input.retake) return (await import('../fal-happywan')).createHappyWanVideo(input);
+  if (normalizeVideoModelId(input.videoModel) === 'happywan' && !input.retake) return (await import('../modelstudio-happywan')).createHappyWanVideo(input);
   if (input.retake) return (await import('../video-retake')).createVideoRetake(input);
   const selected = normalizeVideoModelId(input.videoModel);
   if (selected === 'seedance-2.5-eco' || selected === 'bytedance-video-upscale') {

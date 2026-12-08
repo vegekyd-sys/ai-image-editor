@@ -2,21 +2,15 @@ import { validateImageModelRequest, getImageModelCapability } from '../image-mod
 import sharp from 'sharp';
 import type { GenerateImageRequest, ModelBackend } from './types';
 import { validateProviderImages } from '../provider-image-preflight';
+import { modelStudioSingaporeOrigin } from '../modelstudio-endpoint';
 
 export class WanImageRequestError extends Error {}
 
 const MODEL = 'wan2.7-image';
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
-/** Workspace keys are regional. Restrict the host to the priced Singapore route. */
-export function wanImageEndpoint(host = process.env.DASHSCOPE_API_HOST ?? ''): string {
-  const url = new URL(host.includes('://') ? host : `https://${host}`);
-  if (url.protocol !== 'https:' || url.username || url.password || url.port
-    || url.search || url.hash || url.pathname !== '/'
-    || !/^ws-[a-z0-9-]+\.ap-southeast-1\.maas\.aliyuncs\.com$/.test(url.hostname)) {
-    throw new Error('DASHSCOPE_API_HOST must be a Singapore Alibaba workspace API host.');
-  }
-  return `${url.origin}/api/v1/services/aigc/multimodal-generation/generation`;
+export function wanImageEndpoint(host?: string): string {
+  return `${modelStudioSingaporeOrigin(host)}/api/v1/services/aigc/multimodal-generation/generation`;
 }
 
 /** Small, approximately 1 MP output. Omitted ratio lets Wan choose the composition. */

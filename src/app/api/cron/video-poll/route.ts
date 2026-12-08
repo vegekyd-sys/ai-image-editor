@@ -1,3 +1,4 @@
+import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { handleVideoFailure } from '@/lib/video-lifecycle'
@@ -96,7 +97,7 @@ export async function GET(req: NextRequest) {
       if (changed) processed++
       continue
     }
-    const isHappyWan = vm.taskId.startsWith('fal-happywan-')
+    const isHappyWan = happyWanTaskProvider(vm.taskId)
     const needsPermanentSource = vm.model === 'magi-2' || isHappyWan
     const createdAt = vm.createdAt || snap.created_at
     const createdAtMs = new Date(createdAt).getTime()
@@ -133,7 +134,7 @@ export async function GET(req: NextRequest) {
         const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
         result = await getMinimaxVideoTask(vm.taskId)
       } else if (isHappyWan) {
-        result = await (await import('@/lib/fal-happywan')).getHappyWanVideoTask(vm.taskId)
+        result = await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(vm.taskId)
       } else if (vm.taskId.startsWith('fal-h3max-')) {
         const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
         result = await getFalH3MaxVideoTask(vm.taskId)

@@ -1,4 +1,4 @@
-import { HAPPYWAN_MODEL, HAPPYWAN_PROMO_END, HAPPYWAN_RATES, happyWanRateFactor } from '@/lib/happywan-contract'
+import { HAPPYWAN_MODEL, HAPPYWAN_RATES } from '@/lib/happywan-contract'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { getVideoModelCapability, normalizeVideoModelId, resolveVideoGenerationRoute, type VideoGenerationOperation, type VideoResolutionInput } from '@/lib/video-model-capabilities'
 
@@ -91,7 +91,7 @@ export async function getMediaPrices(): Promise<MediaPrice[]> {
           id, kind: 'video', model_id: HAPPYWAN_MODEL, resolution, operation,
           output_usd_per_second: rate, input_usd_per_second: rate, input_usd_per_image: 0,
           free_image_references: 50, markup: 2, unfiltered_multiplier: 1,
-          is_active: true, updated_at: 'happywan-preview-standard-v1',
+          is_active: true, updated_at: 'happywan-modelstudio-preview-v1',
         })
       }
     }
@@ -207,12 +207,7 @@ export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: reado
     return calculateMediaQuote({ ...price, output_usd_per_second: price.output_usd_per_second * (fps > 30 ? 2 : 1) }, input)
   }
   if (price.model_id === HAPPYWAN_MODEL) {
-    const factor = happyWanRateFactor()
-    price = {
-      ...price, output_usd_per_second: price.output_usd_per_second * factor,
-      input_usd_per_second: price.input_usd_per_second * factor,
-      updated_at: `${price.updated_at}|fal-${factor === 1 ? 'standard' : `promo-through-${HAPPYWAN_PROMO_END}`}`,
-    }
+    price = { ...price, updated_at: `${price.updated_at}|modelstudio-singapore-standard` }
   }
   const maximum = getVideoModelCapability(input.model).maxImageReferences
   return calculateMediaQuote(price, { ...input, imageCount: maximum == null ? input.imageCount : Math.min(input.imageCount ?? 0, maximum) })

@@ -1,3 +1,4 @@
+import { happyWanTaskProvider } from '../happywan-contract'
 import { VideoTaskLookupUnavailable } from '../video-provider-error';
 
 export interface GetVideoStatusInput {
@@ -135,8 +136,8 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
       };
     }
 
-    if (taskId.startsWith('fal-happywan-')) {
-      const { getHappyWanVideoTask } = await import('../fal-happywan');
+    if (happyWanTaskProvider(taskId)) {
+      const { getHappyWanVideoTask } = await import('../modelstudio-happywan');
       const result = await getHappyWanVideoTask(taskId);
       return { ...result, success: result.status !== 'failed',
         message: result.error ?? (result.status === 'completed' ? 'HappyWan video completed.' : 'HappyWan video is rendering.') };

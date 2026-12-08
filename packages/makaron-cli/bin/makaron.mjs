@@ -86,7 +86,7 @@ const VIDEO_MODEL_LABELS = {
   'kling-4': 'Kling 4.0',
   'kling-4-flash': 'Kling 4.0 Flash',
   'magi-2': 'MAGI-2 (EvoLink)',
-  happywan: 'HappyWan Standard (fal)',
+  happywan: 'HappyWan Standard (Alibaba Model Studio)',
   'fal-h3-max': 'FAL H3 Max',
   'minimax-h3-max': 'H3 Max Turbo',
   'grok': 'Grok Imagine Video 1.5',
@@ -2180,7 +2180,7 @@ Recent model choices:
                  Native edit preserves source audio; default for video retake.
   kling-4-flash  Kling 4.0 Flash (default): faster Kling 4.0 with the same inputs and edit route;
                  3–20s, 720p only, video inputs <=20s total, script <=2500 characters.
-  happywan      fal Standard, 480p/720p/1080p, whole 2–45s, native audio,
+  happywan      Alibaba Model Studio Standard, 480p/720p/1080p, whole 2–45s, native audio,
                 multimodal references, source-length edit and forward extension.
   magi-2        Sand AI MAGI-2 via EvoLink: 1080p, 4–30s; text-to-video or up to
                  10 images, 5 videos and 5 WAV/MP3 audio references in one request.
@@ -3620,13 +3620,14 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       if (!script.trim() || Array.from(script.trim()).length > 20_000 ||
         images.length > 50 || videos.length > 10 || audios.length > 10 ||
         (operation !== 'generate' && !videos.length) ||
+        (operation === 'extend' && (images.length > 0 || audios.length > 0)) ||
         (duration != null && (!Number.isInteger(duration) || duration < 2 || duration > 45)) ||
         (videoResolution && !['auto', '480p', '720p', '1080p'].includes(videoResolution)) ||
         (aspectRatio && (operation === 'generate' ? !['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].includes(aspectRatio) : aspectRatio !== 'auto')) ||
         (imageWorkflow && imageWorkflow !== 'reference-to-video') ||
         (extendDirection && (operation !== 'extend' || extendDirection !== 'forward')) ||
         outputFormat === 'mov' || keepOriginalSound || webSearch) {
-        console.error('HappyWan requires a script up to 20,000 characters, 480p/720p/1080p, integer 2–45s and up to 50 images, 10 videos and 10 audios. Edit follows the source and forward extend returns the new segment. Use Auto aspect for edit/extend, subject references and MP4.');
+        console.error('HappyWan requires a script up to 20,000 characters, 480p/720p/1080p, integer 2–45s and up to 50 images, 10 videos and 10 audios. Edit follows the source and forward extend accepts video only and returns the new segment. Use Auto aspect for edit/extend, subject references and MP4.');
         process.exit(1);
       }
     }

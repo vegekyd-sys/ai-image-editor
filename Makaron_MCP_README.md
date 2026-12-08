@@ -433,4 +433,4 @@ Narration, dialogue, speech-led mixes, sung lyrics and same-speaker audio transl
 
 ### HappyWan Standard
 
-Use `makaron_create_video` with `videoModel: "happywan"` and a stable `billingRequestId`. Supply whole-second durations from 2 to 45 for generation or forward extension. Edit follows the first source video's duration. Reference images, video and audio are passed as separate arrays. Use `generateAudio: false` for silent output. Call `makaron_get_video_status` with the returned task ID to retrieve the existing job.
+Use `makaron_create_video` with `videoModel: "happywan"` and a stable `billingRequestId`. HappyWan uses Alibaba Model Studio Singapore Standard. Supply whole-second durations from 2 to 45 for generation or forward extension. Extension accepts video inputs. Edit follows the first source video's duration. Reference images, video and audio are passed as separate arrays. Use `generateAudio: false` for silent output. Call `makaron_get_video_status` with the returned task ID to retrieve the existing job.

@@ -53,6 +53,7 @@ export default function AnimateSheet({
   const happyWanSources = isHappyWan ? snapshots.filter(s => s.type === 'video' && s.videoMeta?.videoUrl && s.videoMeta.duration) : [];
   const happyWanSource = happyWanSources.find(s => s.id === happyWanSourceId);
   const happyWanEdit = isHappyWan && happyWanOperation === 'edit';
+  const happyWanExtend = isHappyWan && happyWanOperation === 'extend';
   const quoteDuration = isHappyWan ? (happyWanEdit ? happyWanSource?.videoMeta?.duration : duration ?? 5) : duration;
 
   const resolutionOptions = videoCapability.supportedResolutions ?? [];
@@ -80,7 +81,7 @@ export default function AnimateSheet({
 
   const allSnapshots = snapshots.filter(s => s.imageUrl?.startsWith('http'));
   const activeSnapshots = allSnapshots.filter((_, i) => !excludedIndices.has(i));
-  const activeUrls = activeSnapshots.filter(s => !isHappyWan || s.type !== 'video').map(s => s.imageUrl!);
+  const activeUrls = happyWanExtend ? [] : activeSnapshots.filter(s => !isHappyWan || s.type !== 'video').map(s => s.imageUrl!);
   const imageCount = activeUrls.length;
   const isMagi2 = videoModel === 'magi-2';
   const tooManyImages = (isMagi2 || isHappyWan) && imageCount > (videoCapability.maxImageReferences ?? 10);
@@ -481,7 +482,7 @@ export default function AnimateSheet({
             <>
               {/* Filmstrip — clickable thumbnails with delete */}
               <div style={{
-                display: 'flex', gap: 8, marginBottom: 16,
+                display: happyWanExtend ? 'none' : 'flex', gap: 8, marginBottom: 16,
                 flexWrap: 'wrap', paddingBottom: 4,
               }}>
                 {allSnapshots.map((s, i) => {
@@ -547,13 +548,15 @@ export default function AnimateSheet({
                 display: 'flex', alignItems: 'center', gap: 6, marginBottom: 14,
                 flexWrap: 'wrap',
               }}>
-                <span style={{
-                  fontSize: '0.7rem', color: 'rgba(255,255,255,0.35)',
-                  background: 'rgba(255,255,255,0.04)',
-                  padding: '3px 8px', borderRadius: 6,
-                }}>
-                  {t('animate.imageCount', activeSnapshots.length)}
-                </span>
+                {!happyWanExtend && (
+                  <span style={{
+                    fontSize: '0.7rem', color: 'rgba(255,255,255,0.35)',
+                    background: 'rgba(255,255,255,0.04)',
+                    padding: '3px 8px', borderRadius: 6,
+                  }}>
+                    {t('animate.imageCount', activeSnapshots.length)}
+                  </span>
+                )}
                 {onOpenCUI && !isDesktop && status !== 'idle' && (
                   <button
                     onClick={onOpenCUI}

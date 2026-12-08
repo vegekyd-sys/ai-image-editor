@@ -1,3 +1,4 @@
+import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { authenticateRequest } from '@/lib/api-auth'
@@ -311,8 +312,8 @@ export async function GET(
     } else if (isMinimax) {
       const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
       result = await getMinimaxVideoTask(videoMeta.taskId)
-    } else if (videoMeta.taskId.startsWith('fal-happywan-')) {
-      result = { taskId: videoMeta.taskId, ...await (await import('@/lib/fal-happywan')).getHappyWanVideoTask(videoMeta.taskId) }
+    } else if (happyWanTaskProvider(videoMeta.taskId)) {
+      result = { taskId: videoMeta.taskId, ...await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(videoMeta.taskId) }
     } else if (isFalH3Max) {
       const { waitForFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
       // H3 Max Turbo usually finishes a 5s/768p clip in roughly the time one normal
@@ -328,7 +329,7 @@ export async function GET(
       result = await getKlingTask(videoMeta.taskId)
     }
 
-    if (videoMeta.taskId.startsWith('fal-happywan-') && (result.status === 'completed' || result.status === 'failed')) {
+    if (happyWanTaskProvider(videoMeta.taskId) && (result.status === 'completed' || result.status === 'failed')) {
       await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, videoMeta.taskId, result.status)
     }
     if (result.status === 'completed' && result.videoUrl) {

@@ -1,5 +1,4 @@
--- Store regular fal Standard rates at the same rate for input and output video seconds.
--- The application applies the published temporary promotion to fresh quotes.
+-- Alibaba Model Studio Singapore HappyWan Standard bills input and output video seconds at the same rate.
 INSERT INTO public.media_pricing (
   id, kind, model_id, resolution, operation, output_usd_per_second,
   input_usd_per_second, input_usd_per_image, free_image_references, markup, unfiltered_multiplier

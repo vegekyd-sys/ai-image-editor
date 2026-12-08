@@ -1,4 +1,4 @@
-import { HAPPYWAN_MODEL, HAPPYWAN_ENDPOINTS, HAPPYWAN_RATES, happyWanRateFactor } from './happywan-contract'
+import { HAPPYWAN_MODEL, HAPPYWAN_PROVIDER, HAPPYWAN_RATES } from './happywan-contract'
 import { estimateH3MaxReferenceInput } from './h3-max-reference-estimate'
 
 export interface VideoModelCapability {
@@ -37,7 +37,7 @@ export interface VideoModelCapability {
   defaultResolution?: VideoResolution
   supportedAspectRatios?: VideoAspectRatio[]
   estimatedCostPerSecondUsdByResolution?: Partial<Record<VideoResolution, number>>
-  provider?: 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'fal-happywan' | 'piapi' | 'evolink'
+  provider?: 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
   providerModel?: string
   /** Selection policy is exposed with capabilities; live totals still come from quoteVideo. */
   highCostResolutions?: VideoResolution[]
@@ -111,7 +111,7 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
     supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
     estimatedCostPerSecondUsdByResolution: HAPPYWAN_RATES,
     estimatedInputCostUsdPerVideoSecondByResolution: HAPPYWAN_RATES,
-    provider: 'fal-happywan', providerModel: HAPPYWAN_ENDPOINTS.text,
+    provider: HAPPYWAN_PROVIDER, providerModel: HAPPYWAN_MODEL,
   },
   'kling-4': {
     id: 'kling-4',
@@ -919,10 +919,6 @@ export function resolveVideoProviderModel(options: {
     return options.operation === 'edit' ? `${prefix}-video-edit` : hasReferenceMedia ? `${prefix}-reference-to-video` : `${prefix}-text-to-video`
   }
 
-  if (route.model === HAPPYWAN_MODEL) {
-    if (options.operation === 'edit' || options.operation === 'extend') return HAPPYWAN_ENDPOINTS[options.operation]
-    return HAPPYWAN_ENDPOINTS[hasReferenceMedia ? 'reference' : 'text']
-  }
   if (route.model === 'fal-h3-max') return hasReferenceMedia ? 'minimax/h3-max/reference-to-video' : 'minimax/h3-max/text-to-video'
 
   if (route.model === 'minimax-h3-max') {
@@ -1062,7 +1058,7 @@ export function estimateVideoProviderCostUsd(options: {
   const perSecond = isGrokVideoInput ? 0.07 : route.estimatedCostPerSecondUsd
   if (perSecond == null) return undefined
   if (normalizedModel === HAPPYWAN_MODEL) {
-    return (options.durationSec + (options.referenceVideoDurationSec ?? 0)) * perSecond * happyWanRateFactor()
+    return (options.durationSec + (options.referenceVideoDurationSec ?? 0)) * perSecond
   }
   if (normalizedModel === 'kling-4' && (options.operation === 'edit' || (options.referenceVideoDurationSec ?? 0) > 0)) {
     const sourceSeconds = options.operation === 'edit' ? Math.ceil(options.referenceVideoDurationSec ?? 0) : options.referenceVideoDurationSec ?? 0
@@ -1243,6 +1239,9 @@ export function validateVideoModelRequest(options: {
     }
     if (options.operation && options.operation !== 'generate' && options.aspectRatio && options.aspectRatio !== 'auto') {
       return 'HappyWan editing and extension keep the source aspect ratio. Use Auto.'
+    }
+    if (options.operation === 'extend' && ((options.imageReferenceCount ?? 0) > 0 || (options.audioReferenceCount ?? 0) > 0)) {
+      return 'HappyWan extension accepts video input only.'
     }
   }
   if (normalizedModel === 'magi-2') {

@@ -15,21 +15,12 @@ describe('database-backed media quotes', () => {
       expect((await quoteVideo(input)).credits, `${model.id}/${resolution}`).toBe(estimateVideoCredits(input))
     }
   })
-  it('applies the HappyWan promotion to source and output seconds only until the cutoff', async () => {
-    vi.useFakeTimers()
-    try {
-      const input = { model: 'happywan', operation: 'extend' as const, resolution: '720p' as const,
-        durationSec: 5, referenceVideoDurationSec: 8, imageCount: 2 }
-      vi.setSystemTime(new Date('2026-12-13T23:59:59Z'))
-      const discounted = await quoteVideo(input)
-      expect(discounted).toMatchObject({ credits: 130, supplierCostUsd: 0.65 })
-      expect(discounted.billingBasis?.[0]).toMatchObject({ inputVideoSeconds: 8, outputQuantity: 5 })
-      vi.setSystemTime(new Date('2026-12-14T00:00:00Z'))
-      expect(await quoteVideo(input)).toMatchObject({ credits: 260, supplierCostUsd: 1.3 })
-      expect(discounted.credits).toBe(130)
-    } finally {
-      vi.useRealTimers()
-    }
+  it('charges the regular Alibaba Singapore rate for HappyWan source and output seconds', async () => {
+    const input = { model: 'happywan', operation: 'extend' as const, resolution: '720p' as const,
+      durationSec: 5, referenceVideoDurationSec: 8 }
+    const quote = await quoteVideo(input)
+    expect(quote).toMatchObject({ credits: 260, supplierCostUsd: 1.3, priceVersion: expect.stringMatching(/modelstudio-singapore-standard$/) })
+    expect(quote.billingBasis?.[0]).toMatchObject({ inputVideoSeconds: 8, outputQuantity: 5 })
   })
   it('uses new Admin rates on the next quote and never changes an existing quote', async () => {
     const input = { model: 'wan-3.0-prime', resolution: '480p' as VideoResolution, durationSec: 5 }
