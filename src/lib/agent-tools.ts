@@ -65,7 +65,6 @@ import { formatAspectRatio } from './media-aspect';
 import { filterWorkspaceFilesForAgentScope } from './agent-workspace-scope';
 import { normalizeCompositionAnimation } from './composition-duration';
 import { createRemotionExportJob } from '@/lib/remotion-export';
-import { MissingRemotionVideoSourceError } from '@/lib/remotion-missing-video-source';
 import { materializeStatus } from './agent-materialize-status';
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations';
 import {
@@ -4058,10 +4057,6 @@ For Studio Run, first preview and patch the Remotion source until it is satisfac
             studioRunPending: Boolean(studioCheckpoint.studioRunId) && job.status !== 'completed' && job.status !== 'failed',
           };
         } catch (err) {
-          if (err instanceof MissingRemotionVideoSourceError) {
-            attempts.set(sourceKey, Math.max(0, (attempts.get(sourceKey) ?? 1) - 1));
-            return { success: false, error: err.message, code: err.code };
-          }
           return { success: false, error: err instanceof Error ? err.message : String(err) };
         }
       },

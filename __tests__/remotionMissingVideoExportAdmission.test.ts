@@ -123,7 +123,7 @@ describe('shared Remotion video admission', () => {
     expect(db.insert).toHaveBeenCalledOnce()
   })
 
-  it('gives Agent the offending fields and lets it resubmit a repaired draft at the same path', async () => {
+  it.each([1, 2])('passes the HTTP field diagnostic to Agent with the original attempt limit (%s rejections)', async rejects => {
     const ctx = {
       userId: 'owner', projectId: 'project', snapshotImages: [], currentSnapshotIndex: -1,
       supabase: { from: db.from },
@@ -133,15 +133,23 @@ describe('shared Remotion video admission', () => {
     const execute = () => tools.materialize_media.execute!({ design_path: path, publish: false }, {
       toolCallId: 'materialize', messages: [], context: {},
     })
-    for (let count = 0; count < 2; count++) {
-      expect(await execute()).toMatchObject({
-        success: false, code: 'missing_video_source', error: expect.stringContaining('edits[1].background'),
-      })
+    const response = await POST(request({ designPath: path }))
+    expect(response.status).toBe(422)
+    const { error } = await response.json()
+    expect(error).toContain('edits[0].background')
+    expect(error).toContain('edits[1].background')
+    for (let count = 0; count < rejects; count++) {
+      expect(await execute()).toEqual({ success: false, error })
     }
     expect(db.insert).not.toHaveBeenCalled()
     expect(db.after).not.toHaveBeenCalled()
     db.read.mockResolvedValue({ content: JSON.stringify(shotTableDesign(undefined, true)) })
-    expect(await execute()).toMatchObject({ success: true, status: 'queued', jobId: queued.id })
-    expect(db.insert).toHaveBeenCalledOnce()
+    if (rejects === 1) {
+      expect(await execute()).toMatchObject({ success: true, status: 'queued', jobId: queued.id })
+      expect(db.insert).toHaveBeenCalledOnce()
+    } else {
+      expect(await execute()).toMatchObject({ success: false, blocked: true })
+      expect(db.insert).not.toHaveBeenCalled()
+    }
   })
 })
