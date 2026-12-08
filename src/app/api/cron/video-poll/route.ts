@@ -4,6 +4,8 @@ import { handleVideoFailure } from '@/lib/video-lifecycle'
 import type { VideoMeta } from '@/types'
 import { reconcileMcpVideos } from '@/lib/billing/mcp-video'
 import { isRemotionExportTaskId, remotionExportJobId } from '@/lib/remotion-export-flags'
+import { getLegacyVideoTaskStatus } from '@/lib/legacy-video-status'
+import { getVideoStatusAdapter, SNAPSHOT_VIDEO_TASK_FILTER } from '@/lib/video-status-adapters'
 
 export const maxDuration = 1800
 
@@ -56,6 +58,7 @@ export async function GET(req: NextRequest) {
     .eq('type', 'video')
     .lt('created_at', tenMinAgo)
     .filter('video_meta->>status', 'eq', 'processing')
+    .or(SNAPSHOT_VIDEO_TASK_FILTER)
     .order('created_at', { ascending: true })
     .limit(20)
 
@@ -103,6 +106,7 @@ export async function GET(req: NextRequest) {
 
     try {
       let result: { taskId?: string; status: string; videoUrl?: string; error?: string } & Partial<import('@/lib/skills/get-video-status').GetVideoStatusResult>
+      const statusAdapter = getVideoStatusAdapter(vm.taskId)
 
       if (vm.taskId.startsWith('video-retake-')) {
         const { advanceVideoRetake } = await import('@/lib/video-retake')
@@ -131,15 +135,16 @@ export async function GET(req: NextRequest) {
       } else if (vm.taskId.startsWith('minimax-h3-')) {
         const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
         result = await getMinimaxVideoTask(vm.taskId)
-      } else if (vm.taskId.startsWith('fal-h3max-')) {
-        const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
-        result = await getFalH3MaxVideoTask(vm.taskId)
+      } else if (statusAdapter) {
+        result = await statusAdapter.query(vm.taskId)
       } else if (vm.taskId.startsWith('sync3-')) {
         const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync')
         result = await getSyncLipsyncTask(vm.taskId)
       } else {
-        const { getKlingTask } = await import('@/lib/kling')
-        result = await getKlingTask(vm.taskId)
+        const legacyResult = await getLegacyVideoTaskStatus(vm.taskId, 'kling')
+        // This deployment cannot observe this task. Skip the provider timeout path.
+        if ('queryFailed' in legacyResult) continue
+        result = legacyResult
       }
 
       if (result.status === 'failed') {

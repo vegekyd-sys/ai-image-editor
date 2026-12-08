@@ -1,4 +1,6 @@
 import { VideoTaskLookupUnavailable } from '../video-provider-error';
+import { getLegacyVideoTaskStatus } from '../legacy-video-status';
+import { getVideoStatusAdapter } from '../video-status-adapters';
 
 export interface GetVideoStatusInput {
   taskId: string;
@@ -11,6 +13,7 @@ export interface GetVideoStatusResult {
   videoUrl?: string;
   error?: string;
   queryFailed?: boolean;
+  /** The owning provider rejected the lookup. An absent local adapter does not qualify. */
   queryUnavailable?: boolean;
   baseVideoUrl?: string;
   stage?: string;
@@ -46,7 +49,7 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
     const isXai = taskId.startsWith('xai-');
     const isGoogleOmni = taskId.startsWith('google-omni-');
     const isMinimax = taskId.startsWith('minimax-h3-');
-    const isFalH3Max = taskId.startsWith('fal-h3max-');
+    const statusAdapter = getVideoStatusAdapter(taskId);
     const isSyncLipsync = taskId.startsWith('sync3-');
 
     if (isSyncLipsync) {
@@ -135,10 +138,9 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
       };
     }
 
-    if (isFalH3Max) {
-      const { getFalH3MaxVideoTask } = await import('../fal-h3-max-video');
-      const result = await getFalH3MaxVideoTask(taskId);
-      const label = taskId.startsWith('fal-h3max-reference-') ? 'FAL H3 Max' : 'fal H3 Turbo';
+    if (statusAdapter) {
+      const result = await statusAdapter.query(taskId);
+      const label = statusAdapter.label(taskId);
       return {
         success: result.status !== 'failed',
         status: result.status,
@@ -202,64 +204,34 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
       };
     }
 
-    // Fallback: piapi/kling-style task ids.
-    const provider = process.env.ANIMATE_PROVIDER || 'kling';
-
-    if (provider === 'piapi') {
-      const { getKlingTask: getKlingTaskPiAPI } = await import('../piapi');
-      const result = await getKlingTaskPiAPI(taskId);
-
-      let message: string;
-      switch (result.status) {
-        case 'pending':
-          message = 'Video task is queued.';
-          break;
-        case 'processing':
-          message = 'Video is rendering. This typically takes 3-5 minutes.';
-          break;
-        case 'completed':
-          message = 'Video rendering completed!';
-          break;
-        case 'failed':
-          message = `Video rendering failed: ${result.error || 'Unknown error'}`;
-          break;
-      }
-
-      return {
-        success: true,
-        status: result.status,
-        videoUrl: result.videoUrl,
-        error: result.error,
-        message,
-      };
-    } else {
-      const { getKlingTask } = await import('../kling');
-      const result = await getKlingTask(taskId);
-
-      let message: string;
-      switch (result.status) {
-        case 'pending':
-          message = 'Video task is queued.';
-          break;
-        case 'processing':
-          message = 'Video is rendering. This typically takes 3-5 minutes.';
-          break;
-        case 'completed':
-          message = 'Video rendering completed!';
-          break;
-        case 'failed':
-          message = `Video rendering failed: ${result.error || 'Unknown error'}`;
-          break;
-      }
-
-      return {
-        success: true,
-        status: result.status,
-        videoUrl: result.videoUrl,
-        error: result.error,
-        message,
-      };
+    const result = await getLegacyVideoTaskStatus(taskId);
+    if ('queryFailed' in result) {
+      return { success: false, status: result.status, message: result.message, queryFailed: result.queryFailed };
     }
+
+    let message: string;
+    switch (result.status) {
+      case 'pending':
+        message = 'Video task is queued.';
+        break;
+      case 'processing':
+        message = 'Video is rendering. This typically takes 3-5 minutes.';
+        break;
+      case 'completed':
+        message = 'Video rendering completed!';
+        break;
+      case 'failed':
+        message = `Video rendering failed: ${result.error || 'Unknown error'}`;
+        break;
+    }
+
+    return {
+      success: true,
+      status: result.status,
+      videoUrl: result.videoUrl,
+      error: result.error,
+      message,
+    };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[get_video_status error]', msg);

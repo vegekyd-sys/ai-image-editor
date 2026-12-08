@@ -27,7 +27,7 @@ function setup(taskId: string, jobStatus?: string, options = { user: 'u', projec
   m.from.mockImplementation((table: string) => {
     let updating = false
     const q = { select: vi.fn(() => q), lt: vi.fn(() => q), eq: vi.fn((...args) => { if (updating) guards(...args); return q }),
-      filter: vi.fn(() => q), order: vi.fn(() => q), in: vi.fn((...args) => { reads(...args); return q }),
+      filter: vi.fn(() => q), or: vi.fn(() => q), order: vi.fn(() => q), in: vi.fn((...args) => { reads(...args); return q }),
       limit: vi.fn(async () => ({ data: [snap] })), update: vi.fn((value) => { updating = true; writes(value); return q }),
       maybeSingle: vi.fn(async () => ({ data: options.changed ? { id: 'card' } : null })),
       then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: table === 'remotion_export_jobs' ? jobs : [] }).then(resolve),

@@ -12,6 +12,7 @@ import { normalizeLocale, translate } from '@/lib/locales';
 import { getRunUsage } from '@/lib/billing/run-usage';
 import { getBalance } from '@/lib/billing/credits';
 import { deriveAgentRunProgress } from '@/lib/agent-run-progress';
+import { getVideoStatusAdapter } from '@/lib/video-status-adapters';
 
 export const maxDuration = 300;
 
@@ -79,7 +80,7 @@ async function pollVideoProvider(taskId: string, userId?: string): Promise<{ tas
   const isXai = taskId.startsWith('xai-');
   const isGoogleOmni = taskId.startsWith('google-omni-');
   const isMinimax = taskId.startsWith('minimax-h3-');
-  const isFalH3Max = taskId.startsWith('fal-h3max-');
+  const statusAdapter = getVideoStatusAdapter(taskId);
   const isSyncLipsync = taskId.startsWith('sync3-');
   const realTaskId = isMotionControl ? taskId.slice(3) : taskId;
 
@@ -111,15 +112,14 @@ async function pollVideoProvider(taskId: string, userId?: string): Promise<{ tas
   } else if (isMinimax) {
     const { getMinimaxVideoTask } = await import('@/lib/minimax-video');
     return getMinimaxVideoTask(taskId);
-  } else if (isFalH3Max) {
-    const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video');
-    return getFalH3MaxVideoTask(taskId);
+  } else if (statusAdapter) {
+    return statusAdapter.query(taskId);
   } else if (isSyncLipsync) {
     const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync');
     return getSyncLipsyncTask(taskId);
   } else {
-    const { getKlingTask } = await import('@/lib/kling');
-    return getKlingTask(taskId);
+    const { getLegacyVideoTaskStatus } = await import('@/lib/legacy-video-status');
+    return getLegacyVideoTaskStatus(taskId, 'kling');
   }
 }
 
