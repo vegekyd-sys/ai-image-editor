@@ -38,6 +38,13 @@ describe('Retake interval contract', () => {
     expect(planRetake({start:0,end:.5},1.5,model).generationDuration).toBe(2);
     expect(()=>planRetake({start:0,end:.2},.5,model)).toThrow('one second');
   });
+  it('gives HappyWan native edit at least two seconds of context without replacing extra footage', () => {
+    expect(planRetake({ start: 9.5, end: 10 }, 10, 'happywan')).toMatchObject({
+      model: 'happywan', start: 9.5, end: 10, contextStart: 8, contextEnd: 10,
+      patchOffset: 1.5, generationDuration: 2,
+    });
+    expect(() => planRetake({ start: 0, end: 1 }, 1.5, 'happywan')).toThrow('at least two seconds');
+  });
   it('keeps native-edit limits separate from the shared 15s selection ceiling',()=>{
     expect(planRetake({start:2,end:4},6,'grok')).toMatchObject({model:'grok',contextStart:2,contextEnd:4,generationDuration:2});
     expect(()=>planRetake({start:0,end:8.6},12,'grok')).toThrow('8.5');

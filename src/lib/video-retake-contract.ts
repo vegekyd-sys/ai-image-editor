@@ -1,6 +1,6 @@
 import { isKling4FamilyModel, normalizeVideoModelId } from './video-model-capabilities'
 
-export const RETAKE_MODELS = ['seedance-2.5-eco', 'seedance-2.5', 'seedance-2.5-flash', 'fal-h3-max', 'kling-4', 'kling-4-flash', 'wan-3.0', 'wan-3.0-prime', 'grok', 'google-omni', 'minimax-h3'] as const
+export const RETAKE_MODELS = ['seedance-2.5-eco', 'seedance-2.5', 'seedance-2.5-flash', 'fal-h3-max', 'kling-4', 'kling-4-flash', 'happywan', 'wan-3.0', 'wan-3.0-prime', 'grok', 'google-omni', 'minimax-h3'] as const
 export type RetakeModel = typeof RETAKE_MODELS[number]
 export const DEFAULT_RETAKE_MODEL: RetakeModel = 'kling-4'
 export interface RetakeRange { start: number; end: number }
@@ -21,7 +21,7 @@ export interface RetakePlan extends RetakeRange {
 export function resolveRetakeModel(model?: string | null): RetakeModel {
   const id = model && model !== 'auto' ? normalizeVideoModelId(model) : DEFAULT_RETAKE_MODEL
   if (!RETAKE_MODELS.includes(id as RetakeModel)) {
-    throw new Error('Retake supports Seedance 2.5 Eco, Seedance 2.5, Seedance 2.5 Flash, FAL H3 Max, Kling 4.0, Kling 4.0 Flash, Wan 3.0 Standard/Prime, Grok, Google Omni and MiniMax H3. H3 Turbo does not accept source video. Choose a supported model explicitly.')
+    throw new Error('Retake supports Seedance 2.5 Eco, Seedance 2.5, Seedance 2.5 Flash, FAL H3 Max, Kling 4.0, Kling 4.0 Flash, HappyWan Standard, Wan 3.0 Standard/Prime, Grok, Google Omni and MiniMax H3. H3 Turbo does not accept source video. Choose a supported model explicitly.')
   }
   return id as RetakeModel
 }
@@ -53,9 +53,11 @@ export function planRetake(range: RetakeRange, sourceDuration: number, model?: s
   const length = range.end - range.start
   if (selectedModel === 'grok' && length > 8.5) throw new Error('Grok Retake supports selections up to 8.5 seconds (provider input limit 8.7s including container padding). Choose another model explicitly for a longer selection.')
   if (selectedModel === 'google-omni' && length > 15) throw new Error('Google Omni Retake supports selections up to 15 seconds. Choose another model explicitly for a longer selection.')
+  const happyWan = selectedModel === 'happywan'
+  if (happyWan && sourceDuration < 2) throw new Error('HappyWan Retake requires at least two seconds of source video.')
   const wan = selectedModel.startsWith('wan-3.0')
-  const integerContext = kling || wan || selectedModel === 'seedance-2.5-flash' || selectedModel === 'google-omni' || selectedModel === 'minimax-h3'
-  const minimumContext = wan ? 2 : kling ? 3 : selectedModel === 'fal-h3-max' ? 5 : selectedModel === 'google-omni' ? 3 : selectedModel === 'grok' ? 1 : 4
+  const integerContext = kling || happyWan || wan || selectedModel === 'seedance-2.5-flash' || selectedModel === 'google-omni' || selectedModel === 'minimax-h3'
+  const minimumContext = happyWan || wan ? 2 : kling ? 3 : selectedModel === 'fal-h3-max' ? 5 : selectedModel === 'google-omni' ? 3 : selectedModel === 'grok' ? 1 : 4
   const contextLength = Math.min(sourceDuration, selectedModel === 'grok' ? 8.5 : 15, Math.max(minimumContext, integerContext ? Math.ceil(length) : length))
   const contextStart = Math.max(0, Math.min(range.start - (contextLength - length) / 2, sourceDuration - contextLength))
   const contextEnd = Math.min(sourceDuration, contextStart + contextLength)

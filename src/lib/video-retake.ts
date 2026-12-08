@@ -10,6 +10,7 @@ import type { VideoMeta } from '@/types'
 import { toPublicStorageUrl } from './supabase/storage'
 import { materializeRetakeKeyframe } from './video-retake-keyframe'
 import { resolveClosestSupportedAspectRatio } from './video-model-capabilities'
+import { HAPPYWAN_PROVIDER, HAPPYWAN_RATES } from './happywan-contract'
 
 const TABLE = 'video_retake_jobs', PREFIX = 'video-retake-'
 type Job = {
@@ -93,11 +94,15 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
     if (input.retake.audioMode && !['original','generated'].includes(input.retake.audioMode)) throw new Error('Choose original or generated audio for local editing.')
     validateRetakeRange(input.retake)
     const model = resolveRetakeModel(input.videoModel)
+    const happyWan = model === 'happywan'
+    if (happyWan && input.videoResolution && input.videoResolution !== 'auto' && !Object.hasOwn(HAPPYWAN_RATES, input.videoResolution)) {
+      throw new Error('HappyWan Retake supports 480p, 720p and 1080p.')
+    }
     if (model === 'seedance-2.5-flash') {
       if (input.videoResolution && !['auto','480p','720p'].includes(input.videoResolution)) throw new Error('Seedance 2.5 Flash Retake supports 480p/720p only.')
       if (input.retake.endFrame) throw new Error('Seedance 2.5 Flash video editing has no exact final-frame control. Use creative image references instead.')
     }
-    if ((model.startsWith('wan-3.0') || ['grok','google-omni','minimax-h3'].includes(model)) && input.retake.endFrame) throw new Error('This Retake model has no exact final-frame control. Choose a compatible model explicitly.');
+    if ((happyWan || model.startsWith('wan-3.0') || ['grok','google-omni','minimax-h3'].includes(model)) && input.retake.endFrame) throw new Error('This Retake model has no exact final-frame control. Choose a compatible model explicitly.');
     if ((model === 'kling-4' || model === 'kling-4-flash') && (input.retake.audioMode === 'generated' || input.retake.endFrame)) throw new Error(`${model === 'kling-4-flash' ? 'Kling 4.0 Flash' : 'Kling 4.0'} Retake preserves source audio and does not accept an exact final-frame control.`);
     const corrected = input.retake.correctedBoundaries
     if (corrected && (model !== 'fal-h3-max' || input.retake.editMode !== 'modify' || input.retake.endFrame || input.videoResolution === '1080p'
@@ -140,7 +145,12 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
       plan, source_meta: { fps: meta.fps, width: meta.width, height: meta.height, aspectRatio, duration: meta.duration, audioCodec: meta.audioCodec, frameCount: meta.frameCount, ...(referenceImages.length ? {referenceImages} : {}),...(input.retake.endFrame ? {endFrameUrl:input.retake.endFrame.imageUrl} : {}), ...(input.retake.cameraChange ? {cameraChange:true} : {}), ...(input.retake.boundaryMode ? {boundaryMode:input.retake.boundaryMode} : {}), ...(input.retake.editMode ? {editMode:input.retake.editMode} : {}) },
       timings: {}, created_at: now, updated_at: now }
     const { error: insertError } = await admin.from(TABLE).insert(job)
-    if (insertError) throw new Error('Could not create the Retake receipt. No provider submitted.')
+    if (insertError) {
+      if (happyWan && insertError.code === '23514') {
+        throw new Error('HappyWan Retake storage requires its database migration. No provider submitted.')
+      }
+      throw new Error('Could not create the Retake receipt. No provider submitted.')
+    }
     // Existing Makaron public objects already persist across provider polling.
     const sourceUrl = new URL(input.videoUrl)
     if (sourceUrl.origin !== new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin || !sourceUrl.pathname.startsWith('/storage/v1/object/public/images/')) {
@@ -174,11 +184,13 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
     const useVideoReference = model !== 'fal-h3-max' || (!corrected && !input.retake.endFrame && !input.retake.cameraChange && input.retake.boundaryMode !== 'scene')
     const result = await createVideo({ ...input, retake: undefined, videoUrl: useVideoReference ? contextUrl : undefined, videoUrls: undefined,
       images: [...(boundaryFrames ? [boundaryFrames.startUrl, boundaryFrames.endUrl, ...(boundaryFrames.middle ? [boundaryFrames.middle.imageUrl] : [])] : []), ...referenceImages, ...(model !== 'fal-h3-max' && input.retake.endFrame ? [input.retake.endFrame.imageUrl] : [])], h3RetakeBoundaryFrames: boundaryFrames,
-      script: prompt, duration: model === 'seedance-2.5-flash' ? undefined : model.startsWith('seedance-2.5') ? -1 : plan.generationDuration,
-      aspectRatio: model === 'seedance-2.5-flash' ? undefined : aspectRatio, ...(plan.audioMode === 'generated' ? {generateAudio:true, keepOriginalSound:false} : {}),
+      script: prompt, duration: happyWan || model === 'seedance-2.5-flash' ? undefined : model.startsWith('seedance-2.5') ? -1 : plan.generationDuration,
+      aspectRatio: happyWan || model === 'seedance-2.5-flash' ? undefined : aspectRatio,
+      ...(happyWan || plan.audioMode === 'generated' ? { generateAudio: plan.audioMode === 'generated', keepOriginalSound: false } : {}),
       referenceVideoDuration: useVideoReference ? plan.contextEnd - plan.contextStart : undefined, referenceVideoMetas: undefined,
       videoModel: model, videoResolution: job.resolution as CreateVideoInput['videoResolution'],
-      videoOperation: model.startsWith('seedance-2.5') || ['kling-4','kling-4-flash','grok','google-omni'].includes(model) ? 'edit' : 'generate', videoReferType: 'feature',
+      videoOperation: happyWan || model.startsWith('seedance-2.5') || ['kling-4','kling-4-flash','grok','google-omni'].includes(model) ? 'edit' : 'generate',
+      videoReferType: happyWan ? 'base' : 'feature',
       onBeforeProviderSubmit: beforeSubmit })
     if (!result.success || !result.taskId) {
       // A preflight failure never posted. Once posted, an unclassified missing
@@ -189,7 +201,7 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
     }
     await save(job, { provider_task_id: result.taskId, ...(result.videoUrl && result.status === 'completed' ? {patch_url:result.videoUrl,stage:'saving_patch'} : {stage:'generating'}), timings: { ...job.timings, submittedMs: performance.now() - started } })
     await publish(job)
-    return { success: true, taskId: PREFIX + id, videoModel: model, snapshotId: input.projectId ? id : undefined,
+    return { success: true, taskId: PREFIX + id, videoModel: model, ...(happyWan ? { provider: HAPPYWAN_PROVIDER, providerModel: model } : {}), snapshotId: input.projectId ? id : undefined,
       status: 'processing', sourceDuration: meta.duration!, retryable: false, message: `Retake submitted for ${plan.start}-${plan.end}s. Poll this task through generation and automatic full-video assembly. No merge confirmation is needed.` }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Retake failed.'

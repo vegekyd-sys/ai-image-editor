@@ -22,3 +22,36 @@ it('rejects unsupported Grok creative references and exact endpoint controls bef
  expect(await createVideoRetake({...base,videoModel:'grok',images:['https://example.com/ref.jpg']})).toMatchObject({success:false});expect(state.create).not.toHaveBeenCalled();
  expect(await createVideoRetake({...base,videoModel:'grok',retake:{...base.retake,endFrame:{imageUrl:'https://example.com/end.jpg'}}})).toMatchObject({success:false});expect(state.create).not.toHaveBeenCalled()
 })
+
+it('submits one HappyWan native edit and resumes the same Alibaba task', async () => {
+  const providerTaskId = 'modelstudio-happywan-27cea0aa-7158-4fc7-aa57-a5c460fadba6'
+  const patchUrl = 'https://media.oss-ap-southeast-1.aliyuncs.com/edited.mp4'
+  state.create.mockResolvedValue({ success: true, status: 'pending', taskId: providerTaskId })
+  state.status.mockResolvedValue({ success: true, status: 'completed', videoUrl: patchUrl })
+  state.assemble.mockResolvedValue({ bytes: Buffer.from('complete'), meta: { duration: 6 } })
+  const input = { ...base, videoModel: 'happywan', videoResolution: '480p' as const }
+  const result = await createVideoRetake(input)
+  expect(result).toMatchObject({ success: true, videoModel: 'happywan', provider: 'modelstudio-happywan' })
+  expect(state.row).toMatchObject({ stage: 'generating', model_id: 'happywan', resolution: '480p', provider_task_id: providerTaskId })
+  expect(state.create).toHaveBeenCalledWith(expect.objectContaining({
+    retake: undefined, videoOperation: 'edit', videoReferType: 'base',
+    referenceVideoDuration: 2, duration: undefined, generateAudio: false,
+  }))
+  expect(await createVideoRetake(input)).toMatchObject({ success: true, taskId: result.taskId })
+  expect(await advanceVideoRetake(result.taskId!, 'owner')).toMatchObject({ success: true, status: 'completed' })
+  expect(state.status).toHaveBeenCalledWith({ taskId: providerTaskId, userId: 'owner' })
+  expect(state.assemble).toHaveBeenCalledWith(expect.any(Buffer), expect.any(Buffer),
+    expect.objectContaining({ model: 'happywan', start: 2, end: 4 }), undefined)
+  expect(state.create).toHaveBeenCalledTimes(1)
+})
+
+it('validates HappyWan controls before submitting and enables audio only when requested', async () => {
+  const input = { ...base, videoModel: 'happywan' }
+  expect(await createVideoRetake({ ...input, videoResolution: '768p' })).toMatchObject({ success: false })
+  expect(await createVideoRetake({ ...input, retake: { ...base.retake, endFrame: { imageUrl: 'https://example.com/end.jpg' } } }))
+    .toMatchObject({ success: false })
+  expect(state.create).not.toHaveBeenCalled()
+  state.create.mockResolvedValue({ success: true, status: 'pending', taskId: 'modelstudio-happywan-task' })
+  await createVideoRetake({ ...input, retake: { ...base.retake, audioMode: 'generated' } })
+  expect(state.create).toHaveBeenCalledWith(expect.objectContaining({ videoOperation: 'edit', generateAudio: true }))
+})
