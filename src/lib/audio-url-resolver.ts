@@ -124,8 +124,10 @@ export async function assertWorkspaceAudioAvailable(
   scope: ProjectAudioScope,
   getComponentName: (normalizedCode: string) => string,
 ): Promise<void> {
-  const prefix = `/storage/v1/object/public/images/${scope.userId}/workspace/${scope.projectId}/media/`
-  const candidate = (text: string) => text.includes(prefix) || text.includes('makaron-audio:')
+  const workspace = `/storage/v1/object/public/images/${scope.userId}/workspace/${scope.projectId}/`
+  const prefixes = [`${workspace}media/`, `${workspace}audio/`]
+  const includesWorkspaceAudioPrefix = (text: string) => prefixes.some(prefix => text.includes(prefix))
+  const candidate = (text: string) => includesWorkspaceAudioPrefix(text) || text.includes('makaron-audio:')
   if (!candidate(design.code)) {
     let found = false
     for (const value of compositionAudioStrings(design.props)) {
@@ -151,11 +153,12 @@ export async function assertWorkspaceAudioAvailable(
   let isProjectAudio: ReturnType<typeof createProjectAudioUrlChecker> | undefined
   for (const [source, label] of used) {
     const url = source.startsWith('makaron-audio:') ? resolved[source.slice('makaron-audio:'.length)] : source
-    if (!url || !url.includes(prefix)) continue
+    if (!url || !includesWorkspaceAudioPrefix(url)) continue
     isProjectAudio ??= createProjectAudioUrlChecker(scope)
     if (!isProjectAudio(url)) continue
     const path = new URL(url).pathname
-    if (path.startsWith(prefix) && /^[\w-][\w.-]*$/.test(path.slice(prefix.length))) checks.set(url, label)
+    const prefix = prefixes.find(prefix => path.startsWith(prefix))
+    if (prefix && /^[\w-][\w.-]*$/.test(path.slice(prefix.length))) checks.set(url, label)
   }
 
   // All reads share a deadline, including those waiting for a free slot.

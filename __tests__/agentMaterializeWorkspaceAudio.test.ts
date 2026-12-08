@@ -33,7 +33,9 @@ vi.mock('@/lib/workspace', () => ({
 const origin = 'https://storage.example.test'
 const userId = 'fixture-owner'
 const projectId = 'fixture-project'
-const root = `${origin}/storage/v1/object/public/images/${userId}/workspace/${projectId}/media/`
+const workspace = `${origin}/storage/v1/object/public/images/${userId}/workspace/${projectId}/`
+const root = workspace + 'media/'
+const missingAudio = workspace + 'audio/missing.mp3'
 const missing = root + 'missing.wav'
 const readable = root + 'readable.wav'
 const readableMp3 = root + 'readable.mp3'
@@ -217,6 +219,65 @@ describe('workspace audio at the shared export entry point', () => {
     expect(after).toHaveBeenCalledTimes(1)
   })
 
+  describe('workspace/audio directory', () => {
+    function submit(mixAudio: string) {
+      return POST(new NextRequest('http://localhost/api/remotion/export', {
+        method: 'POST',
+        body: JSON.stringify({
+          projectId, publish: true,
+          design: { ...mappedDesign, props: { ...mappedDesign.props, mixAudio } },
+        }),
+      }))
+    }
+
+    it.each([
+      ['CDN 400 with Storage 404', missingAudio.replace(origin, 'https://cdn.makaron.app'), 400],
+      ['origin Storage 404', missingAudio, 404],
+    ])('rejects confirmed missing audio at %s before publishing or enqueueing', async (_name, source, status) => {
+      const { jobs, media, publish } = fixture(() => Response.json({ statusCode: '404', code: 'NoSuchKey' }, { status }))
+      const response = await submit(source)
+
+      expect.soft(response.status).toBe(422)
+      expect.soft(jobs).toHaveLength(0)
+      expect.soft(media).toHaveBeenCalledExactlyOnceWith(source, expect.objectContaining({
+        headers: { Range: 'bytes=0-0' }, redirect: 'error',
+      }))
+      expect(await response.json()).toMatchObject({ error: expect.stringContaining('props.mixAudio') })
+      expect(publish).not.toHaveBeenCalled()
+      expect(after).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['readable file in audio', workspace + 'audio/readable.mp3', () => new Response(new Uint8Array([0x52]), { status: 206 })],
+      ['readable file in media', readableMp3, () => new Response(new Uint8Array([0x52]), { status: 206 })],
+      ['generic 404 in audio', missingAudio, () => new Response('edge not found', { status: 404 })],
+    ])('queues %s after probing exactly the requested URL', async (_name, source, storageResponse) => {
+      const { jobs, media } = fixture(storageResponse)
+      const response = await submit(source)
+
+      expect(response.status).toBe(200)
+      expect(media).toHaveBeenCalledExactlyOnceWith(source, expect.anything())
+      expect(jobs).toHaveLength(1)
+      expect(jobs[0].metadata?.design).toMatchObject({ props: { mixAudio: source } })
+    })
+
+    it.each([
+      ['another project', missingAudio.replace(projectId, 'other-project')],
+      ['another owner', missingAudio.replace(userId, 'other-owner')],
+      ['a different workspace folder', workspace + 'exports/missing.mp3'],
+      ['a nested file in audio', workspace + 'audio/nested/missing.mp3'],
+      ['an encoded file name', workspace + 'audio/missing%20track.mp3'],
+      ['a non-audio extension', workspace + 'audio/missing.mp4'],
+      ['a query variant', missingAudio + '?v=1'],
+      ['an external origin', missingAudio.replace(origin, 'https://external.example.test')],
+    ])('leaves %s to the existing export path', async (_name, source) => {
+      const { jobs, media } = fixture()
+      expect((await submit(source)).status).toBe(200)
+      expect(media).not.toHaveBeenCalled()
+      expect(jobs).toHaveLength(1)
+    })
+  })
+
   it('rejects before queuing or publishing and lets the Agent patch and resubmit the same draft', async () => {
     const { run, materialize, jobs, media, publish, ctx } = fixture()
     const saved = await run({ runtime: 'composition', composition: design }, call)
@@ -339,11 +400,14 @@ describe('workspace audio at the shared export entry point', () => {
     expect(media).not.toHaveBeenCalled()
   })
 
-  it('checks the workspace object behind a saved stable ID on draft restore', async () => {
-    const { run, materialize, jobs } = fixture(undefined, [{ id: trackId, audio_url: missing }])
-    const saved = await run({ runtime: 'composition', composition: design }, call) as { code_path: string }
+  it.each([['media', missing], ['audio', missingAudio]])('checks a saved stable ID resolved to workspace/%s', async (_folder, audioSrc) => {
+    const { run, materialize, jobs, media } = fixture(undefined, [{ id: trackId, audio_url: audioSrc }])
+    const saved = await run({
+      runtime: 'composition', composition: { ...design, props: { audioSrc } },
+    }, call) as { code_path: string }
     expect(JSON.parse(files.get(saved.code_path)!).props.audioSrc).toBe(projectAudioRef(trackId))
     expect(await materialize({ design_path: saved.code_path }, call)).toMatchObject({ success: false, error: expect.stringContaining('audioSrc') })
+    expect(media).toHaveBeenCalledExactlyOnceWith(audioSrc, expect.anything())
     expect(jobs).toHaveLength(0)
   })
 
