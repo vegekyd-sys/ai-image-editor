@@ -910,7 +910,7 @@ const zh = {
   'model.kling4.name': 'Kling 4.0',
   'model.kling4.desc': '文生与图/视频参考，3–30 秒；视频编辑保留原声。',
   'model.happywan.name': 'HappyWan',
-  'model.happywan.desc': '最长 45 秒，支持图片、视频和音频参考',
+  'model.happywan.desc': '一次生成最长 45 秒，可同步生成声音。支持纯文字生成，也可混合参考图片、视频和音频。还能编辑已有视频，或从片尾续写。',
   'animate.happywan.referenceLimit': '最多选择 50 张参考图。',
   'animate.happywan.operation': '模式',
   'animate.happywan.generate': '生成视频',

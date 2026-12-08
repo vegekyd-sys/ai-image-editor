@@ -71,7 +71,7 @@ const zhHant = {
   'model.kling4.name': 'Kling 4.0',
   'model.kling4.desc': '文字生成與圖/影片參考，3–30 秒；影片編輯保留原聲。',
   'model.happywan.name': 'HappyWan',
-  'model.happywan.desc': '最長 45 秒，支援圖片、影片和音訊參考',
+  'model.happywan.desc': '一次生成最長 45 秒，可同步生成聲音。支援純文字生成，也可混合參考圖片、影片和音訊。還能編輯現有影片，或從片尾延長。',
   'animate.happywan.referenceLimit': '最多選擇 50 張參考圖片。',
   'animate.happywan.operation': '模式',
   'animate.happywan.generate': '生成影片',

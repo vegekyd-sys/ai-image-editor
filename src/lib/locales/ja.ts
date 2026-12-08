@@ -1140,7 +1140,7 @@ const ja = {
   'model.kling4.name': 'Kling 4.0',
   'model.kling4.desc': 'テキスト・画像/動画参照、3〜30秒。動画編集では元の音声を保持。',
   'model.happywan.name': 'HappyWan',
-  'model.happywan.desc': '最大45秒。画像・動画・音声を参照できます',
+  'model.happywan.desc': '最長45秒の動画を一度に生成。音声も同時に生成できます。テキストだけでも、画像・動画・音声を組み合わせても生成でき、既存の動画の編集や延長にも対応します。',
   'animate.happywan.referenceLimit': '参照画像は最大50枚まで選択できます。',
   'animate.happywan.operation': 'モード',
   'animate.happywan.generate': '動画を生成',

@@ -911,7 +911,7 @@ const en = {
   'model.kling4.name': 'Kling 4.0',
   'model.kling4.desc': 'Text or image/video references, 3–30s; video editing preserves source audio.',
   'model.happywan.name': 'HappyWan',
-  'model.happywan.desc': 'Up to 45 seconds with image, video and audio references',
+  'model.happywan.desc': 'Generate up to 45 seconds at once, with optional sound. Use text alone or mix image, video, and audio references. Edit or extend existing clips.',
   'animate.happywan.referenceLimit': 'Select up to 50 reference images.',
   'animate.happywan.operation': 'Mode',
   'animate.happywan.generate': 'Generate',
