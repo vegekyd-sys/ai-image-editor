@@ -92,8 +92,13 @@ export function wrapDurableIdempotentTools(
   for (const [toolName, definition] of Object.entries(tools)) {
     if (!DURABLE_IDEMPOTENT_TOOLS.has(toolName) || typeof definition?.execute !== 'function') continue;
     const execute = definition.execute.bind(definition);
+    const prepareMaterializeOperation = toolName === 'materialize_media' ? definition.prepareMaterializeOperation : undefined;
     definition.execute = async (input: unknown, executionOptions?: unknown) => {
-      const operationKey = stableOperationKey(toolName, input, ctx.execution!.inputEpoch);
+      const prepared = prepareMaterializeOperation ? await prepareMaterializeOperation(input) : undefined;
+      if (prepared && 'result' in prepared) return prepared.result;
+      const keyInput = prepared ? { input, fingerprint: prepared.fingerprint } : input;
+      const operationKey = stableOperationKey(toolName, keyInput, ctx.execution!.inputEpoch);
+      const run = prepared ? prepared.execute : () => execute(input, executionOptions);
       const { data, error } = await ctx.supabase.rpc('claim_agent_operation', {
         p_run_id: ctx.execution!.runId,
         p_attempt_id: ctx.execution!.attemptId,
@@ -104,7 +109,7 @@ export function wrapDurableIdempotentTools(
       });
       if (error) {
         console.warn(`[agent-execution] operation ledger unavailable for ${toolName}: ${error.message}`);
-        return execute(input, executionOptions);
+        return run();
       }
       const claim = Array.isArray(data) ? data[0] : data;
       if (!claim?.claimed) {
@@ -135,7 +140,7 @@ export function wrapDurableIdempotentTools(
 
       const operationId = claim.operation_id as string;
       try {
-        const result = await execute(input, executionOptions);
+        const result = await run();
         const record: Record<string, unknown> = result && typeof result === 'object'
           ? result as Record<string, unknown>
           : { value: result };

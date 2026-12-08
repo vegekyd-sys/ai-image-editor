@@ -64,7 +64,7 @@ import { isPermanentUrl, toPublicStorageUrl, uploadVideo } from '@/lib/supabase/
 import { formatAspectRatio } from './media-aspect';
 import { filterWorkspaceFilesForAgentScope } from './agent-workspace-scope';
 import { normalizeCompositionAnimation } from './composition-duration';
-import { createRemotionExportJob } from '@/lib/remotion-export';
+import { prepareRemotionExportJob } from '@/lib/remotion-export';
 import { materializeStatus } from './agent-materialize-status';
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations';
 import {
@@ -288,7 +288,7 @@ export interface AgentContext {
   /** Published or autosaved composition used as the source for this turn. */
   currentDesignPath?: string;
   selectedElement?: SelectedElement;
-  /** Export attempts for an unchanged composition during this agent turn. */
+  /** New export attempts per export fingerprint during this agent turn. */
   materializeAttempts?: Map<string, number>;
   /** Seedance image URLs rejected during this turn; unchanged resubmission is blocked. */
   invalidVideoImageUrls?: Set<string>;
@@ -961,18 +961,7 @@ async function resolveCompositionSource(ctx: AgentContext, input: {
     return { designPath: input.design_path };
   }
   if (input.snapshot_id && !input.media_index) {
-    if (!ctx.supabase) return { snapshotId: input.snapshot_id };
-    const { data: snapshot, error } = await ctx.supabase
-      .from('snapshots')
-      .select('design_path')
-      .eq('project_id', ctx.projectId)
-      .eq('id', input.snapshot_id)
-      .maybeSingle();
-    if (error) return { error: `Snapshot lookup failed: ${error.message}` };
-    return {
-      snapshotId: input.snapshot_id,
-      designPath: typeof snapshot?.design_path === 'string' ? snapshot.design_path : undefined,
-    };
+    return { snapshotId: input.snapshot_id };
   }
   if (input.media_index !== undefined) {
     if (!ctx.supabase) return { error: 'Timeline lookup requires workspace access.' };
@@ -995,7 +984,7 @@ async function resolveCompositionSource(ctx: AgentContext, input: {
     if (!snap.design_path) {
       return { error: `<<<media_${input.media_index}>>> is ${snap.type || 'media'}, not an editable Remotion composition.` };
     }
-    return { mediaIndex: input.media_index, snapshotId: snap.id, designPath: snap.design_path };
+    return { mediaIndex: input.media_index, snapshotId: snap.id };
   }
 
   const design = (ctx as any).__lastDesignPayload as DesignPayload | undefined;
@@ -3937,130 +3926,139 @@ The same Agent Run and design_path resolve to the same Snapshot ID, so a retry o
 function createMaterializeMediaTool(
   { ctx }: AgentToolFactoryScope,
 ) {
-  return tool({
-      description: `Export an editable Remotion composition into a real MP4 video.
+  const retryLimitError = new Error('MP4 export already failed twice for this unchanged composition in this turn. Do not retry this version. Keep the editable composition and contact sheet, then report export as blocked.');
+  const inputSchema = z.object({
+    media_index: z.number().optional().describe('1-based media index, e.g. 3 for <<<media_3>>>. Must point to an editable Remotion composition.'),
+    snapshot_id: z.string().optional().describe('Snapshot ID of an editable Remotion composition.'),
+    design_path: z.string().optional().describe('Workspace design JSON path, e.g. code/<snapshotId>.json.'),
+    name: z.string().optional().describe('Short output slug/name.'),
+    publish: z.boolean().optional().describe('Default true. Publish exported MP4 into the project timeline.'),
+  });
+  const prepareMaterializeOperation = async ({ media_index, snapshot_id, design_path, name, publish }: z.infer<typeof inputSchema>) => {
+    const { supabase, userId } = ctx;
+    if (!supabase || !userId) {
+      return { result: { success: false, error: 'materialize_media requires an authenticated project workspace.' } };
+    }
+    try {
+      const studioCheckpoint = await getStudioRunCheckpoint(ctx);
+      const latestDraftPath = (ctx as any).__lastSavedDraftPath as string | undefined;
+      const shouldPreferLatestDraft = Boolean(studioCheckpoint.studioRunId)
+        && Boolean(latestDraftPath)
+        && media_index !== undefined
+        && !snapshot_id
+        && !design_path;
+      const source = await resolveCompositionSource(ctx, {
+        media_index: shouldPreferLatestDraft ? undefined : media_index,
+        snapshot_id,
+        design_path: shouldPreferLatestDraft ? latestDraftPath : design_path,
+      });
+      if (source.error) return { result: { success: false, error: source.error } };
+
+      const shouldPublish = publish !== false;
+      const renderProfile = 'source';
+      const publishSnapshotId = shouldPublish ? crypto.randomUUID() : undefined;
+      const prepared = await prepareRemotionExportJob({
+        userId,
+        projectId: ctx.projectId,
+        snapshotId: source.snapshotId,
+        designPath: source.designPath,
+        design: source.design,
+        outputType: 'video',
+        renderProfile,
+        publish: shouldPublish,
+        publishSnapshotId,
+        name: name || 'materialized-composition',
+        studioRunId: studioCheckpoint.studioRunId,
+        beforeEnqueue: (fingerprint) => {
+          const attempts = ctx.materializeAttempts ??= new Map();
+          const count = attempts.get(fingerprint) ?? 0;
+          if (count >= 2) throw retryLimitError;
+          attempts.set(fingerprint, count + 1);
+        },
+      }, { pinDesign: true });
+      return {
+        fingerprint: prepared.fingerprint,
+        execute: async () => {
+          try {
+            const job = await prepared.enqueue();
+            const taskId = `remotion-export-${job.id}`;
+            const videoMeta: VideoMeta = {
+              taskId,
+              videoUrl: job.storage_url || '',
+              providerUrl: job.storage_url || '',
+              videoPath: job.workspace_path || '',
+              prompt: name || 'Materialized Remotion composition',
+              sourceSnapshotIds: source.snapshotId ? [source.snapshotId] : [],
+              sourceUrls: [],
+              status: job.status === 'completed' && job.storage_url ? 'completed' : 'processing',
+              duration: job.duration_seconds || null,
+              model: 'upload',
+              createdAt: new Date().toISOString(),
+              width: job.width || undefined,
+              height: job.height || undefined,
+            };
+            if (publishSnapshotId) {
+              const pendingVideoMeta: VideoMeta = {
+                ...videoMeta,
+                taskId: `remotion-export-pending-${job.id}`,
+                videoUrl: job.storage_url || '',
+                providerUrl: job.storage_url || '',
+              };
+              if (job.status !== 'completed') {
+                const { data: sortData } = await supabase.rpc('next_sort_order', { p_project_id: ctx.projectId });
+                const { error: pendingInsertError } = await supabase.from('snapshots').upsert({
+                  id: publishSnapshotId,
+                  project_id: ctx.projectId,
+                  image_url: VIDEO_PLACEHOLDER_IMAGE,
+                  tips: [],
+                  message_id: '',
+                  sort_order: sortData ?? 0,
+                  type: 'video',
+                  video_meta: pendingVideoMeta,
+                  description: name || 'Materialized Remotion composition',
+                }, { onConflict: 'id' });
+                if (pendingInsertError) {
+                  throw new Error(`Pending export snapshot insert failed: ${pendingInsertError.message}`);
+                }
+              }
+              ctx.pendingVideoSnapshot = {
+                snapshotId: publishSnapshotId,
+                taskId,
+                videoMeta: pendingVideoMeta,
+              };
+            }
+            if (job.status === 'queued') {
+              runRemotionExportAfterResponse(job.id);
+            }
+            return {
+              ...materializeStatus(job),
+              taskId,
+              publishSnapshotId,
+              renderProfile,
+              studioRunPending: Boolean(studioCheckpoint.studioRunId) && job.status !== 'completed' && job.status !== 'failed',
+            };
+          } catch (err) {
+            if (err === retryLimitError) return { success: false, blocked: true, error: retryLimitError.message };
+            return { success: false, error: err instanceof Error ? err.message : String(err) };
+          }
+        },
+      };
+    } catch (err) {
+      return { result: { success: false, error: err instanceof Error ? err.message : String(err) } };
+    }
+  };
+  return Object.assign(tool({
+    description: `Export an editable Remotion composition into a real MP4 video.
 Use this when the user asks to save/export/materialize/turn a composition into MP4. It accepts a timeline media_index, snapshot_id, design_path, or the current unsaved composition from run_code.
 The tool always queues a durable async export like video generation and returns immediately, so the user can keep chatting while polling/cron finishes the MP4. Export at the composition's source dimensions so a requested 1080p canvas delivers a 1080p MP4. Default publish=true so a processing video appears immediately and is replaced by the finished MP4. A repeated call for the same unchanged composition reuses the fingerprint-matched queued/completed job and does not render twice. If the same unchanged composition fails twice in one turn, stop retrying and report export as blocked.
 For Studio Run, first preview and patch the Remotion source until it is satisfactory, call publish_draft once with the exact final design_path, then call materialize_media once with that same path when MP4 Delivery is requested. The runtime selects locked source resolution from typed Studio Run state. The queued export automatically completes Review and Delivery after the real MP4 is ready. After a successful queue submission, do not author Review/Delivery artifacts or continue reviewing. materialize_media publishes the MP4, not the editable draft.`,
-      inputSchema: z.object({
-        media_index: z.number().optional().describe('1-based media index, e.g. 3 for <<<media_3>>>. Must point to an editable Remotion composition.'),
-        snapshot_id: z.string().optional().describe('Snapshot ID of an editable Remotion composition.'),
-        design_path: z.string().optional().describe('Workspace design JSON path, e.g. code/<snapshotId>.json.'),
-        name: z.string().optional().describe('Short output slug/name.'),
-        publish: z.boolean().optional().describe('Default true. Publish exported MP4 into the project timeline.'),
-      }),
-      execute: async ({ media_index, snapshot_id, design_path, name, publish }) => {
-        if (!ctx.supabase || !ctx.userId) {
-          return { success: false, error: 'materialize_media requires an authenticated project workspace.' };
-        }
-        const studioCheckpoint = await getStudioRunCheckpoint(ctx);
-        const latestDraftPath = (ctx as any).__lastSavedDraftPath as string | undefined;
-        const shouldPreferLatestDraft = Boolean(studioCheckpoint.studioRunId)
-          && Boolean(latestDraftPath)
-          && media_index !== undefined
-          && !snapshot_id
-          && !design_path;
-        const source = await resolveCompositionSource(ctx, {
-          media_index: shouldPreferLatestDraft ? undefined : media_index,
-          snapshot_id,
-          design_path: shouldPreferLatestDraft ? latestDraftPath : design_path,
-        });
-        if (source.error) return { success: false, error: source.error };
-
-        const sourceKey = source.designPath
-          || source.snapshotId
-          || (source.design ? JSON.stringify([source.design.code, source.design.props, source.design.animation]) : 'current-composition');
-        const attempts = ctx.materializeAttempts || new Map<string, number>();
-        ctx.materializeAttempts = attempts;
-        const attemptCount = attempts.get(sourceKey) || 0;
-        if (attemptCount >= 2) {
-          return {
-            success: false,
-            blocked: true,
-            error: 'MP4 export already failed twice for this unchanged composition in this turn. Do not call materialize_media again. Keep the editable composition and contact sheet, then report export as blocked.',
-          };
-        }
-        attempts.set(sourceKey, attemptCount + 1);
-
-        try {
-          const shouldPublish = publish !== false;
-          const renderProfile = 'source';
-          const publishSnapshotId = shouldPublish ? crypto.randomUUID() : undefined;
-          const job = await createRemotionExportJob({
-            userId: ctx.userId,
-            projectId: ctx.projectId,
-            snapshotId: source.snapshotId,
-            designPath: source.designPath,
-            design: source.design,
-            outputType: 'video',
-            renderProfile,
-            publish: shouldPublish,
-            publishSnapshotId,
-            name: name || 'materialized-composition',
-            studioRunId: studioCheckpoint.studioRunId,
-          });
-
-          const taskId = `remotion-export-${job.id}`;
-          const videoMeta: VideoMeta = {
-            taskId,
-            videoUrl: job.storage_url || '',
-            providerUrl: job.storage_url || '',
-            videoPath: job.workspace_path || '',
-            prompt: name || 'Materialized Remotion composition',
-            sourceSnapshotIds: source.snapshotId ? [source.snapshotId] : [],
-            sourceUrls: [],
-            status: job.status === 'completed' && job.storage_url ? 'completed' : 'processing',
-            duration: job.duration_seconds || null,
-            model: 'upload',
-            createdAt: new Date().toISOString(),
-            width: job.width || undefined,
-            height: job.height || undefined,
-          };
-          if (publishSnapshotId) {
-            const pendingVideoMeta: VideoMeta = {
-              ...videoMeta,
-              taskId: `remotion-export-pending-${job.id}`,
-              videoUrl: job.storage_url || '',
-              providerUrl: job.storage_url || '',
-            };
-            if (job.status !== 'completed') {
-              const { data: sortData } = await ctx.supabase.rpc('next_sort_order', { p_project_id: ctx.projectId });
-              const { error: pendingInsertError } = await ctx.supabase.from('snapshots').upsert({
-                id: publishSnapshotId,
-                project_id: ctx.projectId,
-                image_url: VIDEO_PLACEHOLDER_IMAGE,
-                tips: [],
-                message_id: '',
-                sort_order: sortData ?? 0,
-                type: 'video',
-                video_meta: pendingVideoMeta,
-                description: name || 'Materialized Remotion composition',
-              }, { onConflict: 'id' });
-              if (pendingInsertError) {
-                throw new Error(`Pending export snapshot insert failed: ${pendingInsertError.message}`);
-              }
-            }
-            ctx.pendingVideoSnapshot = {
-              snapshotId: publishSnapshotId,
-              taskId,
-              videoMeta: pendingVideoMeta,
-            };
-          }
-          if (job.status === 'queued') {
-            runRemotionExportAfterResponse(job.id);
-          }
-          return {
-            ...materializeStatus(job),
-            taskId,
-            publishSnapshotId,
-            renderProfile,
-            studioRunPending: Boolean(studioCheckpoint.studioRunId) && job.status !== 'completed' && job.status !== 'failed',
-          };
-        } catch (err) {
-          return { success: false, error: err instanceof Error ? err.message : String(err) };
-        }
-      },
-    });
+    inputSchema,
+    execute: async (input) => {
+      const prepared = await prepareMaterializeOperation(input);
+      if (prepared.result) return prepared.result;
+      return prepared.execute();
+    },
+  }), { prepareMaterializeOperation });
 }
 
 function createPreviewFrameTool(

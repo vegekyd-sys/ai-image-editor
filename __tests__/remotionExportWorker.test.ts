@@ -181,7 +181,7 @@ describe('Remotion export worker contract', () => {
     expect(getRoute).toContain('worker_id')
     expect(materializeRoute).toContain('@/app/api/remotion/export/route')
     expect(agent).toContain('materialize_media')
-    expect(agent).toContain('createRemotionExportJob')
+    expect(agent).toContain('prepareRemotionExportJob')
     expect(agent).toContain('const shouldPublish = publish !== false')
     expect(agent).not.toContain('runRemotionExportJobAndWait')
     expect(agent).not.toContain("profile: z.enum(['fast_720p', 'source'])")

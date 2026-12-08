@@ -99,9 +99,8 @@ describe('agent reliability policy', () => {
   it('stops repeated MP4 export attempts for an unchanged composition', () => {
     const agent = read('src/lib/agent.ts');
     expect(agent).toContain('materializeAttempts?: Map<string, number>');
-    expect(agent).toContain('attemptCount >= 2');
-    expect(agent).toContain('Do not call materialize_media again');
-    expect(agent).toContain(".select('design_path')");
+    expect(agent).toContain('attempts.get(fingerprint)');
+    expect(agent).toContain('Do not retry this version');
   });
 
   it('queues corrected composition exports and derives resolution from typed Studio state', () => {
