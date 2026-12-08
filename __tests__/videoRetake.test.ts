@@ -60,6 +60,23 @@ describe('Retake interval contract', () => {
     expect(() => retakePrompt('  ')).toThrow(/Describe/);
     expect(retakePrompt(instruction)).not.toContain('NEW TAKE');
   });
+  it('passes a fractional selection at the beginning as decimal time to FFmpeg', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'retake-near-zero-'));
+    try {
+      const input = join(dir, 'input.mp4');
+      const ffmpeg = await findFfmpeg();
+      execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=320x240:r=24', '-frames:v', '49', '-pix_fmt', 'yuv420p', input]);
+      const source = readFileSync(input);
+      const meta = await inspectRetakeSource(source);
+      const plan = planRetake({ start: 0.2, end: 1.8 }, meta.duration!, 'happywan');
+      expect(plan.contextStart).toBeLessThan(0.000001);
+      const context = await inspectRetakeSource(await extractRetakeContext(source, plan));
+      expect(context.duration).toBe(2);
+      expect(context.fps).toBe(30);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('extracts the first and last selected frames from the original timebase', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'retake-boundaries-'));
     const ffmpeg = await findFfmpeg();
