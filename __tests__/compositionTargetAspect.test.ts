@@ -11,6 +11,7 @@ import { validateDesign } from '@/lib/design-harness';
 import { normalizeCompositionAnimation } from '@/lib/composition-duration';
 import { resolveMediaMarkersInString, resolveMediaMarkersInValue } from '@/lib/media-markers';
 import { resolveCompositionAudioProps } from '@/lib/audio-reference-resolver';
+import { bindCompositionAudioMarkers } from '@/lib/composition-audio-markers';
 import { remotionFontWarningText } from '@/lib/remotion-font-diagnostics';
 
 // Run the actual tool factory and guard, isolating database writes and unrelated
@@ -40,13 +41,13 @@ function harness(dimensions = [[1280, 720], [1280, 720]]) {
     tool: (value: unknown) => value, ctx, formatAspectRatio, validateDesign,
     require: createRequire(import.meta.url), sharp: {}, setTimeout, clearTimeout,
     mergePatchProps, validatePrimaryVideoFraming, normalizeCompositionAnimation, resolveMediaMarkersInString, resolveMediaMarkersInValue,
-    resolveCompositionAudioProps,
+    resolveCompositionAudioProps, bindCompositionAudioMarkers,
     refreshSnapshotUrls: vi.fn(), getStudioRunCheckpoint: async () => null,
     studioCompositionPromiseError: () => null, persistCompositionDraft: persist,
     remotionFontWarningText,
   });
   vm.runInContext(executable, scope);
-  const tool = vm.runInContext('createRunCodeTool({ctx})', scope);
+  const tool = vm.runInContext('createRunCodeTool({ctx, compositionSourcesWrittenInRun: new Map()})', scope);
   const payload = (width: number, height: number, target?: string) => ({
     runtime: 'composition', target_aspect_ratio: target,
     composition: { width, height, code: 'function Composition(props) { return <AbsoluteFill><Video src={props.clip} style={{width:"100%",height:"100%",objectFit:"contain"}} muted /></AbsoluteFill>; }',

@@ -58,6 +58,11 @@ function makeTools(options: { audioAttachments?: AudioAttachmentContext[]; rows?
     async run(input: Parameters<typeof execute>[0]) {
       return await execute(input, { toolCallId: 'composition', messages: [], context: {} }) as { code_path?: string; content: string };
     },
+    async write(content: string) {
+      return await tools.write_code_file.execute!({ content }, { toolCallId: 'write-code', messages: [], context: {} }) as {
+        success: boolean; path?: string;
+      };
+    },
   };
 }
 
@@ -95,6 +100,122 @@ describe('composition audio props', () => {
     expect(JSON.parse(files.get(saved.code_path!)!).props).toEqual({
       audio: { src: bedUrl }, unrelated: '<<<audio_4>>>', replacement: [speechUrl],
     });
+  });
+
+  it('binds source literals and const string uses while retaining their display text and adjacent props', async () => {
+    const { run, scope } = makeTools({ audioAttachments: [
+      { audioUrl: managedVoice, trackIndex: 8, compositionAudioId: voiceId },
+      { audioUrl: bedUrl, trackIndex: 3 },
+    ] });
+    const saved = await run({
+      runtime: 'composition',
+      composition: {
+        code: `import React from 'react';
+        import * as Remotion from 'remotion';
+        function Composition(props) {
+          const label = "<<<audio_2>>>";
+          const sound = label;
+          const h = React.createElement;
+          return <AbsoluteFill>
+            <Audio src="<<<audio_1>>>" />
+            <Remotion.Html5Audio src={sound} />
+            {h(Audio, { src: label, ["volume"]: 0.5 })}
+            <Audio src={props.audio.src} />
+            <Audio src="<<<audio_9>>>" />
+            <Audio src="${projectAudioRef(bedId)}" />
+            <Audio src="ordinary.mp3" />
+            <div>{label}{"<<<audio_1>>>"}</div>
+          </AbsoluteFill>;
+        }`,
+        width: 320, height: 180, props: { audio: { src: '<<<audio_2>>>' }, label: 'Take <<<audio_1>>>' },
+      },
+    });
+    expect(saved.content).toContain('Composition ready');
+    const { draft } = (await loadCompositionDraft(scope))!;
+    expect(draft.code).toContain(`<Audio src={"${projectAudioRef(voiceId)}"}`);
+    expect(draft.code).toContain(`<Remotion.Html5Audio src={"${bedUrl}"}`);
+    expect(draft.code).toContain(`h(Audio, { src: "${bedUrl}", ["volume"]: 0.5 })`);
+    expect(draft.code).toContain('const label = "<<<audio_2>>>";');
+    expect(draft.code).toContain('{label}{"<<<audio_1>>>"}');
+    expect(draft.code).toContain('<Audio src="<<<audio_9>>>"');
+    expect(draft.code).toContain(`<Audio src="${projectAudioRef(bedId)}"`);
+    expect(draft.code).toContain('<Audio src="ordinary.mp3"');
+    expect(draft.props).toMatchObject({ audio: { src: bedUrl }, label: 'Take <<<audio_1>>>' });
+    const render = await resolveCompositionAudioForRender(draft, scope);
+    expect(render.code).toContain(`<Audio src={"${managedVoice}"}`);
+    expect(render.code).toContain(`<Audio src="${managedBed}"`);
+  });
+
+  it('keeps shadowed components and factories, overridden sources, and dynamic sources intact', async () => {
+    const { run, scope } = makeTools();
+    const source = `function Composition(props) {
+      function Custom(Audio, React) {
+        return <div><Audio src="<<<audio_1>>>" />{React.createElement(Html5Audio, {src: "<<<audio_1>>>"})}</div>;
+      }
+      return <AbsoluteFill>
+        <Audio src="<<<audio_1>>>" {...props.overrides} />
+        {React.createElement(Audio, {src: "<<<audio_1>>>", ...props.overrides})}
+        {React.createElement(Audio, {src: "<<<audio_1>>>", src: props.src})}
+        <Audio src={props.select("<<<audio_1>>>")} />
+        <Audio {...props.overrides} src="<<<audio_2>>>" />
+      </AbsoluteFill>;
+    }`;
+    const saved = await run({ runtime: 'composition', composition: { code: source, width: 320, height: 180 } });
+    expect(saved.content).toContain('Composition ready');
+    const { draft } = (await loadCompositionDraft(scope))!;
+    expect(draft.code).toBe(source.replace('src="<<<audio_2>>>"', `src={"${bedUrl}"}`));
+  });
+
+  it('binds direct code file writes before saving or reopening the draft', async () => {
+    const { run, scope, write } = makeTools({ audioAttachments: [{ audioUrl: managedVoice, trackIndex: 8 }] });
+    const written = await write(`const { Audio } = Remotion;
+      function Composition() { return React.createElement(Audio, {src: "<<<audio_1>>>"}); }`);
+    expect(written.success).toBe(true);
+    expect(files.get(written.path!)).toContain(`{src: "${managedVoice}"}`);
+    const saved = await run({ runtime: 'composition', code_path: written.path, composition: { width: 320, height: 180 } });
+    expect(saved.content).toContain('Composition ready');
+    expect((await loadCompositionDraft(scope))!.draft.code).toContain(`{src: "${projectAudioRef(voiceId)}"}`);
+  });
+
+  it('binds the composition returned by a new legacy wrapper, inline or from code_path', async () => {
+    const { run, scope, write } = makeTools();
+    const source = 'function Composition() { return <Html5Audio src={`<<<audio_1>>>`}/>; }';
+    const script = `return { type: "render", code: ${JSON.stringify(source)}, width: 320, height: 180 };`;
+    const saved = await run({ code: script });
+    expect(saved.content).toContain('Composition ready');
+    expect((await loadCompositionDraft(scope))!.draft.code).toContain(`<Html5Audio src={"${speechUrl}"}`);
+    const written = await write(script);
+    const fromFile = await run({ code_path: written.path });
+    expect(fromFile.content).toContain('Composition ready');
+    expect((await loadCompositionDraft(scope))!.draft.code).toContain(`<Html5Audio src={"${speechUrl}"}`);
+    const reopened = makeTools({ audioAttachments: [attachments[1], attachments[0]] });
+    await reopened.run({ code_path: written.path });
+    expect((await loadCompositionDraft(reopened.scope))!.draft.code).toBe(source);
+  });
+
+  it('keeps inherited legacy markers when reopening and binds only newly authored patch sources', async () => {
+    const original = makeTools();
+    const source = 'function Composition(props) { return <AbsoluteFill><Audio src={props.audio.src}/><Audio src="<<<audio_4>>>"/><Audio src="ordinary.mp3"/></AbsoluteFill>; }';
+    const first = await original.run({ runtime: 'composition', composition: {
+      code: source, width: 320, height: 180, props: { audio: { src: '<<<audio_2>>>' } },
+    } });
+    const reopened = makeTools({ audioAttachments: [...attachments, ...attachments] });
+    const patch = await reopened.run({ runtime: 'composition', code: `return {
+      type: "patch", code_path: "${first.code_path}",
+      edits: [{old: '"ordinary.mp3"', new: '"<<<audio_1>>>"'}]
+    };` });
+    expect(patch.content).toContain('Patched');
+    const { draft } = (await loadCompositionDraft(reopened.scope))!;
+    expect(draft.code).toContain('src="<<<audio_4>>>"');
+    expect(draft.code).toContain(`src={"${speechUrl}"}`);
+    expect(draft.props?.audio).toEqual({ src: bedUrl });
+
+    // A source file from an earlier turn has no current mapping even if rerun.
+    const path = 'project/code/legacy.js';
+    files.set(path, source);
+    const saved = await reopened.run({ runtime: 'composition', code_path: path, composition: { width: 320, height: 180 } });
+    expect(saved.content).toContain('Composition ready');
+    expect((await loadCompositionDraft(reopened.scope))!.draft.code).toBe(source);
   });
 
   it('saves IDs, reopens, and changes the mix in one run_code call without rebinding reordered audio', async () => {

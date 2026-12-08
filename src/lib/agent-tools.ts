@@ -109,6 +109,7 @@ import { layerizeModelOutput } from './layerize-delivery';
 import { sourceRangeFromVideoMeta } from './media-source-range';
 import { materializeSeedAudioReference } from './seed-audio-reference';
 import { resolveAudioRefs, resolveCompositionAudioProps } from './audio-reference-resolver';
+import { bindCompositionAudioMarkers } from './composition-audio-markers';
 import { isGrokSubscriptionAllowedUser } from './grok-subscription';
 import { compileVideoReplicationPrompt } from './video-replication-prompt';
 import { preserveOptionalToolFields } from './agent-tool-schema';
@@ -1420,6 +1421,7 @@ interface AgentToolFactoryScope {
   locale?: string;
   durableVisionBridge: boolean;
   serializeVideoSubmission: SerializeVideoSubmission;
+  compositionSourcesWrittenInRun: Map<string, string>;
 }
 
 function createDecomposeImageTool({ ctx }: AgentToolFactoryScope, statusOnly = false) {
@@ -4726,7 +4728,7 @@ Use this to read skill instructions (SKILL.md), reference images, or your memory
 }
 
 function createWriteCodeFileTool(
-  { ctx }: AgentToolFactoryScope,
+  { ctx, compositionSourcesWrittenInRun }: AgentToolFactoryScope,
 ) {
   return tool({
       description: `Create or replace a first-class code file in the project workspace.
@@ -4752,10 +4754,16 @@ Use this for substantial programmable video or media work: write the Remotion/No
         const savePath = filePath || (kind === 'node'
           ? `${ctx.projectId}/media-code/${slug}.js`
           : `${ctx.projectId}/code/${slug}.js`);
-        const result = await workspace.writeFile(savePath, content, ctx.supabase, ctx.userId, 'text/javascript');
+        const source = kind === 'composition' && isDirectRemotionCompositionSource(content)
+          ? bindCompositionAudioMarkers(content, ctx.audioAttachments)
+          : content;
+        const result = await workspace.writeFile(savePath, source, ctx.supabase, ctx.userId, 'text/javascript');
         if (!result.success) {
           return { success: false, message: `Write failed: ${result.error}` };
         }
+        // Legacy scripts return the composition source only when run_code executes them.
+        if (kind === 'composition' && /<<<audio_/i.test(source)) compositionSourcesWrittenInRun.set(savePath, source);
+        else compositionSourcesWrittenInRun.delete(savePath);
         (ctx as any).__lastCodeFilePath = savePath;
         (ctx as any).__lastCodeFileRuntime = kind;
         return {
@@ -5127,7 +5135,7 @@ function createDeleteFileTool(
 }
 
 function createRunCodeTool(
-  { ctx }: AgentToolFactoryScope,
+  { ctx, compositionSourcesWrittenInRun }: AgentToolFactoryScope,
 ) {
   return tool({
       description: "Execute JavaScript. Before writing or executing code, read prompts/agent-coding.md once; it returns the full execution, persistence, runtime, and verification contracts. For editable Remotion also read prompts/remotion-composition.md and, for new or major visuals, skills/_shared/remotion-director-contract.md. For file-level MP4 work read skills/video-ffmpeg-lab/SKILL.md. Substantial code: write_code_file then run_code(code_path). Short patches/utilities may use inline code. Use composition for editable work (design is its legacy alias); node for file operations. Pass timeline indices in media_refs and workspace files in workspace_paths. Return one supported result object as documented by the coding guide. Do not fall back to node for imperfect editable previews; repair the saved composition.",
@@ -5547,7 +5555,7 @@ function createRunCodeTool(
             if (Array.isArray(result.edits) && patchedScriptText === null) {
               const edited = applyTextEdits(code, result.edits);
               if ('error' in edited) return { type: 'text' as const, content: edited.error };
-              code = edited.text;
+              code = bindCompositionAudioMarkers(edited.text, ctx.audioAttachments, baseDesign.code);
             }
             const mergedProps = mergePatchProps(baseDesign.props, resolveCompositionAudioProps(result.props, ctx.audioAttachments));
             const patched = {
@@ -5638,7 +5646,13 @@ function createRunCodeTool(
             });
             if (promiseError) return { type: 'text' as const, content: promiseError };
             // ── Composition harness: compile + image reference checks ──
-            const resolvedCode = resolveMediaMarkersInString(result.code, ctx.snapshotImages);
+            // A saved source can outlive the Audio Index that authored it.
+            const authoredThisRun = !composition_parts && (composition?.code || code?.trim()
+              || (code_path && compositionSourcesWrittenInRun.get(code_path) === executableCode));
+            const boundCode = authoredThisRun
+              ? bindCompositionAudioMarkers(result.code, ctx.audioAttachments)
+              : result.code;
+            const resolvedCode = resolveMediaMarkersInString(boundCode, ctx.snapshotImages);
             const inheritsDesignProps = resolvedComposition && !composition && !composition_parts;
             const audioResolvedProps = inheritsDesignProps
               ? result.props
@@ -6031,6 +6045,7 @@ export function createTools(ctx: AgentContext, runtime: AgentModelRuntime, local
     locale,
     durableVisionBridge,
     serializeVideoSubmission,
+    compositionSourcesWrittenInRun: new Map(),
   };
 
 const tools = preserveOptionalToolFields({
