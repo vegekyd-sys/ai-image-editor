@@ -14,7 +14,8 @@ import {
 import { normalizeCompositionAnimation } from './composition-duration';
 import { validateDesignReport, type DesignResult } from './design-harness';
 import { remotionFontWarningText } from './remotion-font-diagnostics';
-import { resolveMediaMarkersInString, resolveMediaMarkersInValue } from './media-markers';
+import { bindCompositionMedia } from './composition-media';
+import type { AgentSnapshotIndexRow } from './agent-media-index';
 import { resolveCompositionAudioProps, type ResolvableAudioReference } from './audio-reference-resolver';
 import * as workspace from './workspace';
 
@@ -142,13 +143,16 @@ function buildWorkspaceDesign(input: {
   base?: PersistedCompositionDraft;
   code: string;
   snapshotImages: string[];
+  snapshotRows?: AgentSnapshotIndexRow[];
   metadata?: CompositionWorkspaceMetadata;
 }): DesignPayload & { description?: string } {
-  const resolvedCode = resolveMediaMarkersInString(input.code, input.snapshotImages);
-  const resolvedProps = resolveMediaMarkersInValue(
+  const media = bindCompositionMedia(
+    input.code,
     input.metadata?.props ?? input.base?.props,
     input.snapshotImages,
-  ) as Record<string, unknown> | undefined;
+    input.snapshotRows,
+  );
+  if ('error' in media) throw new Error(media.error);
   const baseRecord = input.base as (PersistedCompositionDraft & Record<string, unknown>) | undefined;
   const width = input.metadata?.width ?? input.base?.width;
   const height = input.metadata?.height ?? input.base?.height;
@@ -160,12 +164,11 @@ function buildWorkspaceDesign(input: {
   }
   const design: DesignPayload & Record<string, unknown> = {
     ...(input.base ?? {}),
-    code: resolvedCode,
+    ...media,
     width,
     height,
-    props: resolvedProps,
     animation: normalizeCompositionAnimation(
-      resolvedCode,
+      media.code,
       input.metadata?.animation ?? input.base?.animation,
     ),
     ...(effectiveEditables?.length
@@ -211,6 +214,7 @@ export async function compileSavedCompositionPart(input: {
   workspaceId: string;
   partPath: string;
   snapshotImages: string[];
+  snapshotRows?: AgentSnapshotIndexRow[];
   audioAttachments?: ResolvableAudioReference[];
   metadata?: CompositionWorkspaceMetadata;
 }): Promise<CompositionWorkspaceCompileResult> {
@@ -294,6 +298,7 @@ export async function compileSavedCompositionPart(input: {
       base: baseDraft?.draft,
       code: assembled.code,
       snapshotImages: input.snapshotImages,
+      snapshotRows: input.snapshotRows,
       metadata: state.metadata,
     });
   } catch (error) {
@@ -310,7 +315,7 @@ export async function compileSavedCompositionPart(input: {
       partPaths: assembled.paths,
       totalChars: assembled.totalChars,
       diagnostics,
-      message: 'Source saved. Compilation needs complete composition metadata.',
+      message: 'Source saved. The composition draft was not updated.',
     };
   }
   const validation = validateDesignReport(design as unknown as DesignResult);

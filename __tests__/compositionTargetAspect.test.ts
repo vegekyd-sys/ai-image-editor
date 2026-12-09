@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { formatAspectRatio } from '@/lib/media-aspect';
 import { validateDesign } from '@/lib/design-harness';
 import { normalizeCompositionAnimation } from '@/lib/composition-duration';
-import { resolveMediaMarkersInString, resolveMediaMarkersInValue } from '@/lib/media-markers';
+import { bindCompositionMedia } from '@/lib/composition-media';
 import { resolveCompositionAudioProps } from '@/lib/audio-reference-resolver';
 import { remotionFontWarningText } from '@/lib/remotion-font-diagnostics';
 
@@ -39,7 +39,7 @@ function harness(dimensions = [[1280, 720], [1280, 720]]) {
   const scope = vm.createContext({ z, Buffer, console: { log: vi.fn(), warn: vi.fn(), error: vi.fn() },
     tool: (value: unknown) => value, ctx, formatAspectRatio, validateDesign,
     require: createRequire(import.meta.url), sharp: {}, setTimeout, clearTimeout,
-    mergePatchProps, validatePrimaryVideoFraming, normalizeCompositionAnimation, resolveMediaMarkersInString, resolveMediaMarkersInValue,
+    mergePatchProps, validatePrimaryVideoFraming, normalizeCompositionAnimation, bindCompositionMedia,
     resolveCompositionAudioProps,
     refreshSnapshotUrls: vi.fn(), getStudioRunCheckpoint: async () => null,
     studioCompositionPromiseError: () => null, persistCompositionDraft: persist,

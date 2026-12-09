@@ -5,7 +5,8 @@
       "codex/remotion-export-probe-fallback": false,
       "codex/soft-compaction-recovery": false,
       "codex/export-project-audio-owner-repair": false,
-      "codex/stable-composition-audio": false
+      "codex/stable-composition-audio": false,
+      "codex/remotion-wait-for-pending-video": false
     }
   },
   "crons": [
