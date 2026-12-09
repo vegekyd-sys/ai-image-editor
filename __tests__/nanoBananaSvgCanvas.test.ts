@@ -1,5 +1,6 @@
 // @vitest-environment node
 import React from 'react';
+import sharp from 'sharp';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { transform } from 'sucrase';
 import { describe, expect, it } from 'vitest';
@@ -30,6 +31,21 @@ describe('Nano Banana SVG canvas', () => {
     expect(html).toContain('width="100" height="80"');
     expect(html).toMatch(/<text[^>]+data-editable="svg_1"[^>]*>New &lt;text&gt;<\/text>/);
     expect(html).toContain('fill:#123456;font-weight:700');
+  });
+
+  it('compacts a large embedded bitmap without replacing editable text or the SVG original', async () => {
+    const png = await sharp({ create: { width: 1024, height: 1024, channels: 4, background: '#20406080' } })
+      .png({ compressionLevel: 0 }).toBuffer();
+    const source = `data:image/png;base64,${png.toString('base64')}`;
+    const { design, original } = await buildNanoBananaSvgDesign(fixture(
+      `<image width="100" height="80" href="${source}"/><text x="10" y="20">Title</text>`,
+    ));
+    expect(original.toString().includes(source)).toBe(true);
+    expect(design.code.length).toBeLessThan(100_000);
+    expect(design.code).toContain('data:image/webp;base64,');
+    const title = design.editables?.find(field => field.type === 'text');
+    expect(title?.label).toBe('Title');
+    expect(renderScene(design, { ...design.props, [title!.id]: 'New title' })).toContain('>New title</text>');
   });
 
   it('renders the same persisted pose and text for the subject and linked effects', async () => {

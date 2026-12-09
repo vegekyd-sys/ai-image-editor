@@ -2,10 +2,12 @@ import { DOMParser, XMLSerializer, type Element as XmlElement } from '@xmldom/xm
 import sharp from 'sharp';
 import type { DesignPayload, EditableField } from '@/types';
 import { validateGeneratedSvg } from './models/gpt-image-output';
+import { parseImageDataUrl } from './models/image-data-url';
 import { SVG_CANVAS_CODE_MARKER } from './editor/svg-canvas-design';
 import { svgLayerTransform } from './editor/svg-layer-transform';
 
-export const MAX_EDITABLE_SVG_BYTES = 3 * 1024 * 1024;
+export const MAX_EDITABLE_SVG_BYTES = 25 * 1024 * 1024;
+const MAX_CANVAS_CODE_BYTES = 3 * 1024 * 1024 + 64 * 1024;
 const TAGS_WITHOUT_LAYER = new Set(['defs', 'style', 'title', 'desc']);
 const SVG_NAMES = new Set(('id class viewBox x y x1 x2 y1 y2 width height rx ry r cx cy d points transform fill fill-opacity fill-rule stroke stroke-opacity stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset stroke-miterlimit opacity vector-effect preserveAspectRatio href role aria-label aria-hidden clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits filter filterUnits primitiveUnits gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity fx fy fr patternUnits patternContentUnits patternTransform font-family font-size font-style font-weight font-variant letter-spacing text-anchor dominant-baseline alignment-baseline baseline-shift textLength lengthAdjust startOffset method spacing text-rendering shape-rendering dx dy rotate xml:space display visibility pointer-events color in in2 result operator radius stdDeviation values type mode k1 k2 k3 k4 flood-color flood-opacity color-interpolation-filters').split(' '));
 const SVG_STYLE_NAMES = new Set(('font-family font-size font-style font-weight font-variant letter-spacing text-rendering text-anchor dominant-baseline alignment-baseline fill stroke stroke-width stroke-opacity stroke-linejoin stroke-linecap fill-opacity fill-rule opacity mix-blend-mode paint-order pointer-events color clip-path mask filter display visibility stop-opacity stop-color').split(' '));
@@ -92,6 +94,21 @@ async function measureSubject(root: XmlElement, use: XmlElement, width: number, 
 
 function fragment(node: XmlElement) {
   return (node.getAttribute('href') ?? node.getAttribute('xlink:href'))?.match(/^#(.+)$/)?.[1];
+}
+
+// Keep the original SVG in project storage. Only the embedded images in the
+// interactive copy need to fit the normal design payload budget.
+async function compactCanvasRasters(sources: string[]): Promise<string[]> {
+  const compacted: string[] = [];
+  for (const source of sources) {
+    const data = parseImageDataUrl(source);
+    if (!data || source.length < 64 * 1024) { compacted.push(source); continue; }
+    const raster = sharp(Buffer.from(data.base64, 'base64'), { limitInputPixels: 16_777_216 });
+    const bytes = await raster.webp({ quality: 93, alphaQuality: 100, effort: 4 }).toBuffer();
+    const url = `data:image/webp;base64,${bytes.toString('base64')}`;
+    compacted.push(url.length < source.length ? url : source);
+  }
+  return compacted;
 }
 
 /** Translate validated SVG into an ordinary Makaron editable scene. Keep SVG filters,
@@ -263,11 +280,11 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
   });
   const anchors = Array.from(bySource.values()).map(({ field, bounds: [left, top, width, height] }) =>
     `{!deleted.has(${jsxString(field.id)}) && <div data-editable=${jsxString(field.id)} data-makaron-svg-handle=${jsxString(field.id)} style={{position:"absolute",left:${left},top:${top},width:${width},height:${height},pointerEvents:"none"}} />}`).join('');
-  const code = `${SVG_CANVAS_CODE_MARKER}
+  const renderCode = (rasterSources: string[]) => `${SVG_CANVAS_CODE_MARKER}
 import React from 'react';
 import {AbsoluteFill} from 'remotion';
 const layerTransform = ${svgLayerTransform.toString()};
-const rasters = ${JSON.stringify(Array.from(rasterIndexes.keys()))};
+const rasters = ${JSON.stringify(rasterSources)};
 export default function Composition(props) {
   const prefix = 'mkr-svg-' + React.useId().replace(/[^a-zA-Z0-9_-]/g,'_') + '-';
   const refs = value => value.replace(/url\\(#([\\w:.-]+)\\)/g, (_, id) => 'url(#' + prefix + id + ')');
@@ -283,7 +300,11 @@ export default function Composition(props) {
   }
   return <AbsoluteFill><svg xmlns="http://www.w3.org/2000/svg" width={${width}} height={${height}}${attrCode(root, true, undefined, true)}>${definitions}{drawing.map((layer,i)=><React.Fragment key={layer.key || 'effect-' + i}>{layer.draw()}</React.Fragment>)}</svg>${anchors}</AbsoluteFill>;
 }`;
-  // The immutable SVG, edits, and save envelope must fit the normal project path.
-  if (Buffer.byteLength(code) > MAX_EDITABLE_SVG_BYTES + 64 * 1024) throw new Error('The SVG is too large to edit on this canvas.');
+  const rasterSources = Array.from(rasterIndexes.keys());
+  let code = renderCode(rasterSources);
+  if (Buffer.byteLength(code) > MAX_CANVAS_CODE_BYTES && rasterSources.length) {
+    code = renderCode(await compactCanvasRasters(rasterSources));
+  }
+  if (Buffer.byteLength(code) > MAX_CANVAS_CODE_BYTES) throw new Error('The SVG is too large to edit on this canvas.');
   return { original, design: { code, width, height, props: values, editables } };
 }
