@@ -47,6 +47,22 @@ describe('painted editable hit testing', () => {
     expect(pickPaintedEditable(rects, 75, 25)).toBe('brother');
   });
 
+  it('uses the visible SVG subject to pick its handle ahead of the background', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.innerHTML = '<g data-makaron-svg-link="mug"><image/><text data-editable="label">Coffee</text></g><rect data-editable="table"/>';
+    const handle = document.createElement('div');
+    const subject = svg.querySelector('image')!;
+    const label = svg.querySelector('text')! as unknown as HTMLElement;
+    const table = svg.querySelector('rect')! as unknown as HTMLElement;
+    const bounds = { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 50, width: 100, height: 50, toJSON() {} };
+    for (const node of [handle, label, table]) node.getBoundingClientRect = () => bounds;
+    const rects = [{ id: 'table', domEl: table }, { id: 'mug', domEl: handle }, { id: 'label', domEl: label }];
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [subject, table] });
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('mug');
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [label, subject, table] });
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('label');
+  });
+
   it('does not restore a rectangular hit when every layer is transparent', async () => {
     const node = image('clear', [0, 0]);
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [node] });

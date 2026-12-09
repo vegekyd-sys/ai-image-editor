@@ -147,7 +147,9 @@ export function pickPaintedEditable(rects: Array<{ id: string; domEl: HTMLElemen
   const hits = rects.filter(({ domEl }) => { const r = domEl.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
   const paintOrder = new Map<string, number>();
   document.elementsFromPoint(x, y).forEach((element, index) => {
-    const node = closestEditableRuntimeElement(element), id = node && readEditableRuntimeId(node);
+    const node = closestEditableRuntimeElement(element);
+    const id = (node && readEditableRuntimeId(node))
+      || element.closest('[data-makaron-svg-link]')?.getAttribute('data-makaron-svg-link');
     if (id && !paintOrder.has(id)) paintOrder.set(id, index);
   });
   hits.sort((a, b) => (paintOrder.get(a.id) ?? 10000 - rects.indexOf(a)) - (paintOrder.get(b.id) ?? 10000 - rects.indexOf(b)));

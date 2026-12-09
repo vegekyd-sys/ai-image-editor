@@ -64,7 +64,7 @@ export default function DesignTextEditor({
             ref={inputRef}
             value={value}
             onChange={(e) => {
-              onChangeValue(e.target.value);
+              onChangeValue(field.source === 'svg' ? e.target.value.replace(/[\r\n]+/g, ' ') : e.target.value);
               // Auto-resize
               e.target.style.height = 'auto';
               e.target.style.height = e.target.scrollHeight + 'px';

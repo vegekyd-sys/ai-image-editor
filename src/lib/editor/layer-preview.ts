@@ -1,3 +1,4 @@
+import { SVG_CANVAS_DESCRIPTION, isSvgCanvasDesign } from './svg-canvas-design';
 import type { DesignPayload, Snapshot } from '@/types';
 import { getOriginFormatThumbnailUrl, getThumbnailUrl } from '@/lib/supabase/storage';
 import { hasCompleteRasterLayerManifest } from '@/lib/layerize-design';
@@ -5,6 +6,7 @@ import { isFixedCanvasDesign } from './design-layer-state';
 
 export function isLayerSnapshot(snapshot?: Snapshot): boolean {
   return !!snapshot && !snapshot.design?.animation && (
+    isSvgCanvasDesign(snapshot.design) || (!!snapshot.designPath && snapshot.description === SVG_CANVAS_DESCRIPTION) ||
     !!snapshot.design?.layerizeManifestPath ||
     (!!snapshot.designPath && (snapshot.description === 'Layerized image' || /\/layerize\/[^/]+\/poster\./.test(snapshot.imageUrl ?? ''))) ||
     (!!snapshot.design && isFixedCanvasDesign(snapshot.design) && !!snapshot.design.editables?.some(field => /^layer_\d+/.test(field.id))) ||

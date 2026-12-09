@@ -1504,7 +1504,7 @@ function createGenerateImageTool(
         benignCharacterContent: z.boolean().describe('Required assessment before generation: true only for harmless nonsexual fictional-character artwork (e.g. an ordinary cartoon-character scene). Enables at most one compatible model recovery after a terminal provider refusal. Set false for other content, unsafe/uncertain content, NSFW, or when the user requires only the selected model. Never infer this assessment from a refusal, and never change isNsfw because of copyright or a provider error.'),
         imageQuality: z.enum(['auto', 'low', 'medium', 'high']).optional().describe('Rendering quality for GPT Image 2.6 (default low), or explicit FLUX 3.1 Image: low or omission selects Fast; high selects Quality. Omit for other image models.'),
       imageReasoningEffort: z.enum(['low', 'medium', 'high']).optional().describe('Reasoning effort for GPT Image 2.6 or Nano Banana 3. Separate from rendering quality. Omit unless the selected workflow requires it.'),
-      outputFormat: z.enum(['auto', 'png', 'jpeg', 'webp', 'gif', 'svg']).optional().describe('Use auto or omit unless the user explicitly requests a file format or the selected workflow requires one. Static images, solid backgrounds, and 1K/2K/4K are not PNG requests. Auto delivers JPEG for opaque GPT Image 2.6 output and PNG with transparency. FLUX 3.1 Image defaults to JPEG and also supports PNG. Seedream 5.5 supports PNG (default) and JPEG, with transparency in PNG only. GIF preserves animation. For SVG with editable lettering or layers, use Nano Banana 3 with or without a source. GPT Image 2.6 SVG is a vector trace for text-to-image only. Preserve any requested format.'),
+      outputFormat: z.enum(['auto', 'png', 'jpeg', 'webp', 'gif', 'svg']).optional().describe('Use auto or omit unless the user explicitly requests a file format or the selected workflow requires one. Static images, solid backgrounds, and 1K/2K/4K are not PNG requests. Auto delivers JPEG for opaque GPT Image 2.6 output and PNG with transparency. FLUX 3.1 Image defaults to JPEG and also supports PNG. Seedream 5.5 supports PNG (default) and JPEG, with transparency in PNG only. GIF preserves animation. For SVG with editable lettering or layers, use Nano Banana 3 with or without a source. The app publishes a supported SVG as an editable canvas and keeps the SVG original. GPT Image 2.6 SVG is a vector trace for text-to-image only. Preserve any requested format.'),
       frameCount: z.number().int().min(2).max(16).optional().describe('GIF frames 2–16, default 9. Frames share one native sheet: square frames are 960px up to 9 frames, 816px for 10–12, 720px for 13–16. Plan holds by repeating poses; see skills/gif-maker/SKILL.md.'),
       frameDurationMs: z.number().int().min(20).max(2000).multipleOf(10).optional().describe('GIF milliseconds per frame, default 200, in steps of 10.'),
       gifFrameSize: z.enum(['sticker', 'full']).optional().describe('GIF frame canvas. sticker = ~512px frames, about half the cost and faster: use for chat stickers, 表情包, emoji/reaction memes. full (default) = largest native frames for GIFs viewed large.'),
@@ -1740,6 +1740,26 @@ function createGenerateImageTool(
             return { success: false, terminal: true, taskId: skillResult.taskId, message: 'The layers could not be published to the canvas. Do not resubmit automatically.' };
           }
         }
+        let svgCanvasFallback = false;
+        if (billingModel === NANO_BANANA_3_ID && outputFormat === 'svg' && !elementInput && ctx.supabase && ctx.userId
+          && skillResult.taskId && skillResult.image?.startsWith('data:image/svg+xml;base64,') && batchImages[0]) {
+          try {
+            const { prepareNanoBananaSvg, publishNanoBananaSvg } = await import('./publish-nano-banana-3-svg');
+            const raw = Buffer.from(skillResult.image.slice('data:image/svg+xml;base64,'.length), 'base64');
+            const prepared = await prepareNanoBananaSvg(raw);
+            const published = await publishNanoBananaSvg({ supabase: ctx.supabase, userId: ctx.userId,
+              projectId: ctx.projectId, snapshotId: skillResult.taskId, originalUrl: batchImages[0], prepared });
+            stagePublishedLayerDesign(ctx, published);
+            await refreshSnapshotUrls(ctx);
+            const origin = process.env.MAKARON_APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'https://www.makaron.app';
+            const editUrl = new URL(`/projects/${encodeURIComponent(ctx.projectId)}?snapshot=${published.snapshotId}`, origin).toString();
+            return { success: true, status: 'completed', snapshotId: published.snapshotId, imageUrl: published.posterUrl,
+              originalUrl: published.originalUrl, editUrl, usedModel: skillResult.usedModel, taskId: skillResult.taskId,
+              message: `Published the SVG as an editable Makaron canvas. Downloadable SVG original: ${published.originalUrl}.${ctx.deliverySurface === 'external' ? ` Edit: ${editUrl}` : ''}` };
+          } catch {
+            svgCanvasFallback = true;
+          }
+        }
         const imageGeneration: import('@/types').PhotoMetadata['imageGeneration'] = {
           id: skillResult.taskId || crypto.randomUUID(),
           prompt: mjGeneration?.prompt || editPrompt,
@@ -1798,7 +1818,7 @@ function createGenerateImageTool(
           retakePreviewBase64, retakePreviewAnalysis,
           ...(runtime.spec.supportsImageInput && retakePreviewBase64 ? {retakeSourcePreviewBase64, retakeSourceTime:retake_source?.source_time} : {}),
           success: skillResult.success as true,
-          message: skillResult.message + indexInfo + (nanoBananaTask === 'layers'
+          message: skillResult.message + (svgCanvasFallback ? ' The original SVG is available as a file; its structure could not be imported into the editable canvas.' : '') + indexInfo + (nanoBananaTask === 'layers'
             ? ` Layers from back to front: ${mediaIndices.map(i => `<<<media_${i}>>>`).join(', ')}.` : mediaIndices.length > 1 ? ` Candidates: ${mediaIndices.map(i => `<<<media_${i}>>>`).join(', ')}. User can choose any candidate for further editing with an edit-capable model.` : '') + (receiptPath ? ` Provider receipt saved at ${receiptPath}.` : ''),
           ...(mediaIndices.length > 1 ? { mediaIndices, ...(nanoBananaTask === 'layers' ? { layerCount: mediaIndices.length } : { candidateCount: mediaIndices.length }) } : {}),
           ...(skillResult.taskId ? { taskId: skillResult.taskId } : {}),

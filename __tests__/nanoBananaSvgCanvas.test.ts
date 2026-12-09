@@ -1,0 +1,57 @@
+// @vitest-environment node
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { transform } from 'sucrase';
+import { describe, expect, it } from 'vitest';
+import type { DesignPayload } from '@/types';
+import { isSvgCanvasDesign } from '@/lib/editor/svg-canvas-design';
+import { buildNanoBananaSvgDesign } from '@/lib/nano-banana-3-svg-design';
+
+function renderScene(design: DesignPayload, props = design.props) {
+  const { code } = transform(design.code, { transforms: ['jsx', 'imports'], production: true });
+  const compiled = { exports: { default: null as React.ComponentType | null } };
+  const imports = { react: React, remotion: { AbsoluteFill: 'div' } };
+  new Function('require', 'exports', 'module', code)((id: keyof typeof imports) => imports[id], compiled.exports, compiled);
+  return renderToStaticMarkup(React.createElement(compiled.exports.default!, props));
+}
+
+function fixture(contents: string) {
+  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">${contents}</svg>`);
+}
+
+describe('Nano Banana SVG canvas', () => {
+  it('keeps native text and styling in a fixed project canvas with editable props', async () => {
+    const { design } = await buildNanoBananaSvgDesign(fixture(
+      '<style>.title {fill:#123456;font-weight:700}</style><text x="10" y="20" class="title">Original</text>',
+    ));
+    expect(isSvgCanvasDesign(design)).toBe(true);
+    expect(design.editables).toEqual([{ id: 'svg_1', propKey: 'svg_1', label: 'Original', type: 'text', source: 'svg' }]);
+    const html = renderScene(design, { ...design.props, svg_1: 'New <text>' });
+    expect(html).toContain('width="100" height="80"');
+    expect(html).toMatch(/<text[^>]+data-editable="svg_1"[^>]*>New &lt;text&gt;<\/text>/);
+    expect(html).toContain('fill:#123456;font-weight:700');
+  });
+
+  it('renders the same persisted pose and text for the subject and linked effects', async () => {
+    const { design } = await buildNanoBananaSvgDesign(fixture(`
+      <defs>
+        <path id="curve" d="M20 30 Q35 24 50 30"/>
+        <g id="subject"><rect x="15" y="10" width="50" height="40"/>
+          <text><textPath href="#curve">Old</textPath></text>
+        </g>
+      </defs>
+      <g id="layer-shadow" transform="skewX(20)"><use href="#subject"/></g>
+      <g id="layer-reflection" transform="scale(1,-1)"><use href="#subject"/></g>
+      <g id="layer-mug"><use href="#subject"/></g>`));
+    expect(design.editables?.map(field => field.label)).toEqual(['mug', 'Old']);
+    const props = { ...design.props, _pos_svg_1: { x: 12, y: -4 }, svg_2: 'New' };
+    const html = renderScene(design, props);
+    expect(html.match(/transform="translate\(12 -4\)[^"]*"/g)).toHaveLength(2);
+    expect(html.match(/href="#mkr-svg-[\w-]+-subject"/g)).toHaveLength(2);
+    expect(html.match(/<textPath[^>]*>New<\/textPath>/g)).toHaveLength(2);
+    expect(html).toContain('data-makaron-svg-handle="svg_1"');
+    const deleted = renderScene(design, { ...props, _layerState: { order: ['svg_1', 'svg_2'], deleted: ['svg_1'] } });
+    expect(deleted).not.toContain('<use');
+    expect(deleted).not.toContain('data-makaron-svg-handle');
+  });
+});

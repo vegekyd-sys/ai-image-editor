@@ -2,6 +2,7 @@
 
 import { useRef, useState, useCallback, useEffect } from 'react';
 import Moveable from 'react-moveable';
+import { svgLayerTransform } from '@/lib/editor/svg-layer-transform';
 import { packagePeerTransforms, type PackageLayout } from '@/lib/editor/package-lettering';
 import type { EditableField } from '@/types';
 import {
@@ -140,13 +141,26 @@ export default function DesignOverlay({
     printedLayout?.owners.size ? packagePeerTransforms(printedLayout, props, id, position, scale) : {}, [printedLayout, props]);
 
   const previewPeers = useCallback((id: string, position?: {x: number; y: number}, scale?: {w: number; h: number}) => {
+    const handle = rectsRef.current.find(rect => rect.id === id)?.domEl;
+    if (containerEl && handle?.hasAttribute('data-makaron-svg-handle')) {
+      const links = containerEl.querySelectorAll(`[data-makaron-svg-link="${CSS.escape(id)}"]`);
+      const storedPosition = props[`_pos_${id}`] as { x: number; y: number } | undefined;
+      const storedScale = props[`_scale_${id}`] as { w: number; h: number } | undefined;
+      for (const link of links) {
+        const origin = (link.getAttribute('data-makaron-svg-origin') ?? '').split(' ').map(Number);
+        if (origin.length !== 2 || origin.some(value => !Number.isFinite(value))) continue;
+        const transform = svgLayerTransform(origin, position ?? storedPosition, scale ?? storedScale);
+        if (transform) link.setAttribute('transform', transform);
+        else link.removeAttribute('transform');
+      }
+    }
     for (const [key, value] of Object.entries(peerChanges(id, position, scale))) {
       const peer = rectsRef.current.find(r => r.id === key.slice(key.indexOf('_', 1) + 1))?.domEl;
       if (!peer) continue;
       if ('x' in value) peer.style.translate = `${value.x}px ${value.y}px`;
       else peer.style.scale = `${value.w} ${value.h}`;
     }
-  }, [peerChanges]);
+  }, [containerEl, peerChanges, props]);
 
   const onUpdateProp = useCallback<DesignOverlayProps['onUpdateProp']>((...args) => {
     const [key, value, related] = args;
@@ -189,7 +203,7 @@ export default function DesignOverlay({
       // Fix inline elements — Moveable needs a box model to work correctly
       const htmlEl = el;
       disableNativeMediaDrag(htmlEl);
-      if (getComputedStyle(htmlEl).display === 'inline') {
+      if (htmlEl instanceof HTMLElement && getComputedStyle(htmlEl).display === 'inline') {
         htmlEl.style.display = 'inline-block';
       }
       const elRect = el.getBoundingClientRect();
@@ -433,7 +447,8 @@ export default function DesignOverlay({
         coveredMouseTarget.current = hitTarget;
       }
       // Touch taps select on release, so a version swipe cannot also select a layer.
-      if (intent !== 'select' || e.pointerType === 'touch') return;
+      const svgText = editables.some(field => field.id === id && field.type === 'text' && field.source === 'svg');
+      if (intent !== 'select' || e.pointerType === 'touch' || svgText) return;
       if (selectedFieldIdRef.current !== id) {
         const previous = selectedFieldIdRef.current;
         selectedFieldIdRef.current = id;
@@ -472,7 +487,8 @@ export default function DesignOverlay({
         const field = completedGesture.hitFieldId
           ? editables.find(item => item.id === completedGesture.hitFieldId)
           : null;
-        if (e.pointerType === 'touch' && intent === 'select' && field) {
+        const singleTapSvgText = !completedGesture.moved && field?.type === 'text' && field.source === 'svg';
+        if ((e.pointerType === 'touch' || singleTapSvgText) && intent === 'select' && field) {
           selectedFieldIdRef.current = field.id;
           onSelectFieldRef.current(field.id);
         }
@@ -485,7 +501,7 @@ export default function DesignOverlay({
           previousTap: lastCompletedTap,
         });
         lastCompletedTap = editActivation.nextTap;
-        if (activeTouches <= 1 && editActivation.shouldEdit && completedGesture.hitFieldId) {
+        if (activeTouches <= 1 && (singleTapSvgText || editActivation.shouldEdit) && completedGesture.hitFieldId) {
           onStartEditRef.current?.(completedGesture.hitFieldId);
           return;
         }
