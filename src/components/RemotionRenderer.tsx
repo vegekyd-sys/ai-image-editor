@@ -9,6 +9,7 @@ import { renderStillOnWeb, renderMediaOnWeb, type RenderMediaOnWebProgress } fro
 import { usesThreeCanvas } from '@/lib/remotion-gl';
 import { evalRemotionJSX, preloadBabel } from '@/lib/evalRemotionJSX';
 import { isFixedCanvasDesign } from '@/lib/editor/design-layer-state';
+import { SVG_CANVAS_ORIGINAL_PROP } from '@/lib/editor/svg-canvas-design';
 import { fetchPreviewImageBlob, playerLayerSources } from '@/lib/editor/layer-preview';
 export { layerPreviewSources } from '@/lib/editor/layer-preview';
 import { isRasterLayerizeDesign } from '@/lib/layerize-design';
@@ -103,7 +104,7 @@ async function resolveImageUrlsInValue(
     const entries = await Promise.all(
       Object.entries(value as Record<string, unknown>).map(async ([key, child]) => [
         key,
-        await resolveImageUrlsInValue(child, blobUrls, cache, onFailure, previewSources),
+        key === SVG_CANVAS_ORIGINAL_PROP ? child : await resolveImageUrlsInValue(child, blobUrls, cache, onFailure, previewSources),
       ] as const),
     );
     return Object.fromEntries(entries);

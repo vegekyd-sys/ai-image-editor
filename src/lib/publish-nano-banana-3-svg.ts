@@ -1,7 +1,7 @@
 import sharp from 'sharp';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildNanoBananaSvgDesign } from './nano-banana-3-svg-design';
-import { SVG_CANVAS_DESCRIPTION } from './editor/svg-canvas-design';
+import { SVG_CANVAS_DESCRIPTION, SVG_CANVAS_ORIGINAL_PROP } from './editor/svg-canvas-design';
 import { publishDesignSnapshot } from './publish-design';
 import { uploadImage } from './supabase/storage';
 
@@ -22,7 +22,7 @@ export async function publishNanoBananaSvg(input: {
     input.originalUrl ?? uploadImage(supabase, userId, projectId, `nano-svg-${snapshotId}-original.svg`, `data:image/svg+xml;base64,${prepared.original.toString('base64')}`),
   ]);
   if (!posterUrl || !originalUrl) throw new Error('The SVG canvas assets could not be stored.');
-  const design = { ...prepared.design, props: { ...prepared.design.props, _originalSvgUrl: originalUrl } };
+  const design = { ...prepared.design, props: { ...prepared.design.props, [SVG_CANVAS_ORIGINAL_PROP]: originalUrl } };
   const published = await publishDesignSnapshot({ supabase, userId, projectId, snapshotId, design,
     description: SVG_CANVAS_DESCRIPTION, posterUrl, preserveExisting: true });
   return { ...published, design, originalUrl };
