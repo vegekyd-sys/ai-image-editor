@@ -111,7 +111,7 @@ export async function buildNanoBanana3Request(req: GenerateImageRequest, signal 
   const roles = sources.length > 1 && !req.maskImage ? `${sources.map(({ role }, index) => `Image ${index + 1}: ${role}`).join('\n')}\n\n` : '';
   if (req.nanoBananaTask !== 'upscale') {
     const instructions = req.nanoBananaTask === 'layers'
-      ? 'Decompose the source into 3–6 aligned PNG layers. Return the inpainted opaque background first, then the isolated RGBA layers from back to front, preserving source positions and canvas size. '
+      ? 'Decompose the source into 2–6 aligned PNG layers. Return the inpainted opaque background first, then the isolated RGBA layers from back to front, preserving source positions and canvas size. '
       : '';
     input.push({ type: 'text', text: roles + instructions + req.prompt });
   }
@@ -237,7 +237,7 @@ export const nanoBanana3Backend: ModelBackend = {
       }
       const usage = nanoBanana3Usage(data.usage, taskId);
       if (req.nanoBananaTask === 'layers') {
-        if (parts.length < 3 || parts.length > 6) throw new NanoBanana3RequestError('Google did not return 3–6 raster layers.', taskId);
+        if (parts.length < 2 || parts.length > 6) throw new NanoBanana3RequestError('Google did not return 2–6 raster layers.', taskId);
         const layers = [];
         for (const part of parts) layers.push(await prepareRaster(part, req, 'image/png', taskId));
         const [base] = layers;

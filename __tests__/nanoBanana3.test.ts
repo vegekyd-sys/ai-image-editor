@@ -45,6 +45,30 @@ describe('Nano Banana 3 native contracts', () => {
     }
   });
 
+  it('accepts an aligned background and one transparent subject', async () => {
+    const background = await sharp({ create: { width: 32, height: 32, channels: 3, background: 'white' } }).png().toBuffer();
+    const subject = await sharp({ create: { width: 32, height: 32, channels: 4, background: '#ff800080' } }).png().toBuffer();
+    vi.stubEnv('GOOGLE_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      status: 'completed',
+      steps: [{ type: 'model_output', content: [background, subject].map(png => ({
+        type: 'image', mime_type: 'image/png', data: png.toString('base64'),
+      })) }],
+      usage: {
+        total_input_tokens: 200,
+        total_output_tokens: 2240,
+        output_tokens_by_modality: [{ modality: 'image', tokens: 2240 }],
+      },
+    })));
+    try {
+      const result = await nanoBanana3Backend.generate({ image: pngUrl(background), prompt, nanoBananaTask: 'layers' });
+      expect(result.images).toEqual([pngUrl(background), pngUrl(subject)]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('pairs a real binary mask with the base and rejects colored masks before submission', async () => {
     const create = (background: string) => sharp({ create: { width: 8, height: 8, channels: 3, background } }).png();
     const image = pngUrl(await create('white').toBuffer());
