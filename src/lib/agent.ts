@@ -1438,13 +1438,14 @@ export async function* runMakaronAgent(
         }
 
         const layerizeResult = toolOutput as { status?: string; snapshotId?: string } | undefined;
-        if ((toolName === 'decompose_image' || toolName === 'get_layerize_status')
+        if ((toolName === 'decompose_image' || toolName === 'get_layerize_status' || toolName === 'generate_image')
           && layerizeResult?.status === 'completed' && typeof layerizeResult.snapshotId === 'string') {
           yield { type: 'focus_snapshot', snapshotId: layerizeResult.snapshotId };
         }
 
         // Composition output handling — emit design SSE with published flag.
-        if (toolName === 'run_code' || toolName === 'write_file' || toolName === 'publish_draft' || toolName === 'decompose_image' || toolName === 'get_layerize_status') {
+        if (toolName === 'run_code' || toolName === 'write_file' || toolName === 'publish_draft' || toolName === 'decompose_image' || toolName === 'get_layerize_status'
+          || (toolName === 'generate_image' && layerizeResult?.status === 'completed' && !!layerizeResult.snapshotId)) {
           // Design output stored in ctx.__pendingDesign → emit as SSE event
           const pendingDesign = (ctx as any).__pendingDesign;
           if (pendingDesign) {

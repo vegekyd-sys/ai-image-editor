@@ -13,6 +13,7 @@ import { fixedImageBillingSku, imageAdmissionCredits } from '@/lib/billing/image
 import { imagePricingInput } from '@/lib/billing/image-pricing-policy';
 import { normalizeImageModelId } from '@/lib/image-model-capabilities';
 import { flux31BoundingBoxesSchema } from '@/lib/flux31-layout';
+import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from '@/lib/nano-banana-3-options';
 import { Flux31ImageError, flux31Endpoint } from '@/lib/models/flux31-image';
 
 const { getToolPrice, getTokenRate } = vi.hoisted(() => ({ getToolPrice: vi.fn(), getTokenRate: vi.fn() }));
@@ -40,7 +41,7 @@ function setup(provider = 'azure') {
   const ctx = { supabase: {} as unknown, preferredModel: 'wan2.7-image' as ModelId | undefined, userId: 'test-user', projectId: 'test-project', currentImage: '', referenceImages: [] as string[], snapshotImages: [] as string[], generatedImages: [] as string[], lastUsedModel: undefined, isNsfw: false };
   const context = vm.createContext({
     tool: (definition: unknown) => definition, z, RETAKE_MODELS, DEFAULT_RETAKE_MODEL, IMAGE_MODEL_IDS, isFalGptImage, resolveImageModel, resolveModelChain, imageAdmissionCredits, imagePricingInput, fixedImageBillingSku, normalizeImageModelId,
-    flux31BoundingBoxesSchema, Flux31ImageError, flux31Endpoint,
+    flux31BoundingBoxesSchema, Flux31ImageError, flux31Endpoint, NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS,
     createImageSubmissionJournal: () => ({ claim: async () => {}, save: async () => {} }),
     createKlingImage4Journal: () => ({ beforeKlingImage4Submit: async () => {}, onKlingImage4Receipt: async () => {} }),
     generateImageToolPrompt: '', normalizeGenerateImageMediaIndex, formatImageCapabilitiesForAgent, ImageCapabilityError, planImageGeneration,

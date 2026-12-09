@@ -4,6 +4,8 @@ import { ImageProviderRefusalError } from '../models/image-provider-refusal';
 import type { SkillContext, SkillResult } from './index';
 import { ProviderImageInputError } from '../provider-image-preflight';
 import { FalImage25RequestError } from '../models/fal-image25';
+import { NANO_BANANA_3_ID } from '../nano-banana-3-options';
+import { NanoBanana3RequestError } from '../models/nano-banana-3';
 import { NanoBanana21RequestError } from '../models/nano-banana-21';
 import { Flux31ImageError } from '../models/flux31-image';
 import { KlingImage4RequestError } from '../models/kling-image4';
@@ -15,6 +17,8 @@ import { ImageCapabilityError, planImageGeneration } from '../image-model-capabi
 export interface EditImageInput extends ImageGenerationOptions {
   editPrompt: string;
   midjourney?: Omit<MidjourneyRequest, 'prompt' | 'aspectRatio' | 'imageUrls'>;
+  maskImage?: string;
+  nanoBanana3Journal?: GenerateImageRequest['nanoBanana3Journal'];
   flux31BoundingBoxes?: GenerateImageRequest['flux31BoundingBoxes'];
   flux31Journal?: GenerateImageRequest['flux31Journal'];
   beforeKlingImage4Submit?: GenerateImageRequest['beforeKlingImage4Submit'];
@@ -53,7 +57,7 @@ export async function editImage(
 
   // Build references array for multi-image mode
   let references: { url: string; role: string }[] | undefined;
-  if (hasReference && ctx.currentImage) {
+  if (hasReference && ctx.currentImage && !input.maskImage) {
     const refs = ctx.referenceImages!;
     console.log(`📸 Multi-image mode (${refs.length} user reference(s))`);
     references = [
@@ -69,11 +73,12 @@ export async function editImage(
   }
 
   const request = {
-    image: references ? undefined : ctx.currentImage,
+    image: !references || input.maskImage ? ctx.currentImage : undefined,
     references, prompt: finalPrompt, model: requestedModel, category: skill,
     aspectRatio, imageResolution, background, isNsfw,
     benignCharacterContent: input.benignCharacterContent, beforeImageRecovery: input.beforeImageRecovery, signal: input.signal, deadlineMs: input.deadlineMs,
     imageQuality: input.imageQuality, imageReasoningEffort: input.imageReasoningEffort, outputFormat: input.outputFormat, frameCount: input.frameCount, frameDurationMs: input.frameDurationMs, gifFrameSize: input.gifFrameSize,
+    maskImage: input.maskImage, nanoBananaTask: input.nanoBananaTask, nanoBanana3Journal: input.nanoBanana3Journal,
     flux31BoundingBoxes: input.flux31BoundingBoxes, flux31Journal: input.flux31Journal,
     beforeKlingImage4Submit: input.beforeKlingImage4Submit, onKlingImage4Receipt: input.onKlingImage4Receipt,
     onSeedream55Receipt: input.onSeedream55Receipt, midjourney: input.midjourney, onMidjourneyReceipt: input.onMidjourneyReceipt,
@@ -85,12 +90,15 @@ export async function editImage(
     const result = await generateImage(plan.request);
     if (!result.image) return { success: false, message: 'Image generation returned no image. Do not retry automatically.' };
     console.log(`✅ [edit_image] done in ${((Date.now() - t0) / 1000).toFixed(1)}s model=${result.model} provider=${result.provider ?? 'default'}`);
-    let message = result.images?.length ? `${result.images.length} candidate images generated successfully; keep all candidates in the timeline. Task: ${result.taskId}.` : 'Image generated successfully.';
+    let message = result.model === NANO_BANANA_3_ID && input.nanoBananaTask === 'layers'
+      ? `${result.images?.length} aligned PNG layers generated in back-to-front order, starting with the background.`
+      : result.images?.length ? `${result.images.length} candidate images generated successfully; keep all candidates in the timeline. Task: ${result.taskId}.` : 'Image generated successfully.';
     const adjustments = [...new Set([...plan.adjustments, ...(result.adjustments ?? [])])];
     if (adjustments.length) message += ` ${adjustments.join(' ')}`;
     if (result.fallbackUsed) message += ` Generated with ${result.model} after a completed provider refusal; do not repeat the generation.`;
     return { success: true, message, image: result.image, images: result.images, taskId: result.taskId, usedModel: result.model, provider: result.provider, contentBlocked: result.contentBlocked, usage: result.usage, recovery: result.recovery };
   } catch (error) {
+    if (error instanceof NanoBanana3RequestError) return { success: false, taskId: error.taskId, message: error.message };
     if (error instanceof Flux31ImageError || error instanceof KlingImage4RequestError || error instanceof MidjourneyRequestError || error instanceof Seedream55RequestError) return { success: false, taskId: error.taskId, message: `${error.message}${error.taskId ? ` Task: ${error.taskId}. Query this accepted task; do not submit again.` : ''}` };
     if (error instanceof ImageProviderRefusalError || error instanceof ImageCapabilityError || error instanceof NanoBanana21RequestError || error instanceof ProviderImageInputError || error instanceof WanImageRequestError || error instanceof FalImage25RequestError) {
 

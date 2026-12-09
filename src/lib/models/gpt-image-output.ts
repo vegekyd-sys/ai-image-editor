@@ -5,19 +5,35 @@ import type { ImageBackground, ImageOutputFormat } from './types';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SVG_ELEMENTS = new Set('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath title desc linearGradient radialGradient stop clipPath mask pattern filter feGaussianBlur feOffset feBlend feColorMatrix feComposite feFlood feMerge feMergeNode feDropShadow'.split(' '));
 /** Reject active/external SVG content, retain genuine vector paths. Render only as img, never inline HTML. */
-export function validateGeneratedSvg(buffer: Buffer): string {
+export function validateGeneratedSvg(buffer: Buffer, options?: { embeddedRaster?: true }): string {
   const source = buffer.toString('utf8');
-  if (buffer.length > 5 * 1024 * 1024 || /<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(source)) throw new Error('Unsupported SVG document');
+  if (buffer.length > (options?.embeddedRaster ? 25 : 5) * 1024 * 1024 || /<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(source)) throw new Error('Unsupported SVG document');
   const document = new DOMParser({ onError: (level, message) => { throw new Error(`Invalid SVG XML (${level}): ${message.slice(0, 80)}`); } }).parseFromString(source, 'image/svg+xml');
   const root = document.documentElement;
   if (!root || root.localName !== 'svg' || root.namespaceURI !== SVG_NS) throw new Error('Expected SVG root');
   const nodes = root.getElementsByTagName('*');
   if (nodes.length > 50000) throw new Error('SVG element limit exceeded');
   for (const node of [root, ...Array.from(nodes)]) {
-    if (node.namespaceURI !== SVG_NS || !SVG_ELEMENTS.has(node.localName ?? "")) throw new Error(`Unsupported SVG element: ${node.localName}`);
+    const raster = options?.embeddedRaster && node.localName === 'image';
+    const stylesheet = options?.embeddedRaster && node.localName === 'style';
+    if (node.namespaceURI !== SVG_NS || (!raster && !stylesheet && !SVG_ELEMENTS.has(node.localName ?? ''))) {
+      throw new Error('Unsupported SVG element');
+    }
+    if (stylesheet) {
+      // The provider can request web fonts. Keep the font family and local CSS,
+      // but remove remote stylesheet imports from the downloadable document.
+      const css = (node.textContent ?? '').replace(/@import\s+url\(\s*(['"]?)https:\/\/fonts\.googleapis\.com\/[^()"'<>]*\1\s*\)\s*;/gi, '');
+      if (/[@\\<>]|url\s*\(|expression\s*\(|javascript:|vbscript:|data:/i.test(css)) throw new Error('Unsupported SVG stylesheet');
+      if (Array.from(node.childNodes).some(child => child.nodeType !== 3 && child.nodeType !== 4)) throw new Error('Invalid SVG stylesheet');
+      node.textContent = css;
+    }
     for (const attr of Array.from(node.attributes)) {
       const name = (attr.localName ?? attr.name).toLowerCase();
       const value = attr.value;
+      if (raster && name === 'href' && (!attr.namespaceURI || attr.namespaceURI === 'http://www.w3.org/1999/xlink')) {
+        if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new Error('Expected embedded raster SVG layer');
+        continue;
+      }
       if (/^on/i.test(name) || /javascript:|vbscript:|data:|@import|expression\s*\(|[\\\u0000-\u0008\u000b\u000c\u000e-\u001f]/i.test(value)) throw new Error('Active SVG attribute rejected');
       if (attr.namespaceURI && !['http://www.w3.org/2000/xmlns/', 'http://www.w3.org/XML/1998/namespace', 'http://www.w3.org/1999/xlink'].includes(attr.namespaceURI)) throw new Error('Unsupported SVG attribute namespace');
       if (name === 'href' && !/^#[A-Za-z_][\w:.-]*$/.test(value)) throw new Error('External SVG reference rejected');

@@ -6,6 +6,8 @@ import { resolveToolName } from '../billing/pricing';
 import { getClassicImageBillingId } from '../gemini';
 import { geminiBackend } from './gemini';
 import { NANO_BANANA_21_MODEL, nanoBanana21Backend } from './nano-banana-21';
+import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL } from '../nano-banana-3-options';
+import { estimateNanoBanana3Credits, nanoBanana3Backend } from './nano-banana-3';
 import { GEMINI_LITE_IMAGE_MODEL, geminiLiteBackend } from './gemini-lite';
 import { qwenSpicyBackend } from './qwen-spicy';
 import { createImage26Backend } from './openai-image26';
@@ -33,6 +35,12 @@ const midjourneyQuoteOptions = z.object({
 const models: Record<ActiveImageModelId, ImageModelRegistration> = {
   gemini: { backend: geminiBackend, pricing: { kind: 'usage_only', billingId: () => getClassicImageBillingId(), minimumBalance: 5 } },
   'gemini-lite': { backend: geminiLiteBackend, pricing: { kind: 'usage_only', billingId: () => GEMINI_LITE_IMAGE_MODEL, minimumBalance: 5 } },
+  [NANO_BANANA_3_ID]: {
+    backend: nanoBanana3Backend,
+    quoteOptions: raw => z.object({ nanoBananaTask: z.enum(['layers', 'upscale']).optional() }).strict().parse(raw),
+    pricing: { kind: 'preflight_only', billingId: NANO_BANANA_3_MODEL, estimate: estimateNanoBanana3Credits,
+      billsInputImages: true, outputResolutionAffectsCredits: true },
+  },
   'gemini-2.1': {
     backend: nanoBanana21Backend,
     pricing: { kind: 'preflight_only', billingId: NANO_BANANA_21_MODEL, billsInputImages: true, outputResolutionAffectsCredits: true,

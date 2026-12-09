@@ -1,0 +1,63 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+import sharp from 'sharp';
+import { planImageGeneration } from '@/lib/image-model-capabilities';
+import { buildNanoBanana3Request, nanoBanana3Usage } from '@/lib/models/nano-banana-3';
+import { validateGeneratedSvg } from '@/lib/models/gpt-image-output';
+
+const prompt = 'Edit the lettering.';
+const pngUrl = (bytes: Buffer) => `data:image/png;base64,${bytes.toString('base64')}`;
+
+describe('Nano Banana 3 native contracts', () => {
+  it('preserves ordinary Auto and chooses exact compatible 8K/custom canvas requests', () => {
+    expect(planImageGeneration({ prompt }).model).toBe('gpt-image-2.6-flare');
+    expect(planImageGeneration({ prompt, imageResolution: '8K', background: 'transparent' }).model).toBe('gemini-3');
+    expect(planImageGeneration({ prompt, imageResolution: '1024x768' }).model).toBe('gemini-3');
+    expect(planImageGeneration({ prompt, model: 'gemini-nano-banana-3', outputFormat: 'svg', image: 'base' }).model).toBe('gemini-3');
+    expect(() => planImageGeneration({ prompt, model: 'gemini-3', outputFormat: 'jpeg', background: 'transparent' })).toThrow();
+    expect(() => planImageGeneration({ prompt, model: 'gemini-3', imageResolution: '1024x768', aspectRatio: '16:9' })).toThrow();
+  });
+
+  it('uses the correct native configuration for custom dimensions and input-only upscale', async () => {
+    const custom = await buildNanoBanana3Request({ prompt, imageResolution: '1024X768' });
+    expect(custom.generation_config.image_config?.image_size).toBe('1024x768');
+    expect(custom.response_format).not.toHaveProperty('image_size');
+    const image = pngUrl(await sharp({ create: { width: 8, height: 8, channels: 3, background: 'black' } }).png().toBuffer());
+    const upscale = await buildNanoBanana3Request({ image, prompt, nanoBananaTask: 'upscale' });
+    expect(upscale.generation_config.image_config?.task).toBe('upscale');
+    expect(upscale.input.map(part => part.type)).toEqual(['image']);
+    expect(upscale.response_format.image_size).toBe('2K');
+  });
+
+  it('pairs a real binary mask with the base and rejects colored masks before submission', async () => {
+    const create = (background: string) => sharp({ create: { width: 8, height: 8, channels: 3, background } }).png();
+    const image = pngUrl(await create('white').toBuffer());
+    const white = await sharp({ create: { width: 4, height: 8, channels: 3, background: 'white' } }).png().toBuffer();
+    const maskImage = pngUrl(await create('black').composite([{ input: white, left: 0, top: 0 }]).toBuffer());
+    const req = await buildNanoBanana3Request({ image, maskImage, prompt });
+    expect(req.input.slice(0, 2)).toMatchObject([
+      { annotations: [{ type: 'image_metadata', reference_type: 'base_image' }] },
+      { annotations: [{ type: 'image_metadata', reference_type: 'mask' }] },
+    ]);
+    await expect(buildNanoBanana3Request({ image, maskImage: pngUrl(await create('red').toBuffer()), prompt })).rejects.toThrow('black or white');
+  });
+
+  it('meters text and image separately and refuses unknown image usage', () => {
+    const usage = { total_input_tokens: 1000, total_output_tokens: 1300, total_thought_tokens: 400,
+      output_tokens_by_modality: [{ modality: 'image', tokens: 1120 }, { modality: 'text', tokens: 180 }] };
+    expect(nanoBanana3Usage(usage)).toMatchObject({ inputTokens: 1000, outputTokens: 1700, providerCostUsd: 0.03945 });
+    expect(() => nanoBanana3Usage({ ...usage, output_tokens_by_modality: [] })).toThrow('metered image usage');
+  });
+
+  it('retains layered SVG text and raster content with local-only styling', () => {
+    const raster = '<image href="data:image/png;base64,AAAB"/>';
+    const shell = (value: string) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${value}</svg>`);
+    const safe = validateGeneratedSvg(shell('<style>@import url("https://fonts.googleapis.com/css2?family=Jost");.title {font-family:Jost,sans-serif}</style><g><text class="title">Coffee</text>'+raster+'</g>'), { embeddedRaster: true });
+    expect(safe).toContain('<text');
+    expect(safe).toContain(raster);
+    expect(safe).not.toContain('@import');
+    expect(() => validateGeneratedSvg(shell(raster))).toThrow();
+    expect(() => validateGeneratedSvg(shell('<image href="https://example.com/image.png"/>'), { embeddedRaster: true })).toThrow();
+    expect(() => validateGeneratedSvg(shell('<style>.title{fill:url(https://example.com/a)}</style>'), { embeddedRaster: true })).toThrow();
+  });
+});

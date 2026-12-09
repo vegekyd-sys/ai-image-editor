@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from './nano-banana-3-options';
+import { NanoBanana3RequestError } from './models/nano-banana-3';
 import { flux31BoundingBoxesSchema } from './flux31-layout';
 import { Flux31ImageError, flux31Endpoint, type Flux31ImageReceipt } from './models/flux31-image';
 import { createImageSubmissionJournal } from './models/image-submission-journal';
@@ -1423,6 +1425,24 @@ interface AgentToolFactoryScope {
   serializeVideoSubmission: SerializeVideoSubmission;
 }
 
+function stagePublishedLayerDesign(ctx: AgentContext, result: {
+  design: import('@/types').DesignPayload;
+  snapshotId?: string;
+  designPath?: string;
+  posterUrl?: string;
+}) {
+  // This is the same already-persisted result path as other layerize designs.
+  const state = ctx as any;
+  state.__pendingDesign = result.design;
+  state.__pendingDesignPublished = true;
+  state.__pendingDesignSnapshotId = result.snapshotId;
+  state.__pendingDesignSourcePath = result.designPath;
+  state.__pendingDesignAlreadyPersisted = true;
+  state.__runCodeDrafts = [{ previewUrl: result.posterUrl }];
+  state.__lastDesignPayload = result.design;
+  state.__lastSavedDraftPath = result.designPath;
+}
+
 function createDecomposeImageTool({ ctx }: AgentToolFactoryScope, statusOnly = false) {
   const schema = statusOnly
     ? z.object({ job_id: z.string().uuid().describe('The existing Layerize job ID. Query it instead of creating another paid task.') })
@@ -1437,7 +1457,7 @@ function createDecomposeImageTool({ ctx }: AgentToolFactoryScope, statusOnly = f
   return tool({
     description: statusOnly
       ? 'Query/recover an existing image layer decomposition. Downloads/publishes the original task, never generates another image or charges twice.'
-      : 'Split an existing image into editable design layers using Seedream 5.5 Layerize. For 拆图/拆层/分离背景或元素, use this tool instead of generate_image or writing a new renderer. For automatic decomposition, first inspect the attached image or its existing visual evidence, then pass a short prompt naming the main editable elements. Use analyze_image only if the relevant pixels or usable visual evidence are missing. Choose groups from visual boundaries and editing intent across photos, illustrations, posters and screenshots. Keep distinct objects independently movable even when touching or overlapping. It preserves transparent PNGs, coordinates and ordering, then publishes ONE normal Makaron design using the existing GUI editor. The App displays the result directly; external clients receive a Makaron edit URL. No additional run_code/publish_draft is required. Actual outputs are billed once; each layer and the background have a supplier fee. Never automatically repeat a failed or uncertain submission.',
+      : 'Split an existing image into editable design layers using Seedream 5.5 Layerize. For 拆图/拆层/分离背景或元素, use this tool unless Nano Banana 3 was explicitly requested or selected; in that case use generate_image with nanoBananaTask=layers. For automatic decomposition, first inspect the attached image or its existing visual evidence, then pass a short prompt naming the main editable elements. Use analyze_image only if the relevant pixels or usable visual evidence are missing. Choose groups from visual boundaries and editing intent across photos, illustrations, posters and screenshots. Keep distinct objects independently movable even when touching or overlapping. It preserves transparent PNGs, coordinates and ordering, then publishes ONE normal Makaron design using the existing GUI editor. The App displays the result directly; external clients receive a Makaron edit URL. No additional run_code/publish_draft is required. Actual outputs are billed once; each layer and the background have a supplier fee. Never automatically repeat a failed or uncertain submission.',
     inputSchema: schema,
     execute: async (raw: any) => {
       if (!ctx.userId || !ctx.supabase) return { success: false, error: 'An authenticated project is required.' };
@@ -1459,14 +1479,7 @@ function createDecomposeImageTool({ ctx }: AgentToolFactoryScope, statusOnly = f
         }
         const result = await layerize.waitLayerize(owner, id);
         if (result.status === 'completed' && result.design && result.newlyPublished) {
-          (ctx as any).__pendingDesign = result.design;
-          (ctx as any).__pendingDesignPublished = true;
-          (ctx as any).__pendingDesignSnapshotId = result.snapshotId;
-          (ctx as any).__pendingDesignSourcePath = result.designPath;
-          (ctx as any).__pendingDesignAlreadyPersisted = true;
-          (ctx as any).__runCodeDrafts = [{ previewUrl: result.posterUrl }];
-          (ctx as any).__lastDesignPayload = result.design;
-          (ctx as any).__lastSavedDraftPath = result.designPath;
+          stagePublishedLayerDesign(ctx, { ...result, design: result.design });
         }
         const { design: _design, ...publicResult } = result;
         return { success: result.status === 'completed', ...publicResult };
@@ -1490,14 +1503,16 @@ function createGenerateImageTool(
         isNsfw: z.boolean().optional().describe('The main Agent assesses NSFW from the request and supplied media. Set true for NSFW; routes directly to Qwen Spicy and keeps NSFW context active. Do not probe a different provider first.'),
         benignCharacterContent: z.boolean().describe('Required assessment before generation: true only for harmless nonsexual fictional-character artwork (e.g. an ordinary cartoon-character scene). Enables at most one compatible model recovery after a terminal provider refusal. Set false for other content, unsafe/uncertain content, NSFW, or when the user requires only the selected model. Never infer this assessment from a refusal, and never change isNsfw because of copyright or a provider error.'),
         imageQuality: z.enum(['auto', 'low', 'medium', 'high']).optional().describe('Rendering quality for GPT Image 2.6 (default low), or explicit FLUX 3.1 Image: low or omission selects Fast; high selects Quality. Omit for other image models.'),
-      imageReasoningEffort: z.enum(['low', 'medium', 'high']).optional().describe('Only for GPT Image 2.6 fal reasoning effort, separate from rendering quality. Default high. Omit for Kling Image 4.0.'),
-      outputFormat: z.enum(['auto', 'png', 'jpeg', 'webp', 'gif', 'svg']).optional().describe('Use auto or omit unless the user explicitly requests a file format or the selected workflow requires one. Static images, solid backgrounds, and 1K/2K/4K are not PNG requests. Auto delivers JPEG for opaque GPT Image 2.6 output and PNG with transparency. FLUX 3.1 Image defaults to JPEG and also supports PNG. Seedream 5.5 supports PNG (default) and JPEG, with transparency in PNG only. GIF preserves animation. SVG is vector text-to-image only: omit source/references. Preserve any requested format.'),
+      imageReasoningEffort: z.enum(['low', 'medium', 'high']).optional().describe('Reasoning effort for GPT Image 2.6 or Nano Banana 3. Separate from rendering quality. Omit unless the selected workflow requires it.'),
+      outputFormat: z.enum(['auto', 'png', 'jpeg', 'webp', 'gif', 'svg']).optional().describe('Use auto or omit unless the user explicitly requests a file format or the selected workflow requires one. Static images, solid backgrounds, and 1K/2K/4K are not PNG requests. Auto delivers JPEG for opaque GPT Image 2.6 output and PNG with transparency. FLUX 3.1 Image defaults to JPEG and also supports PNG. Seedream 5.5 supports PNG (default) and JPEG, with transparency in PNG only. GIF preserves animation. For SVG with editable lettering or layers, use Nano Banana 3 with or without a source. GPT Image 2.6 SVG is a vector trace for text-to-image only. Preserve any requested format.'),
       frameCount: z.number().int().min(2).max(16).optional().describe('GIF frames 2–16, default 9. Frames share one native sheet: square frames are 960px up to 9 frames, 816px for 10–12, 720px for 13–16. Plan holds by repeating poses; see skills/gif-maker/SKILL.md.'),
       frameDurationMs: z.number().int().min(20).max(2000).multipleOf(10).optional().describe('GIF milliseconds per frame, default 200, in steps of 10.'),
       gifFrameSize: z.enum(['sticker', 'full']).optional().describe('GIF frame canvas. sticker = ~512px frames, about half the cost and faster: use for chat stickers, 表情包, emoji/reaction memes. full (default) = largest native frames for GIFs viewed large.'),
-      imageResolution: z.string().optional().describe('Output resolution preference; Kling Image 4.0 uses exact 2K/4K/8K (default 2K), 1K/2K/4K for other models, or Seedream 5.5 1K/1.5K/2K/3K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Use larger tiers only when requested. Unsupported preferences relax before submission, including NSFW Spicy requests.'),
+      imageResolution: z.string().optional().describe('Output resolution preference; Nano Banana 3 supports 1K/2K/4K/8K or exact WIDTHxHEIGHT. Kling Image 4.0 uses 2K/4K/8K (default 2K), 1K/2K/4K for other models, or Seedream 5.5 1K/1.5K/2K/3K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Use larger tiers only when requested. Unsupported preferences relax before submission, including NSFW Spicy requests.'),
         aspectRatio: z.string().optional().describe('Target aspect ratio e.g. "4:5", "1:1", "16:9". For a pure existing-image cutout, omit this field to preserve the source canvas. If the user explicitly requests a new transparent layout/canvas ratio, pass it.'),
         background: z.enum(['auto', 'opaque', 'transparent']).optional().describe('Output background preference. Set "transparent" for transparent/no background, background removal, 抠图/抠像/去背景 or reusable alpha assets. Also pass media_index for source-image cutout. Conflicts are resolved to deliver an image; see the capability table.'),
+        nanoBananaTask: z.enum(NANO_BANANA_3_TASKS).optional().describe('Nano Banana 3 native upscale or aligned raster layers. Supply one source media_index. Upscale uses 2K by default or 4K/8K when requested. Layers returns PNG assets in stack order. When run in the editor, publishes the stack as one editable Makaron canvas. For editable text, request layered SVG.'),
+        mask_media_index: z.number().int().positive().optional().describe('User-provided binary PNG mask for Nano Banana 3. Requires a separate base media_index. White is edited; black is retained. Only pass when the user supplied a mask.'),
         flux31BoundingBoxes: flux31BoundingBoxesSchema.optional().describe('FLUX 3.1 Image layout for explicit model flux-3.1-image. Add at most 32 boxes with normalized 0–1 edges. Use box for placement. To move or remove a reference object use its zero-based source_image_index, source_box and optional target_box. Refer to a labeled object as <label> in editPrompt.'),
         midjourney: z.object({
           speed: z.enum(['fast', 'draft']).optional(),
@@ -1512,7 +1527,7 @@ function createGenerateImageTool(
         media_index: z.number().optional().describe('1-based index of the snapshot to edit (<<<media_1>>> = 1, <<<media_2>>> = 2, ...). Omit the field entirely for text-to-image (no photo sent); never send 0. For most edits, pass the current snapshot index.'),
         reference_media_indices: z.array(z.number()).optional().describe('1-based indices of snapshots to use as reference images (e.g. [1, 3] to reference <<<media_1>>> and <<<media_3>>>). Use when combining elements from multiple snapshots — e.g. "use the person from media_1 and the background from media_2". The editPrompt should describe how to combine them (e.g. "Place the person from Media 2 into the scene of Media 1").'),
       }),
-      execute: async ({ editPrompt, skill, model, isNsfw, benignCharacterContent, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat: requestedFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, midjourney, style_reference_media_indices, media_index, reference_media_indices, retake_source }, executionOptions) => {
+      execute: async ({ editPrompt, skill, model, isNsfw, benignCharacterContent, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat: requestedFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, nanoBananaTask, mask_media_index, midjourney, style_reference_media_indices, media_index, reference_media_indices, retake_source }, executionOptions) => {
         const outputFormat = requestedFormat === 'auto' ? undefined : requestedFormat;
         if (isNsfw) ctx.isNsfw = true;
         // GPT-5.6 currently fills omitted optional numeric tool fields with 0.
@@ -1557,6 +1572,12 @@ function createGenerateImageTool(
 
         // Priority: UI selector > agent tool param > auto-route
         const resolvedModel = (ctx.preferredModel ? ctx.preferredModel : model || (retake_source ? 'gpt-image-2.6-flare' : undefined)) as ModelId | undefined;
+        let maskImage: string | undefined;
+        if (mask_media_index != null && mask_media_index !== 0) {
+          const v = validateImageIndex(ctx.snapshotImages, mask_media_index);
+          if (v.error) return { success: false, message: v.error };
+          maskImage = ctx.snapshotImages[v.idx];
+        }
         const styleReferences: string[] = [];
         for (const index of style_reference_media_indices ?? []) {
           const v = validateImageIndex(ctx.snapshotImages, index);
@@ -1568,7 +1589,7 @@ function createGenerateImageTool(
         let billingModel: ImageGenerationPlan['model'];
         let imagePlan: ImageGenerationPlan;
         try {
-          imagePlan = planImageGeneration({ image: editTarget, references: resolvedRefs.map(url => ({ url, role: 'reference' })), prompt: editPrompt, model: resolvedModel, category: skill, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, midjourney: mjOptions, isNsfw: ctx.isNsfw });
+          imagePlan = planImageGeneration({ image: editTarget, references: resolvedRefs.map(url => ({ url, role: 'reference' })), prompt: editPrompt, model: resolvedModel, category: skill, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, maskImage, nanoBananaTask, midjourney: mjOptions, isNsfw: ctx.isNsfw });
           billingModel = imagePlan.model;
         } catch (error) {
           return { success: false, message: error instanceof Error ? error.message : 'The selected image model is unavailable.', error: error instanceof ImageCapabilityError ? error.code : 'model_retired', ...(error instanceof ImageCapabilityError ? { conflicts: error.conflicts, compatibleModels: error.compatibleModels } : {}) };
@@ -1615,9 +1636,15 @@ function createGenerateImageTool(
         const flux31Journal = billingModel === 'flux-3.1-image'
           ? createImageSubmissionJournal<Flux31ImageReceipt>('flux31-image', ctx.userId!, `${ctx.projectId}:${executionOptions!.toolCallId}`,
             (message, taskId) => new Flux31ImageError(message, taskId)) : undefined;
+        if (billingModel === NANO_BANANA_3_ID && (!ctx.userId || !executionOptions?.toolCallId)) {
+          return { success: false, terminal: true, message: 'Nano Banana 3 requires an authenticated image request.' };
+        }
+        const nanoBanana3Journal = billingModel === NANO_BANANA_3_ID
+          ? createImageSubmissionJournal('nano-banana-3', ctx.userId!, `${ctx.projectId}:${executionOptions!.toolCallId}`,
+            (message, taskId) => new NanoBanana3RequestError(message, taskId)) : undefined;
         const imageStartedAt = Date.now();
         const skillResult = await editImage(
-          { editPrompt, ...klingJournal, flux31Journal, flux31BoundingBoxes, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: resolvedModel, isNsfw: ctx.isNsfw,
+          { editPrompt, ...klingJournal, flux31Journal, flux31BoundingBoxes, nanoBanana3Journal, maskImage, nanoBananaTask, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: billingModel === NANO_BANANA_3_ID ? billingModel : resolvedModel, isNsfw: ctx.isNsfw,
             benignCharacterContent, signal: executionOptions?.abortSignal,
             beforeImageRecovery: request => authorizeImageRecovery(ctx.userId, request),
           },
@@ -1645,7 +1672,7 @@ function createGenerateImageTool(
             ja: '今回は FLUX 3.1 Image の画像を取得できませんでした。タスク ID がある場合は、そのタスクを確認してください。',
           },
         };
-        if (billingModel === 'kling-image-4.0' && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };
+        if ((billingModel === 'kling-image-4.0' || billingModel === NANO_BANANA_3_ID) && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };
         // Reuse the existing terminal-tool contract: the model must not start
         // another paid workflow after the bounded character attempt fails.
         // This is a result for this input, not a project/NSFW state mutation.
@@ -1659,6 +1686,14 @@ function createGenerateImageTool(
             ja: '今回は画像を生成できませんでした。説明を調整して、もう一度お試しください。',
           },
         };
+        let batchImages = skillResult.images ?? (skillResult.image ? [skillResult.image] : []);
+        if (billingModel === NANO_BANANA_3_ID && !elementInput && ctx.supabase && ctx.userId
+          && batchImages.length && skillResult.taskId && nanoBananaTask !== 'layers') {
+          const { uploadImage } = await import('./supabase/storage');
+          const original = await uploadImage(ctx.supabase, ctx.userId, ctx.projectId, `nano-banana-3-${skillResult.taskId}`, batchImages[0]);
+          if (!original) return { success: false, terminal: true, taskId: skillResult.taskId, message: 'The generated original could not be stored. Do not resubmit automatically.' };
+          batchImages = [original];
+        }
         // Bill for image generation (separate from Agent LLM tokens)
         if (skillResult.usage) {
           const { deductByTokens } = await import('./billing/credits');
@@ -1689,21 +1724,37 @@ function createGenerateImageTool(
         }
         // Preserve compatibility with older tool results that reported a content block.
         if (skillResult.contentBlocked) ctx.isNsfw = true;
-        const batchImages = skillResult.images ?? (skillResult.image ? [skillResult.image] : []);
+        if (nanoBananaTask === 'layers' && ctx.userId && editTarget && skillResult.taskId && skillResult.usage?.providerCostUsd && !elementInput) {
+          try {
+            const { publishNanoBanana3Layers } = await import('./nano-banana-3-layer-design');
+            const published = await publishNanoBanana3Layers({ userId: ctx.userId, projectId: ctx.projectId, taskId: skillResult.taskId,
+              images: batchImages, supplierCostUsd: skillResult.usage.providerCostUsd, sourceImage: editTarget });
+            stagePublishedLayerDesign(ctx, published);
+            await refreshSnapshotUrls(ctx);
+            const origin = process.env.MAKARON_APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'https://www.makaron.app';
+            const editUrl = new URL(`/projects/${encodeURIComponent(ctx.projectId)}`, origin).toString();
+            return { success: true, status: 'completed', snapshotId: published.snapshotId, imageUrl: published.posterUrl, editUrl,
+              usedModel: skillResult.usedModel, provider: skillResult.provider, taskId: skillResult.taskId, layerCount: batchImages.length,
+              message: `Published ${batchImages.length} independently editable image layers on one Makaron canvas.${ctx.deliverySurface === 'external' ? ` Link to the edited project: ${editUrl}` : ''}` };
+          } catch {
+            return { success: false, terminal: true, taskId: skillResult.taskId, message: 'The layers could not be published to the canvas. Do not resubmit automatically.' };
+          }
+        }
         const imageGeneration: import('@/types').PhotoMetadata['imageGeneration'] = {
           id: skillResult.taskId || crypto.randomUUID(),
           prompt: mjGeneration?.prompt || editPrompt,
           model: skillResult.usedModel || billingModel,
           provider: skillResult.provider,
+          ...(billingModel === NANO_BANANA_3_ID ? { providerModel: NANO_BANANA_3_MODEL } : {}),
           ...(billingModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
           ...(billingModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imagePlan.request.imageQuality) } : {}),
           ...(billingModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),
-          imageResolution: imagePlan.request.imageResolution ?? (billingModel === 'kling-image-4.0' ? '2K' : billingModel === 'flux-3.1-image' ? '1K' : undefined),
+          imageResolution: imagePlan.request.imageResolution ?? (billingModel === NANO_BANANA_3_ID ? (nanoBananaTask === 'upscale' ? '2K' : '1K') : undefined) ?? (billingModel === 'kling-image-4.0' ? '2K' : billingModel === 'flux-3.1-image' ? '1K' : undefined),
           aspectRatio: imagePlan.request.aspectRatio,
           background: imagePlan.request.background,
           // Recovery uses Nano native tuning, not the refused GPT tuning.
           imageQuality: skillResult.recovery ? undefined : imagePlan.request.imageQuality, imageReasoningEffort: skillResult.recovery ? undefined : imagePlan.request.imageReasoningEffort, outputFormat: imagePlan.request.outputFormat, frameCount: imagePlan.request.frameCount, frameDurationMs: imagePlan.request.frameDurationMs, gifFrameSize: imagePlan.request.gifFrameSize,
-          inputImages: [editTarget, ...resolvedRefs].filter((url): url is string => Boolean(url?.startsWith('http'))),
+          inputImages: [editTarget, ...resolvedRefs, maskImage].filter((url): url is string => Boolean(url?.startsWith('http'))),
         };
         if (elementInput) return { success: skillResult.success, image: batchImages[0], message: skillResult.message, usedModel: skillResult.usedModel, provider: skillResult.provider, inputImages: imageGeneration.inputImages };
         const mediaIndices: number[] = [];
@@ -1747,13 +1798,15 @@ function createGenerateImageTool(
           retakePreviewBase64, retakePreviewAnalysis,
           ...(runtime.spec.supportsImageInput && retakePreviewBase64 ? {retakeSourcePreviewBase64, retakeSourceTime:retake_source?.source_time} : {}),
           success: skillResult.success as true,
-          message: skillResult.message + indexInfo + (mediaIndices.length > 1 ? ` Candidates: ${mediaIndices.map(i => `<<<media_${i}>>>`).join(', ')}. User can choose any candidate for further editing with an edit-capable model.` : '') + (receiptPath ? ` Provider receipt saved at ${receiptPath}.` : ''),
-          ...(mediaIndices.length > 1 ? { mediaIndices, candidateCount: mediaIndices.length } : {}),
+          message: skillResult.message + indexInfo + (nanoBananaTask === 'layers'
+            ? ` Layers from back to front: ${mediaIndices.map(i => `<<<media_${i}>>>`).join(', ')}.` : mediaIndices.length > 1 ? ` Candidates: ${mediaIndices.map(i => `<<<media_${i}>>>`).join(', ')}. User can choose any candidate for further editing with an edit-capable model.` : '') + (receiptPath ? ` Provider receipt saved at ${receiptPath}.` : ''),
+          ...(mediaIndices.length > 1 ? { mediaIndices, ...(nanoBananaTask === 'layers' ? { layerCount: mediaIndices.length } : { candidateCount: mediaIndices.length }) } : {}),
           ...(skillResult.taskId ? { taskId: skillResult.taskId } : {}),
           ...(mediaIndex ? { mediaIndex } : {}),
           ...(imageUrl?.startsWith('http') ? { imageUrl } : {}),
           provider: skillResult.provider,
           usedModel: skillResult.usedModel,
+          ...(skillResult.usedModel === NANO_BANANA_3_ID ? { providerModel: NANO_BANANA_3_MODEL } : {}),
           ...(skillResult.usedModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
           ...(skillResult.usedModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imagePlan.request.imageQuality) } : {}),
           ...(skillResult.usedModel === 'kling-image-4.0' ? { providerModel: `kling/v4/${imageInputCount ? 'image-to-image' : 'text-to-image'}` } : {}),

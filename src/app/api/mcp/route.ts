@@ -11,7 +11,7 @@ import { deductAudioCredits, quoteAudioGeneration } from '@/lib/billing/audio';
 import { getAudioModelCapability } from '@/lib/audio-model-capabilities';
 import { submitMcpVideo, settleMcpVideoStatus } from '@/lib/billing/mcp-video';
 
-export const maxDuration = 300;
+export const maxDuration = 360;
 
 interface AuthResult {
   type: 'user' | 'legacy' | 'none';
@@ -75,7 +75,7 @@ async function handleMcp(req: Request): Promise<Response> {
     publishImageOriginal: auth.type === 'user' ? async (image, taskId, model) => {
       const { uploadImage } = await import('@/lib/supabase/storage');
       const { getSupabaseAdmin } = await import('@/lib/supabase/service');
-      const folder = model === 'kling-image-4.0' ? 'mcp-kling-image4' : model === 'flux-3.1-image' ? 'mcp-flux31-image' : 'mcp-seedream55';
+      const folder = model === 'gemini-3' ? 'mcp-nano-banana-3' : model === 'kling-image-4.0' ? 'mcp-kling-image4' : model === 'flux-3.1-image' ? 'mcp-flux31-image' : 'mcp-seedream55';
       const url = await uploadImage(getSupabaseAdmin(), auth.userId!, folder, `${taskId}.png`, image);
       if (!url) throw new Error(`${model} original could not be saved. Retain task ${taskId} and do not regenerate. No image credits were deducted.`);
       return url;

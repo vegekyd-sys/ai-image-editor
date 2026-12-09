@@ -879,6 +879,8 @@ const en = {
   'model.gemini.name': 'Nano Banana 2',
   'model.gemini.desc': 'Classic Nano Banana 2, available for manual selection.',
   'model.geminiLite.name': 'Nano Banana 2 Lite',
+  'model.gemini3.name': 'Nano Banana 3',
+  'model.gemini3.desc': 'Precise local edits, transparent PNG and SVG with editable text, up to 8K',
   'model.gemini21.name': 'Nano Banana 2.1',
   'model.gemini21.desc': 'Panoramic images, multi-image fusion and 4K output.',
   'model.geminiLite.desc': 'Lower-cost path for fast drafts.',

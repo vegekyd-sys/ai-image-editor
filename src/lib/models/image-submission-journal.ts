@@ -5,7 +5,7 @@ type Receipt = { taskId: string; status: string };
 
 /** Atomically claim a stable server-side request. Keep hashes and provider receipts only. */
 export function createImageSubmissionJournal<T extends Receipt>(
-  folder: 'kling-image4' | 'flux31-image',
+  folder: 'kling-image4' | 'flux31-image' | 'nano-banana-3',
   userId: string,
   requestId: string,
   makeError: (message: string, taskId?: string) => Error,

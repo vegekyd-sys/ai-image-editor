@@ -878,6 +878,8 @@ const zh = {
   'model.gemini.name': 'Nano Banana 2',
   'model.gemini.desc': '经典 Nano Banana 2，可手动选择。',
   'model.geminiLite.name': 'Nano Banana 2 Lite',
+  'model.gemini3.name': 'Nano Banana 3',
+  'model.gemini3.desc': '精准局部编辑、透明 PNG 和可编辑文字的 SVG，最高 8K',
   'model.gemini21.name': 'Nano Banana 2.1',
   'model.gemini21.desc': '支持超宽比例、多图融合和 4K 输出。',
   'model.geminiLite.desc': '低成本路径，适合快速草稿。',

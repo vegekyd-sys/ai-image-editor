@@ -20,6 +20,7 @@ import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { printPriceHelp, runPrice } from './price.mjs';
 import { selectAutoVideoModel } from './video-duration.mjs';
+import { downloadImageOriginal } from './image-original.mjs';
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
@@ -2043,13 +2044,7 @@ async function saveMcpImage(result, outputPath) {
     const out = `${stem}${suffix}.${compatible ? requestedExtension : extension}`;
     if (outputPath && !compatible) process.stderr.write(`Output is ${image.mimeType}; saving as ${out} so bytes and filename agree.\n`);
     if (image.type === 'resource_link') {
-      const url = new URL(image.uri);
-      if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Generated originals require a public HTTPS URL.');
-      const response = await fetch(url, { signal: AbortSignal.timeout(180_000), redirect: 'error' });
-      if (!response.ok) throw new Error(`Original download failed (${response.status}). Keep the image request ID; do not regenerate.`);
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length > 200 * 1024 * 1024) throw new Error('Generated original exceeds 200MiB.');
-      fs.writeFileSync(out, bytes);
+      fs.writeFileSync(out, await downloadImageOriginal(image.uri));
     } else fs.writeFileSync(out, Buffer.from(image.data, 'base64'));
     console.log(out);
     saved.push(out);
@@ -2096,17 +2091,19 @@ Usage:
 Options:
   --image <file|url>        Base image to edit. Omit for text-to-image.
   --ref <file|url>          Additional reference image. Repeatable; model-specific limit (Nano Banana 2.1: 14 total inputs).
-  --image-request-id <uuid> Stable generation ID for Kling Image 4.0 or FLUX 3.1 Image.
+  --image-request-id <uuid> Stable generation ID for Nano Banana 3, Kling Image 4.0 or FLUX 3.1 Image.
+  --mask <file|url>         Nano Banana 3 binary PNG matching the opaque base. White edits, black preserves.
+  --nano-task <task>        Nano Banana 3: upscale or layers. Both use one source image.
   --bounding-boxes <path>   FLUX 3.1 Image layout as a JSON file (or - for stdin).
-  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. Legacy qwen maps to qwen-spicy.
+  --image-model <id>        gemini, gemini-3, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. Legacy qwen maps to qwen-spicy.
   --skill <id>              enhance, creative, wild, or captions.
-  --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. FLUX 3.1 Image defaults to 1K. Auto remains Flare-first.
+  --image-resolution <id>  Nano Banana 3: 1K/2K/4K/8K or WIDTHxHEIGHT; Kling Image 4.0: 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. FLUX 3.1 Image defaults to 1K. Auto remains Flare-first.
   --nsfw                  Route NSFW directly to Qwen Spicy.
   --aspect <ratio>          Output aspect ratio, for example 1:1, 16:9, or 9:16.
   --background <mode>       auto, opaque, or transparent.
   --quality <tier>          GPT Image 2.6: auto, low, medium, high (default low). FLUX 3.1: low or omitted = Fast, high = Quality.
-  --image-reasoning <tier>  low, medium, high (2.6; default high).
-  --output-format <format> png, jpeg, webp, gif, svg (2.6 defaults to JPEG for opaque images, PNG with transparency).
+  --image-reasoning <tier>  low, medium, high (GPT Image 2.6 or Nano Banana 3).
+  --output-format <format> png, jpeg, webp, gif, svg. Nano Banana 3 accepts png, jpeg and layered svg.
   --frame-count <n>         GIF frames 2-16, default 9; 960px frames up to 9, 816px for 10-12, 720px for 13-16.
   --frame-duration-ms <n>  GIF frame delay, default 200; multiples of 10.
   --gif-size <size>         sticker (~512px frames, about half cost) or full (default, largest frames).
@@ -3343,6 +3340,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
   const { headers, baseUrl } = getAuth();
   const editArgs = {};
   let editSourceFile;
+  let maskFile;
   const editReferenceFiles = [];
   const mjArgs = {};
   const promptParts = [];
@@ -3351,6 +3349,15 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     if (args[i] === '--image' && args[i + 1]) {
       editSourceFile = args[++i];
       editArgs.image = imageToArg(editSourceFile);
+    }
+    else if (args[i] === '--mask' || args[i] === '--nano-task') {
+      const flag = args[i], value = args[++i];
+      if (!value || value.startsWith('--')) { console.error(`Missing value for ${flag}.`); process.exit(1); }
+      if (flag === '--mask') maskFile = value;
+      else {
+        if (!['upscale', 'layers'].includes(value)) { console.error('--nano-task must be upscale or layers.'); process.exit(1); }
+        editArgs.nanoBananaTask = value;
+      }
     }
     else if (args[i] === '--bounding-boxes') {
       const path = args[++i];
@@ -3430,8 +3437,14 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     if ((mjArgs.styleReferences?.length || 0) > 20) { console.error('Midjourney accepts at most 20 style references.'); process.exit(1); }
     editArgs.midjourney = mjArgs;
   }
-  editArgs.editPrompt = promptParts.join(' ');
-  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
+  if (['nano-banana-3', 'gemini-nano-banana-3'].includes(editArgs.model)) editArgs.model = 'gemini-3';
+  if ((maskFile || editArgs.nanoBananaTask) && !editArgs.model) editArgs.model = 'gemini-3';
+  if ((maskFile || editArgs.nanoBananaTask) && (editArgs.model !== 'gemini-3' || !editSourceFile)) {
+    console.error('--mask and --nano-task require --image and the Nano Banana 3 model.');
+    process.exit(1);
+  }
+  editArgs.editPrompt = promptParts.join(' ') || (editArgs.nanoBananaTask === 'upscale' ? 'Upscale the source.' : editArgs.nanoBananaTask === 'layers' ? 'Separate the image into aligned layers.' : '');
+  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-3|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
   if (editArgs.model === 'z-image-turbo') {
     console.error('Z-Image Turbo was retired. Select --image-model flux-3.1-image for Fast generation.');
     process.exit(1);
@@ -3440,19 +3453,23 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     console.error('--bounding-boxes requires --image-model flux-3.1-image.');
     process.exit(1);
   }
-  if (['kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
+  const autoNanoCanvas = (!editArgs.model || editArgs.model === 'auto')
+    && /^(?:8K|\d{2,5}x\d{2,5})$/i.test(editArgs.imageResolution || '');
+  if (autoNanoCanvas || ['gemini-3', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
     editArgs.imageRequestId ||= randomUUID();
     process.stderr.write(`Image request ID: ${editArgs.imageRequestId} (retain it; never repeat an uncertain paid submission with a new ID)\n`);
   }
-  if (['seedream-5.5', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
-    const sources = [...(editSourceFile ? [editSourceFile] : []), ...editReferenceFiles];
-    if (sources.length > 10) { console.error('This model accepts at most 10 inputs including the base.'); process.exit(1); }
+  if (autoNanoCanvas || ['gemini-3', 'seedream-5.5', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
+    const sources = [...(editSourceFile ? [editSourceFile] : []), ...editReferenceFiles, ...(maskFile ? [maskFile] : [])];
+    const limit = autoNanoCanvas || editArgs.model === 'gemini-3' ? 14 : 10;
+    if (sources.length > limit) { console.error(`This model accepts at most ${limit} image inputs.`); process.exit(1); }
     const localFiles = sources.filter(source => !isHttpUrl(source));
     const uploaded = localFiles.length ? await uploadImageFilesViaSignedUrl(baseUrl, headers, undefined, localFiles) : [];
     const byPath = new Map(localFiles.map((source, index) => [source, uploaded[index]]));
     const publicSource = source => isHttpUrl(source) ? source : byPath.get(source);
     if (editSourceFile) editArgs.image = publicSource(editSourceFile);
     if (editReferenceFiles.length) editArgs.referenceImages = editReferenceFiles.map(publicSource);
+    if (maskFile) editArgs.maskImage = publicSource(maskFile);
   }
   process.stderr.write('🎨 Generating...\n');
   const result = await callMcpTool(baseUrl, headers, 'makaron_edit_image', editArgs);

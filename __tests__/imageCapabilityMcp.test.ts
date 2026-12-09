@@ -68,7 +68,6 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     [{ model: 'unknown-model' }, 'gpt-image-2.6-flare', 6],
     [{ background: 'transparent', aspectRatio: '8:1' }, 'gemini-2.1', 7],
     [{ isNsfw: true, aspectRatio: '8:1', imageResolution: '8K', background: 'transparent' }, 'qwen-spicy', 3],
-    [{ imageResolution: '8K' }, 'gpt-image-2.6-flare', 6],
   ] as const)('keeps preflight and actual execution aligned for %j', async (args, model, quote) => {
     const { response, payload } = await callImage(args);
     expect(payload.result.isError).not.toBe(true);
@@ -114,6 +113,25 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     expect(payload.result.content[0].text).toContain(imageQuality === 'high' ? 'Provider: bfl; provider model: flux-3.1-image/quality' : 'Provider: bfl; provider model: flux-3.1-image/fast');
     expect(payload.result.content[1]).toMatchObject({ type: 'image', mimeType: 'image/jpeg', data: 'YQ==' });
     expect(state.upload).not.toHaveBeenCalled();
+  });
+
+  it('delivers the native Auto 8K original by link and settles Google usage once', async () => {
+    state.admin.mockReturnValue({ storage: { from: () => ({}) } });
+    state.upload.mockResolvedValue('https://example.org/native-8k');
+    const image = 'data:image/jpeg;base64,YQ==';
+    state.generate.mockResolvedValueOnce({ image, taskId: 'nano-8k', provider: 'google',
+      usage: { modelId: 'gemini-nano-banana-3', inputTokens: 32, outputTokens: 11401, providerCostUsd: 0.3407 } });
+    const { response, payload } = await callImage({ imageResolution: '8K', imageRequestId: 'e31ed197-bdd5-4faf-b34a-0beb2968e4a7' });
+    expect(payload.result.isError).not.toBe(true);
+    expect(state.requireCredits).toHaveBeenCalledExactlyOnceWith('test-user', 72);
+    expect(state.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: 'gemini-3', imageResolution: '8K',
+      nanoBanana3Journal: expect.objectContaining({ claim: expect.any(Function), save: expect.any(Function) }) }));
+    expect(payload.result.content[1]).toMatchObject({ type: 'resource_link', mimeType: 'image/jpeg', uri: 'https://example.org/native-8k' });
+    expect(state.upload).toHaveBeenCalledWith(expect.anything(), 'test-user', 'mcp-nano-banana-3', 'nano-8k.png', image);
+    expect(state.upload.mock.invocationCallOrder[0]).toBeLessThan(state.tokenDebit.mock.invocationCallOrder[0]);
+    expect(state.tokenDebit).toHaveBeenCalledTimes(1);
+    expect(state.tokenDebit.mock.calls[0].at(-1)).toBe(0.3407);
+    expect(response.headers.get('X-Credits-Charged')).toBe('7');
   });
 
   it('does not submit or settle when preflight reports insufficient balance', async () => {
