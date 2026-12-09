@@ -26,9 +26,10 @@ export function validateGeneratedSvg(buffer: Buffer, options?: { embeddedRaster?
   const nodes = root.getElementsByTagName('*');
   if (nodes.length > 50000) throw new Error('SVG element limit exceeded');
   for (const node of [root, ...Array.from(nodes)]) {
+    const localFilter = options?.embeddedRaster && node.localName === 'feMorphology';
     const raster = options?.embeddedRaster && node.localName === 'image';
     const stylesheet = options?.embeddedRaster && node.localName === 'style';
-    if (node.namespaceURI !== SVG_NS || (!raster && !stylesheet && !SVG_ELEMENTS.has(node.localName ?? ''))) {
+    if (node.namespaceURI !== SVG_NS || (!raster && !stylesheet && !localFilter && !SVG_ELEMENTS.has(node.localName ?? ''))) {
       throw new Error('Unsupported SVG element');
     }
     if (stylesheet) {

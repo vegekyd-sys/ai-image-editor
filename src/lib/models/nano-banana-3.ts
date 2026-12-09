@@ -147,13 +147,19 @@ type Usage = {
   output_tokens_by_modality?: { modality: string; tokens: number }[];
 };
 
-export function nanoBanana3Usage(usage: Usage | undefined, taskId?: string) {
+export function nanoBanana3Usage(usage: Usage | undefined, taskId?: string, svg?: 'vector' | 'layered') {
   const { total_input_tokens: inputTokens, total_output_tokens: output, total_thought_tokens: thoughts = 0,
     total_cached_tokens: cached = 0, output_tokens_by_modality: modalities } = usage ?? {};
-  const image = modalities?.filter(entry => entry.modality === 'image').reduce((sum, entry) => sum + entry.tokens, 0);
+  const image = modalities?.filter(entry => entry.modality === 'image').reduce((sum, entry) => sum + entry.tokens, 0)
+    ?? (svg === 'vector' ? 0 : undefined);
+  // Google can omit the modality breakdown entirely when billing a pure vector SVG.
+  // Mixed SVGs need a receipt that explicitly accounts for the output as text or image.
+  const textOnlySvg = svg && image === 0 && typeof output === 'number' && output > 0
+    && ((svg === 'vector' && modalities === undefined)
+      || modalities?.filter(entry => entry.modality === 'text').reduce((sum, entry) => sum + entry.tokens, 0) === output);
   if (typeof inputTokens !== 'number' || typeof output !== 'number' || typeof image !== 'number'
     || ![inputTokens, output, thoughts, cached, image].every(n => Number.isSafeInteger(n) && n >= 0)
-    || image < 1 || image > output || cached > inputTokens) {
+    || (image === 0 && !textOnlySvg) || image > output || cached > inputTokens) {
     throw new NanoBanana3RequestError('Google did not return valid metered image usage.', taskId);
   }
   if (cached > 0) throw new NanoBanana3RequestError('Google reported caching without a published cache tariff for this model.', taskId);
@@ -211,14 +217,15 @@ export const nanoBanana3Backend: ModelBackend = {
       };
       if (data.status !== 'completed') throw new NanoBanana3RequestError('Google did not complete this generation.', taskId);
       const parts = (data.steps ?? []).filter(step => step.type === 'model_output').flatMap(step => step.content ?? []).filter(part => part.type === 'image');
-      const usage = nanoBanana3Usage(data.usage, taskId);
       if (req.outputFormat === 'svg') {
         const svg = parts.find(part => part.mime_type === 'image/svg+xml');
         if (!svg?.data || !isImageBase64(svg.data) || Buffer.byteLength(svg.data, 'base64') > MAX_SVG_BYTES) throw new NanoBanana3RequestError('Google returned no layered SVG.', taskId);
         const safe = validateGeneratedSvg(Buffer.from(svg.data, 'base64'), { embeddedRaster: true });
+        const usage = nanoBanana3Usage(data.usage, taskId, /<(?:[\w.-]+:)?image[\s/>]/.test(safe) ? 'layered' : 'vector');
         await req.nanoBanana3Journal?.save({ taskId, status: 'completed' });
         return { image: `data:image/svg+xml;base64,${Buffer.from(safe).toString('base64')}`, provider: PROVIDER, usage, taskId };
       }
+      const usage = nanoBanana3Usage(data.usage, taskId);
       if (req.nanoBananaTask === 'layers') {
         if (parts.length < 3 || parts.length > 6) throw new NanoBanana3RequestError('Google did not return 3–6 raster layers.', taskId);
         const layers = [];

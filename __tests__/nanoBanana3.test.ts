@@ -49,11 +49,23 @@ describe('Nano Banana 3 native contracts', () => {
     expect(() => nanoBanana3Usage({ ...usage, output_tokens_by_modality: [] })).toThrow('metered image usage');
   });
 
+  it('accepts pure-vector SVG with fully metered text and zero image tokens', () => {
+    const usage = { total_input_tokens: 100, total_output_tokens: 2000, total_thought_tokens: 500,
+      output_tokens_by_modality: [{ modality: 'text', tokens: 2000 }] };
+    expect(nanoBanana3Usage(usage, undefined, 'layered').providerCostUsd).toBeCloseTo(0.0189);
+    expect(() => nanoBanana3Usage(usage)).toThrow('metered image usage');
+    const { output_tokens_by_modality: _modalities, ...vector } = usage;
+    expect(nanoBanana3Usage(vector, undefined, 'vector').providerCostUsd).toBeCloseTo(0.0189);
+    expect(() => nanoBanana3Usage(vector, undefined, 'layered')).toThrow('metered image usage');
+    expect(() => nanoBanana3Usage({ ...usage, output_tokens_by_modality: [] }, undefined, 'layered')).toThrow('metered image usage');
+  });
+
   it('retains layered SVG text and raster content with local-only styling', () => {
     const raster = '<image href="data:image/png;base64,AAAB"/>';
     const shell = (value: string) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${value}</svg>`);
     const safe = validateGeneratedSvg(shell('<style>@import url("https://fonts.googleapis.com/css2?family=Jost");.title {font-family:Jost,sans-serif}</style><g><text class="title">Coffee</text>'+raster+'</g>'), { embeddedRaster: true });
     expect(safe).toContain('<text');
+    expect(validateGeneratedSvg(shell('<filter id="edge"><feMorphology operator="erode" radius="1"/></filter>'), { embeddedRaster: true })).toContain('feMorphology');
     expect(safe).toContain(raster);
     expect(safe).not.toContain('@import');
     expect(() => validateGeneratedSvg(shell(raster))).toThrow();
