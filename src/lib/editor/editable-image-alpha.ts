@@ -3,6 +3,7 @@ import { closestEditableRuntimeElement, readEditableRuntimeId } from './scene-re
 type Affine = { a: number; b: number; c: number; d: number; e: number; f: number };
 type Alpha = { width: number; height: number; data: Uint8Array };
 const cache = new Map<string, { alpha?: Alpha; loading?: Promise<void>; failed?: boolean }>();
+const svgRasterProbes = new WeakMap<SVGImageElement, HTMLImageElement>();
 const MAX_CACHE = 48;
 const multiply = (p: Affine, q: Affine): Affine => ({ a: p.a * q.a + p.c * q.b, b: p.b * q.a + p.d * q.b,
   c: p.a * q.c + p.c * q.d, d: p.b * q.c + p.d * q.d, e: 0, f: 0 });
@@ -115,6 +116,64 @@ export function sampleEditableImage(image: HTMLImageElement, x: number, y: numbe
   return (alpha.data[pixel >> 3] & (1 << (pixel & 7))) !== 0;
 }
 
+function svgRasterReference(use: Element) {
+  if (use.localName !== 'use') return null;
+  const href = use.getAttribute('href');
+  const artwork = href?.startsWith('#') ? use.ownerDocument.getElementById(href.slice(1)) : null;
+  if (artwork?.localName === 'image') return artwork as unknown as SVGImageElement;
+  if (artwork?.localName !== 'g' || artwork.childElementCount !== 1) return null;
+  const image = artwork.firstElementChild;
+  return image?.localName === 'image' ? image as SVGImageElement : null;
+}
+
+function svgRasterProbe(image: SVGImageElement) {
+  const href = image.getAttribute('href');
+  if (!href?.startsWith('data:image/')) return null;
+  let probe = svgRasterProbes.get(image);
+  if (!probe) {
+    probe = new Image();
+    probe.src = href;
+    svgRasterProbes.set(image, probe);
+  }
+  warmEditableAlpha(probe);
+  return probe;
+}
+
+export function warmEditableSvgRasters(element: HTMLElement) {
+  if (element.namespaceURI !== 'http://www.w3.org/2000/svg') return;
+  for (const use of element.querySelectorAll('use')) {
+    const image = svgRasterReference(use);
+    if (image) svgRasterProbe(image);
+  }
+}
+
+function sampleSvgRasterReference(use: SVGUseElement, image: SVGImageElement, x: number, y: number): boolean | null {
+  const probe = svgRasterProbe(image);
+  const alpha = probe && cache.get(probe.src)?.alpha;
+  const useMatrix = use.getScreenCTM?.();
+  if (!probe || !alpha || !useMatrix) return null;
+  let matrix = useMatrix.translate(use.x.baseVal.value, use.y.baseVal.value);
+  // The referenced element paints in the use element's coordinate system.
+  const subject = use.getAttribute('href') === `#${image.id}` ? null : image.parentElement as unknown as SVGGElement;
+  for (const node of [subject, image]) {
+    const transforms = node?.transform.baseVal;
+    for (let i = 0; transforms && i < transforms.numberOfItems; i++) matrix = matrix.multiply(transforms.getItem(i).matrix);
+  }
+  const local = new DOMPoint(x, y).matrixTransform(matrix.inverse());
+  if (!Number.isFinite(local.x) || !Number.isFinite(local.y)) return null;
+  const box = { width: image.width.baseVal.value, height: image.height.baseVal.value };
+  const aspect = image.preserveAspectRatio.baseVal;
+  const align = aspect.align >= 2 ? aspect.align - 2 : 4;
+  const fit = aspect.align === 1 ? 'fill' : aspect.meetOrSlice === 2 ? 'cover' : 'contain';
+  const position = `${(align % 3) * 50}% ${Math.floor(align / 3) * 50}%`;
+  const paint = imagePaintRect(box, { width: probe.naturalWidth, height: probe.naturalHeight }, fit, position);
+  const u = (local.x - image.x.baseVal.value - paint.left) / paint.width;
+  const v = (local.y - image.y.baseVal.value - paint.top) / paint.height;
+  if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || v < 0 || u >= 1 || v >= 1) return false;
+  const index = Math.floor(v * alpha.height) * alpha.width + Math.floor(u * alpha.width);
+  return (alpha.data[index >> 3] & (1 << (index & 7))) !== 0;
+}
+
 /** An explicitly selected layer can move through occluding layers, but its own
  * transparent padding must still pass taps/drags through to visible content. */
 export function isPaintedEditableHit(element: HTMLElement, x: number, y: number): boolean {
@@ -146,23 +205,27 @@ export function pendingEditableAlphaAtPoint(rects: Array<{ domEl: HTMLElement }>
 export function pickPaintedEditable(rects: Array<{ id: string; domEl: HTMLElement }>, x: number, y: number, options?: { requireDecodedAlpha?: boolean }): string | null {
   const hits = rects.filter(({ domEl }) => { const r = domEl.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
   const paintOrder = new Map<string, number>();
+  const transparentSvgLayers = new Set<string>();
   const stack = document.elementsFromPoint(x, y);
   const svgText = stack.find(element => element.closest('text')?.closest('[data-editable]')?.closest('svg'));
   stack.forEach((element, index) => {
     const node = closestEditableRuntimeElement(element);
-    // A full-canvas SVG raster reference can receive hits on clear pixels.
-    // Keep the native text directly clickable where the browser hits a glyph.
-    if (svgText && element.localName === 'use' && node?.hasAttribute('data-editable-canvas-cover')) {
-      const href = element.getAttribute('href');
-      const artwork = href?.startsWith('#') && document.getElementById(href.slice(1));
-      if (artwork && (artwork.localName === 'image' || artwork.querySelector('image'))) return;
-    }
     const id = (node && readEditableRuntimeId(node))
       || element.closest('[data-makaron-svg-link]')?.getAttribute('data-makaron-svg-link');
-    if (id && !paintOrder.has(id)) paintOrder.set(id, index);
+    if (!id || paintOrder.has(id)) return;
+    const raster = svgRasterReference(element);
+    if (raster) {
+      const painted = sampleSvgRasterReference(element as SVGUseElement, raster, x, y);
+      if (painted === false || (painted === null && svgText && node?.hasAttribute('data-editable-canvas-cover'))) {
+        transparentSvgLayers.add(id);
+        return;
+      }
+    }
+    paintOrder.set(id, index);
   });
   hits.sort((a, b) => (paintOrder.get(a.id) ?? 10000 - rects.indexOf(a)) - (paintOrder.get(b.id) ?? 10000 - rects.indexOf(b)));
   for (const hit of hits) {
+    if (transparentSvgLayers.has(hit.id) && !paintOrder.has(hit.id)) continue;
     const image = editableMediaImage(hit.domEl);
     // Keep un-readable external images selectable rather than inventing alpha.
     if (!image) return hit.id;

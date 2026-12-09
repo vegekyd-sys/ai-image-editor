@@ -18,7 +18,7 @@ import {
   closestEditableRuntimeElement,
   readEditableRuntimeId,
 } from '@/lib/editor/scene-registry';
-import { editableMediaImage, warmEditableAlpha, pickPaintedEditable, isPaintedEditableHit, pendingEditableAlphaAtPoint } from '@/lib/editor/editable-image-alpha';
+import { editableMediaImage, warmEditableAlpha, warmEditableSvgRasters, pickPaintedEditable, isPaintedEditableHit, pendingEditableAlphaAtPoint } from '@/lib/editor/editable-image-alpha';
 import { editableDisplayLabel, editableLabelPosition } from '@/lib/editor/editable-label';
 import { useLocale } from '@/lib/i18n';
 import EditableSelectionTint from './EditableSelectionTint';
@@ -200,6 +200,7 @@ export default function DesignOverlay({
       const { id, element: el } = instance;
       const image = editableMediaImage(el);
       if (image) warmEditableAlpha(image);
+      else warmEditableSvgRasters(el);
       // Fix inline elements — Moveable needs a box model to work correctly
       const htmlEl = el;
       disableNativeMediaDrag(htmlEl);

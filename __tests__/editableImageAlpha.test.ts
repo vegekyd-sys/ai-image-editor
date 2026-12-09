@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isPaintedEditableHit, pendingEditableAlphaAtPoint, pickPaintedEditable } from '@/lib/editor/editable-image-alpha';
+import { isPaintedEditableHit, pendingEditableAlphaAtPoint, pickPaintedEditable, warmEditableSvgRasters } from '@/lib/editor/editable-image-alpha';
 
 let sourceId = 0;
 const pixels = new WeakMap<HTMLImageElement, number[]>();
@@ -77,6 +77,37 @@ describe('painted editable hit testing', () => {
     expect(pickPaintedEditable(rects, 25, 25)).toBe('text');
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [reference] });
     expect(pickPaintedEditable(rects, 25, 25)).toBe('art');
+  });
+
+  it('picks visible rear artwork through clear SVG use pixels', async () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.innerHTML = '<defs><image id="front-source" href="data:image/png;base64,AAAB"/></defs><rect data-editable="rear"/><g data-editable="front"><use href="#front-source"/></g>';
+    document.body.append(svg);
+    const [rear, front] = svg.querySelectorAll<HTMLElement>('[data-editable]');
+    const source = svg.querySelector('image')!;
+    const reference = svg.querySelector('use')!;
+    const length = (value: number) => ({ baseVal: { value } });
+    Object.defineProperties(source, {
+      x: { value: length(0) }, y: { value: length(0) },
+      width: { value: length(100) }, height: { value: length(50) },
+      transform: { value: { baseVal: { numberOfItems: 0 } } },
+      preserveAspectRatio: { value: { baseVal: { align: 1 } } },
+    });
+    const transform = { translate: () => transform, inverse: () => transform };
+    Object.defineProperties(reference, {
+      x: { value: length(0) }, y: { value: length(0) },
+      getScreenCTM: { value: () => transform },
+    });
+    vi.stubGlobal('DOMPoint', class { constructor(private x: number, private y: number) {} matrixTransform() { return { x: this.x, y: this.y }; } });
+    vi.stubGlobal('Image', function () { return image('probe', [0, 255]); });
+    const bounds = { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 50, width: 100, height: 50, toJSON() {} };
+    for (const node of [rear, front]) node.getBoundingClientRect = () => bounds;
+    const rects = [{ id: 'rear', domEl: rear }, { id: 'front', domEl: front }];
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [reference, rear] });
+    warmEditableSvgRasters(front);
+    await Promise.resolve();
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('rear');
+    expect(pickPaintedEditable(rects, 75, 25)).toBe('front');
   });
 
   it('does not restore a rectangular hit when every layer is transparent', async () => {
