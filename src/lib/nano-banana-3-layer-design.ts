@@ -8,6 +8,7 @@ import { publishDesignSnapshot } from './publish-design';
 import { validateDesign } from './design-harness';
 import { normalizeDomain, parseImageDataUrl } from './supabase/storage';
 import { writeFile } from './workspace';
+import { retryIdempotentStorage } from './idempotent-storage-retry';
 
 /** Publish Google's aligned PNG stack to the same editable canvas as existing split-image results. */
 export async function publishNanoBanana3Layers(input: {
@@ -28,7 +29,10 @@ export async function publishNanoBanana3Layers(input: {
   const storage = admin.storage.from('images');
   const save = async (name: string, bytes: Buffer, contentType: string) => {
     const path = `${userId}/workspace/${folder}/${name}`;
-    const { error } = await storage.upload(path, bytes, { contentType, upsert: true });
+    const { error } = await retryIdempotentStorage(
+      () => storage.upload(path, bytes, { contentType, upsert: true }),
+      'nano-banana-layer-storage',
+    );
     if (error) throw new Error('The generated layers could not be stored.');
     return normalizeDomain(storage.getPublicUrl(path).data.publicUrl);
   };

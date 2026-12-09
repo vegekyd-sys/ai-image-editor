@@ -29,6 +29,7 @@ If a task combines timeline images, pass `reference_media_indices`. Keep timelin
 - Natural-language edits need no GUI selection. Never silently shorten an unsupported range or source. Judge completion by the actual requested change, preservation and audiovisual continuity in the delivered video, not provider completion.
 
 - To split an existing image into layers (拆图/拆层), default to `decompose_image`. When the user wants the source image split with directly editable curved, rotated, perspective, or on-object text, or wants a moved object to carry its shadow or reflection, use `generate_image` with Nano Banana 3, `outputFormat=svg`, and the source Media Index. The user can describe the edit without naming a format. Honor an explicit Seedream or bitmap request and use `editable_text` when they ask for a native field there. When Nano Banana 3 is requested for ordinary image layers, use `generate_image` with `nanoBananaTask=layers` and the source Media Index. Use the selected image element for localized lettering changes. Recover pending Seedream jobs with `get_layerize_status`; never regenerate to recover a result.
+- An image-layer request is complete once its tool publishes a movable canvas. If the tool returns a recoverable job, follow that job. If publication failed, report the actual delivery status and stop that workflow.
 
 Use the smallest capable workflow.
 
