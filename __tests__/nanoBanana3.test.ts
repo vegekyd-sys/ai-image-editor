@@ -59,5 +59,6 @@ describe('Nano Banana 3 native contracts', () => {
     expect(() => validateGeneratedSvg(shell(raster))).toThrow();
     expect(() => validateGeneratedSvg(shell('<image href="https://example.com/image.png"/>'), { embeddedRaster: true })).toThrow();
     expect(() => validateGeneratedSvg(shell('<style>.title{fill:url(https://example.com/a)}</style>'), { embeddedRaster: true })).toThrow();
+    expect(() => validateGeneratedSvg(shell(`<rect style='fill:image-set("https://example.com/a" 1x)'/>`), { embeddedRaster: true })).toThrow();
   });
 });

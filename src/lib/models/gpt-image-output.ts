@@ -4,6 +4,18 @@ import type { ImageBackground, ImageOutputFormat } from './types';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SVG_ELEMENTS = new Set('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath title desc linearGradient radialGradient stop clipPath mask pattern filter feGaussianBlur feOffset feBlend feColorMatrix feComposite feFlood feMerge feMergeNode feDropShadow'.split(' '));
+const SVG_CSS_FUNCTIONS = new Set('url rgb rgba hsl hsla lab lch oklab oklch color color-mix calc min max clamp matrix matrix3d translate translatex translatey scale scalex scaley rotate skewx skewy blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia'.split(' '));
+
+function validateSvgCss(css: string) {
+  if (/[@\\<>]|\/\*|javascript:|vbscript:|data:/i.test(css)) throw new Error('Unsupported SVG stylesheet');
+  for (const match of css.matchAll(/([\w-]+)\s*\(/g)) {
+    if (!SVG_CSS_FUNCTIONS.has(match[1].toLowerCase())) throw new Error('Unsupported SVG CSS function');
+  }
+  for (const match of css.matchAll(/url\s*\(([^)]*)\)/gi)) {
+    if (!/^\s*['"]?#[\w:.-]+['"]?\s*$/.test(match[1])) throw new Error('External SVG URL rejected');
+  }
+}
+
 /** Reject active/external SVG content, retain genuine vector paths. Render only as img, never inline HTML. */
 export function validateGeneratedSvg(buffer: Buffer, options?: { embeddedRaster?: true }): string {
   const source = buffer.toString('utf8');
@@ -23,13 +35,14 @@ export function validateGeneratedSvg(buffer: Buffer, options?: { embeddedRaster?
       // The provider can request web fonts. Keep the font family and local CSS,
       // but remove remote stylesheet imports from the downloadable document.
       const css = (node.textContent ?? '').replace(/@import\s+url\(\s*(['"]?)https:\/\/fonts\.googleapis\.com\/[^()"'<>]*\1\s*\)\s*;/gi, '');
-      if (/[@\\<>]|url\s*\(|expression\s*\(|javascript:|vbscript:|data:/i.test(css)) throw new Error('Unsupported SVG stylesheet');
+      validateSvgCss(css);
       if (Array.from(node.childNodes).some(child => child.nodeType !== 3 && child.nodeType !== 4)) throw new Error('Invalid SVG stylesheet');
       node.textContent = css;
     }
     for (const attr of Array.from(node.attributes)) {
       const name = (attr.localName ?? attr.name).toLowerCase();
       const value = attr.value;
+      if (options?.embeddedRaster && name === 'style') validateSvgCss(value);
       if (raster && name === 'href' && (!attr.namespaceURI || attr.namespaceURI === 'http://www.w3.org/1999/xlink')) {
         if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new Error('Expected embedded raster SVG layer');
         continue;
