@@ -154,6 +154,10 @@ export default function DesignOverlay({
         else link.removeAttribute('transform');
       }
     }
+    for (const link of containerEl?.querySelectorAll<SVGElement>(`[data-makaron-svg-text-peer="${CSS.escape(id)}"]`) ?? []) {
+      if (position) link.style.translate = `${position.x}px ${position.y}px`;
+      if (scale) link.style.scale = `${scale.w} ${scale.h}`;
+    }
     for (const [key, value] of Object.entries(peerChanges(id, position, scale))) {
       const peer = rectsRef.current.find(r => r.id === key.slice(key.indexOf('_', 1) + 1))?.domEl;
       if (!peer) continue;

@@ -251,6 +251,9 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
     }
   }
   if (!editables.length) throw new Error('The SVG contains no editable layers.');
+  const referencedTextFields = new Set(Array.from(textSourceByUse.values()).flatMap(source =>
+    (source.localName === 'text' ? [source] : Array.from(source.getElementsByTagName('text')))
+      .map(node => textBindings.get(node)?.field.id)));
 
   const declaredLayerIds = editables.map(field => field.id);
   values._layerState = { order: declaredLayerIds, deleted: [] };
@@ -313,8 +316,19 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
     const body = leaf ? `{props.${leaf.field.id}}` : Array.from(node.childNodes).map(child =>
       child.nodeType === 1 ? draw(child as XmlElement, childOptions)
         : (child.nodeType === 3 || child.nodeType === 4) && child.textContent?.trim() ? `{${jsxString(child.textContent)}}` : '').join('');
-    return editableTransform(node, marker, innerMarker =>
-      `<${node.localName}${attrCode(node, options.clone || options.linkedSource, innerMarker)}>${body}</${node.localName}>`);
+    const fieldId = text?.field.id;
+    const drawnNode = (innerMarker?: string) =>
+      `<${node.localName}${attrCode(node, options.clone || options.linkedSource, innerMarker)}>${body}</${node.localName}>`;
+    if (fieldId && referencedTextFields.has(fieldId)) {
+      const id = jsxString(fieldId);
+      const originalId = inDefs && node.getAttribute('id');
+      const wrapper = inDefs
+        ? `${originalId ? `id={prefix + ${jsxString(originalId)}} ` : ''}data-makaron-svg-text-peer=${id} style={textPose(${id})}`
+        : `data-editable=${id} style={textTransformOrigin}`;
+      const content = originalId ? `<${node.localName}${attrCode(node, true)}>${body}</${node.localName}>` : drawnNode();
+      return `<>{!deleted.has(${id}) && <g ${wrapper}>${content}</g>}</>`;
+    }
+    return editableTransform(node, marker, drawnNode);
   }
   const definitions = elements(root).filter(node => node.localName === 'defs').map(node => draw(node)).join('');
   const renderLayers = layers.map(({ node, field, linked }) => {
@@ -328,11 +342,17 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
 import React from 'react';
 import {AbsoluteFill} from 'remotion';
 const layerTransform = ${svgLayerTransform.toString()};
+const textTransformOrigin = {transformBox:"fill-box",transformOrigin:"center"};
 const rasters = ${JSON.stringify(rasterSources)};
 export default function Composition(props) {
   const prefix = 'mkr-svg-' + React.useId().replace(/[^a-zA-Z0-9_-]/g,'_') + '-';
   const refs = value => value.replace(/url\\(#([\\w:.-]+)\\)/g, (_, id) => 'url(#' + prefix + id + ')');
   const pose = (id, origin) => layerTransform(origin, props['_pos_' + id], props['_scale_' + id]);
+  const textPose = id => {
+    const position = props['_pos_' + id];
+    const scale = props['_scale_' + id];
+    return {...textTransformOrigin, translate:position ? position.x + 'px ' + position.y + 'px' : undefined, scale:scale ? scale.w + ' ' + scale.h : undefined};
+  };
   const deleted = new Set(props._layerState?.deleted || []);
   const layerOrder = props._layerState?.order || [];
   const layers = [${renderLayers.join(',\n')}];

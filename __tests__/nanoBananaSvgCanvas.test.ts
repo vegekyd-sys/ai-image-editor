@@ -62,13 +62,23 @@ describe('Nano Banana SVG canvas', () => {
       </g>`));
     const field = design.editables?.find(item => item.type === 'text');
     expect(field?.label).toBe('12');
-    const html = renderScene(design, { ...design.props, [field!.id]: '18' });
+    const html = renderScene(design, {
+      ...design.props,
+      [field!.id]: '18',
+      [`_pos_${field!.id}`]: { x: 12, y: -5 },
+      [`_scale_${field!.id}`]: { w: 1.2, h: 0.8 },
+    });
     expect(html.match(/>18<\/text>/g)).toHaveLength(2);
     expect(html.match(/data-editable="svg_2"/g)).toHaveLength(1);
     expect(html).toMatch(/<g data-editable="svg_2"[^>]*><text x="20" y="30" transform="skewY\(8\)">18<\/text><\/g>/);
+    expect(html).toMatch(/data-makaron-svg-text-peer="svg_2"[^>]*translate:12px -5px;scale:1.2 0.8/);
     expect(html).toContain('lighting-color="#fbc"');
     expect(html).toContain('azimuth="30"');
     expect(html).toMatch(/<use[^>]+href="#mkr-svg-[\w-]+-lettering"[^>]*>/);
+    expect(renderScene(design, {
+      ...design.props,
+      _layerState: { deleted: [field!.id] },
+    })).not.toContain('>12</text>');
   });
 
   it('renders the same persisted pose and text for the subject and linked effects', async () => {
