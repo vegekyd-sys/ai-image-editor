@@ -18,7 +18,7 @@ import {
   closestEditableRuntimeElement,
   readEditableRuntimeId,
 } from '@/lib/editor/scene-registry';
-import { editableMediaImage, warmEditableAlpha, warmEditableSvgRasters, pickPaintedEditable, isPaintedEditableHit, pendingEditableAlphaAtPoint } from '@/lib/editor/editable-image-alpha';
+import { editableMediaImage, editablePaintedBox, warmEditableAlpha, warmEditableSvgRasters, pickPaintedEditable, isPaintedEditableHit, pendingEditableAlphaAtPoint, type EditablePaintedBox } from '@/lib/editor/editable-image-alpha';
 import { editableDisplayLabel, editableLabelPosition } from '@/lib/editor/editable-label';
 import { useLocale } from '@/lib/i18n';
 import EditableSelectionTint from './EditableSelectionTint';
@@ -54,6 +54,7 @@ interface MeasuredRect {
   width: number;
   height: number;
   domEl: HTMLElement;
+  painted?: EditablePaintedBox;
 }
 
 function disableNativeMediaDrag(element: Element) {
@@ -126,6 +127,7 @@ export default function DesignOverlay({
 
   const isDraggingRef = useRef(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [paintedScale, setPaintedScale] = useState(1);
   const hovered = useEditableHover({ containerEl, interactionEl, rects, disabled: isDragging, allowCanvasCoverSelection });
   const hoverType = editables.find(field => field.id === hovered?.id)?.type;
   const showHover = hovered && hovered.id !== selectedFieldId && !isDragging;
@@ -136,6 +138,17 @@ export default function DesignOverlay({
     return () => element.removeAttribute('data-editable-hover-outline');
   }, [showHover, hovered, hoverType]);
   const isMeasuringRef = useRef(false);
+  const measureRef = useRef<() => void>(() => {});
+  const pendingMasks = useRef(new WeakSet<Promise<void>>());
+  const measureAfterDecode = useCallback((decoding: Promise<void>) => {
+    if (pendingMasks.current.has(decoding)) return;
+    pendingMasks.current.add(decoding);
+    void decoding.then(() => {
+      if (!overlayRef.current) return;
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => measureRef.current());
+    });
+  }, []);
 
   const peerChanges = useCallback((id: string, position?: {x: number; y: number}, scale?: {w: number; h: number}) =>
     printedLayout?.owners.size ? packagePeerTransforms(printedLayout, props, id, position, scale) : {}, [printedLayout, props]);
@@ -211,7 +224,8 @@ export default function DesignOverlay({
       if (htmlEl instanceof HTMLElement && getComputedStyle(htmlEl).display === 'inline') {
         htmlEl.style.display = 'inline-block';
       }
-      const elRect = el.getBoundingClientRect();
+      const painted = instance.type === 'image' ? editablePaintedBox(el, measureAfterDecode) : undefined;
+      const elRect = painted?.rect ?? el.getBoundingClientRect();
       if (!isEditableRectMeasurable(elRect)) return;
       htmlEl.toggleAttribute(
         'data-editable-canvas-cover',
@@ -222,7 +236,7 @@ export default function DesignOverlay({
       const rectTop = Math.round(elRect.top - baseRect.top);
       const rectWidth = Math.round(elRect.width);
       const rectHeight = Math.round(elRect.height);
-      newRects.push({ id, left: rectLeft, top: rectTop, width: rectWidth, height: rectHeight, domEl: el });
+      newRects.push({ id, left: rectLeft, top: rectTop, width: rectWidth, height: rectHeight, domEl: el, painted });
       if (!filterVisibleFields || (
         elRect.right > viewportRect.left + 1 &&
         elRect.left < viewportRect.right - 1 &&
@@ -235,7 +249,8 @@ export default function DesignOverlay({
     const previous = rectsRef.current;
     if (previous.length !== newRects.length || newRects.some((r, i) => {
       const p = previous[i];
-      return p.domEl !== r.domEl || p.id !== r.id || p.left !== r.left || p.top !== r.top || p.width !== r.width || p.height !== r.height;
+      return p.domEl !== r.domEl || p.id !== r.id || p.left !== r.left || p.top !== r.top
+        || p.width !== r.width || p.height !== r.height || Boolean(p.painted) !== Boolean(r.painted);
     })) {
       rectsRef.current = newRects;
       setRects(newRects);
@@ -243,7 +258,8 @@ export default function DesignOverlay({
     onRenderedOrderChangeRef.current?.(activeInstances.map(instance => instance.id));
     onVisibleFieldsChangeRef.current?.(visibleIds);
     isMeasuringRef.current = false;
-  }, [containerEl, editables, filterVisibleFields, props]);
+  }, [containerEl, editables, filterVisibleFields, measureAfterDecode, props]);
+  measureRef.current = measure;
 
   // Mark selected element (CSS hides hover outline when Moveable frame shows)
   const selectedElement = rects.find(r => r.id === selectedFieldId)?.domEl;
@@ -325,6 +341,7 @@ export default function DesignOverlay({
     update: DesignOverlayProps['onUpdateProp'];
     anchor?: { x: number; y: number; fx: number; fy: number };
     basis?: { a: number; b: number; c: number; d: number };
+    visibleDiagonal?: { x: number; y: number; startX: number; startY: number };
   };
   const moveableGestureRef = useRef<MoveableGesture | null>(null);
   const finishMoveableGesture = useCallback((commit = true) => {
@@ -333,7 +350,7 @@ export default function DesignOverlay({
     moveableGestureRef.current = null;
     moveableRef.current?.stopDrag();
     if (interactionEl) delete interactionEl.dataset.editableGesture;
-    isDraggingRef.current = false; setIsDragging(false);
+    isDraggingRef.current = false; setIsDragging(false); setPaintedScale(1);
     if (commit && gesture.moved && gesture.target.isConnected) {
       if (gesture.kind === 'scale') gesture.update(`_scale_${gesture.fieldId}`, gesture.scale,
         { [`_pos_${gesture.fieldId}`]: gesture.position });
@@ -415,7 +432,10 @@ export default function DesignOverlay({
       if (overlayRef.current) id = pickEditable(e.clientX, e.clientY);
       // A fully transparent image is not a hit, even when native hit testing
       // reports its rectangular DOM box as the event target.
-      id ??= directTarget && !editableMediaImage(directTarget) ? readEditableRuntimeId(directTarget) : null;
+      if (!id && directTarget && !editableMediaImage(directTarget)) {
+        const directId = readEditableRuntimeId(directTarget);
+        if (!rectsRef.current.find(rect => rect.id === directId)?.painted) id = directId;
+      }
       if (id && !editables.some(f => f.id === id)) id = null;
       const hitRect = id ? rectsRef.current.find(rect => rect.id === id) : null;
       const hitTarget = hitRect?.domEl ?? directTarget;
@@ -807,6 +827,11 @@ export default function DesignOverlay({
   }, [containerEl, interactionEl, props, onUpdateProp, previewPeers]);
 
   const selectedRect = rects.find(r => r.id === selectedFieldId && r.domEl.isConnected);
+  const inset = selectedRect?.painted?.padding;
+  const padding = inset && {
+    left: inset.left * paintedScale, top: inset.top * paintedScale,
+    right: inset.right * paintedScale, bottom: inset.bottom * paintedScale,
+  };
 
   // Position and scale are individual CSS properties. Undo can change both
   // without resizing the element's layout box or replacing the target node.
@@ -867,7 +892,7 @@ export default function DesignOverlay({
             throttleScale={0}
             hideDefaultLines={false}
             edge={false}
-            padding={{ left: 0, top: 0, right: 0, bottom: 0 }}
+            padding={padding}
             /* ── Snap & Guidelines ── */
             snappable={true}
             snapThreshold={8}
@@ -940,20 +965,33 @@ export default function DesignOverlay({
               const control = overlayRef.current?.querySelector(`.moveable-${opposite}`)?.getBoundingClientRect();
               const x = control ? control.left + control.width / 2 : direction[0] > 0 ? rect.left : rect.right;
               const y = control ? control.top + control.height / 2 : direction[1] > 0 ? rect.top : rect.bottom;
+              const startX = event.clientX, startY = event.clientY;
+              const visibleDiagonal = selectedRect.painted && control && Number.isFinite(startX) && Number.isFinite(startY)
+                ? { x: startX - x, y: startY - y, startX, startY } : undefined;
               moveableGestureRef.current = { kind: 'scale', fieldId: selectedFieldId, target,
                 basePosition, baseScale, position: basePosition, scale: baseScale, originalTranslate,
                 originalScale: target.style.scale, moved: false, update: onUpdateProp,
                 anchor: { x, y, fx: (x - rect.left) / Math.max(1, rect.width), fy: (y - rect.top) / Math.max(1, rect.height) },
+                visibleDiagonal,
                 basis: { a: xRect.left - rect.left, b: xRect.top - rect.top, c: yRect.left - rect.left, d: yRect.top - rect.top } };
               isDraggingRef.current = true; setIsDragging(true);
               if (interactionEl) interactionEl.dataset.editableGesture = 'scale';
               event.set([1, 1]);
             }}
-            onScale={({ target, scale: scaleVec }) => {
+            onScale={({ target, scale: scaleVec, clientX, clientY }) => {
               const gesture = moveableGestureRef.current;
               if (!gesture || gesture.kind !== 'scale' || target !== gesture.target) return;
               const clamp = (value: number) => +Math.max(0.01, Math.min(20, Number.isFinite(value) ? value : 1)).toFixed(4);
-              gesture.scale = { w: clamp(gesture.baseScale.w * scaleVec[0]), h: clamp(gesture.baseScale.h * scaleVec[1]) };
+              const diagonal = gesture.visibleDiagonal;
+              const lengthSquared = diagonal ? diagonal.x ** 2 + diagonal.y ** 2 : 0;
+              // Moveable computes scale against the underlying layout box. A
+              // tight handle must follow the pointer at the visible object's size.
+              const factor = diagonal && lengthSquared > 1 && Number.isFinite(clientX) && Number.isFinite(clientY)
+                ? 1 + ((clientX - diagonal.startX) * diagonal.x + (clientY - diagonal.startY) * diagonal.y) / lengthSquared
+                : null;
+              gesture.scale = { w: clamp(gesture.baseScale.w * (factor ?? scaleVec[0])),
+                h: clamp(gesture.baseScale.h * (factor ?? scaleVec[1])) };
+              if (factor !== null) setPaintedScale(gesture.scale.w / gesture.baseScale.w);
               target.style.scale = `${gesture.scale.w} ${gesture.scale.h}`;
               target.style.translate = `${gesture.basePosition.x}px ${gesture.basePosition.y}px`;
               const rect = target.getBoundingClientRect(), anchor = gesture.anchor!, basis = gesture.basis!;

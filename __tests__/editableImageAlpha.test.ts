@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isPaintedEditableHit, pendingEditableAlphaAtPoint, pickPaintedEditable, warmEditableSvgRasters } from '@/lib/editor/editable-image-alpha';
+import { editablePaintedBox, isPaintedEditableHit, pendingEditableAlphaAtPoint, pickPaintedEditable, warmEditableSvgRasters } from '@/lib/editor/editable-image-alpha';
 
 let sourceId = 0;
 const pixels = new WeakMap<HTMLImageElement, number[]>();
@@ -45,6 +45,16 @@ describe('painted editable hit testing', () => {
     await pendingEditableAlphaAtPoint(rects, 25, 25);
     expect(pickPaintedEditable(rects, 25, 25)).toBe('baby');
     expect(pickPaintedEditable(rects, 75, 25)).toBe('brother');
+  });
+
+  it('places handles around the visible pixels of an existing padded layer', async () => {
+    const node = image('padded', [0, 255]);
+    const pending: Promise<void>[] = [];
+    expect(editablePaintedBox(node, promise => pending.push(promise))).toBeUndefined();
+    await Promise.all(pending);
+    const geometry = editablePaintedBox(node, () => {});
+    expect(geometry?.rect).toEqual({ left: 50, right: 100, top: 0, bottom: 50, width: 50, height: 50 });
+    expect(geometry?.padding).toEqual({ left: -50, right: 0, top: 0, bottom: 0 });
   });
 
   it('uses the visible SVG subject to pick its handle ahead of the background', () => {
@@ -93,7 +103,14 @@ describe('painted editable hit testing', () => {
       transform: { value: { baseVal: { numberOfItems: 0 } } },
       preserveAspectRatio: { value: { baseVal: { align: 1 } } },
     });
-    const transform = { translate: () => transform, inverse: () => transform };
+    const transform = {
+      a: 1, b: 0, c: 0, d: 1, e: 0, f: 0,
+      translate: () => transform, inverse: () => transform, multiply: () => transform,
+    };
+    Object.defineProperties(front, {
+      getBBox: { value: () => ({ x: 0, y: 0, width: 100, height: 50 }) },
+      getScreenCTM: { value: () => transform },
+    });
     Object.defineProperties(reference, {
       x: { value: length(0) }, y: { value: length(0) },
       getScreenCTM: { value: () => transform },
@@ -108,6 +125,9 @@ describe('painted editable hit testing', () => {
     await Promise.resolve();
     expect(pickPaintedEditable(rects, 25, 25)).toBe('rear');
     expect(pickPaintedEditable(rects, 75, 25)).toBe('front');
+    expect(editablePaintedBox(front, () => {})?.padding).toEqual({ left: -50, right: 0, top: 0, bottom: 0 });
+    expect(isPaintedEditableHit(front, 25, 25)).toBe(false);
+    expect(isPaintedEditableHit(front, 75, 25)).toBe(true);
   });
 
   it('does not restore a rectangular hit when every layer is transparent', async () => {
