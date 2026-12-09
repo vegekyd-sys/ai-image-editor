@@ -209,7 +209,14 @@ export const nanoBanana3Backend: ModelBackend = {
         body: JSON.stringify(body), redirect: 'error', signal,
       });
       if (!response.ok) {
-        await response.body?.cancel();
+        if (response.status === 400) {
+          const diagnostic = await response.json().catch(() => undefined) as { error?: { message?: unknown } } | undefined;
+          if (diagnostic?.error?.message === 'User location is not supported for the API use.') {
+            throw new NanoBanana3RequestError('Google Gemini API does not support the server’s network location (HTTP 400).', taskId);
+          }
+        } else {
+          await response.body?.cancel();
+        }
         throw new NanoBanana3RequestError(`Google returned HTTP ${response.status}.`, taskId);
       }
       const data = await response.json() as {

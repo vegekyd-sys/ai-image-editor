@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import { planImageGeneration } from '@/lib/image-model-capabilities';
-import { buildNanoBanana3Request, nanoBanana3Usage } from '@/lib/models/nano-banana-3';
+import { buildNanoBanana3Request, nanoBanana3Backend, nanoBanana3Usage } from '@/lib/models/nano-banana-3';
 import { validateGeneratedSvg } from '@/lib/models/gpt-image-output';
 
 const prompt = 'Edit the lettering.';
@@ -27,6 +27,22 @@ describe('Nano Banana 3 native contracts', () => {
     expect(upscale.generation_config.image_config?.task).toBe('upscale');
     expect(upscale.input.map(part => part.type)).toEqual(['image']);
     expect(upscale.response_format.image_size).toBe('2K');
+  });
+
+  it('reports the server-region rejection and submits the SVG request only once', async () => {
+    const provider = vi.fn().mockResolvedValue(Response.json({
+      error: { code: 'invalid_request', message: 'User location is not supported for the API use.' },
+    }, { status: 400 }));
+    vi.stubEnv('GOOGLE_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', provider);
+    try {
+      await expect(nanoBanana3Backend.generate({ prompt, outputFormat: 'svg' }))
+        .rejects.toThrow('does not support the server’s network location');
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('pairs a real binary mask with the base and rejects colored masks before submission', async () => {
