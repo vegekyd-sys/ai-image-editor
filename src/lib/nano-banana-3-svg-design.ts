@@ -9,7 +9,7 @@ import { svgLayerTransform } from './editor/svg-layer-transform';
 export const MAX_EDITABLE_SVG_BYTES = 25 * 1024 * 1024;
 const MAX_CANVAS_CODE_BYTES = 3 * 1024 * 1024 + 64 * 1024;
 const TAGS_WITHOUT_LAYER = new Set(['defs', 'style', 'title', 'desc']);
-const SVG_NAMES = new Set(('id class viewBox x y x1 x2 y1 y2 width height rx ry r cx cy d points transform fill fill-opacity fill-rule stroke stroke-opacity stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset stroke-miterlimit opacity vector-effect preserveAspectRatio href role aria-label aria-hidden clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits filter filterUnits primitiveUnits gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity fx fy fr patternUnits patternContentUnits patternTransform font-family font-size font-style font-weight font-variant letter-spacing text-anchor dominant-baseline alignment-baseline baseline-shift textLength lengthAdjust startOffset method spacing text-rendering shape-rendering dx dy rotate xml:space display visibility pointer-events color in in2 result operator radius stdDeviation values type mode k1 k2 k3 k4 flood-color flood-opacity color-interpolation-filters').split(' '));
+const SVG_NAMES = new Set(('id class viewBox x y x1 x2 y1 y2 width height rx ry r cx cy d points transform fill fill-opacity fill-rule stroke stroke-opacity stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset stroke-miterlimit opacity vector-effect preserveAspectRatio href role aria-label aria-hidden clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits filter filterUnits primitiveUnits gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity fx fy fr patternUnits patternContentUnits patternTransform font-family font-size font-style font-weight font-variant letter-spacing text-anchor dominant-baseline alignment-baseline baseline-shift textLength lengthAdjust startOffset method spacing text-rendering shape-rendering dx dy rotate xml:space display visibility pointer-events color in in2 result operator radius stdDeviation values type mode k1 k2 k3 k4 flood-color flood-opacity color-interpolation-filters lighting-color surfaceScale specularConstant specularExponent diffuseConstant azimuth elevation paint-order slope intercept amplitude exponent tableValues scale xChannelSelector yChannelSelector').split(' '));
 const SVG_STYLE_NAMES = new Set(('font-family font-size font-style font-weight font-variant letter-spacing text-rendering text-anchor dominant-baseline alignment-baseline fill stroke stroke-width stroke-opacity stroke-linejoin stroke-linecap fill-opacity fill-rule opacity mix-blend-mode paint-order pointer-events color clip-path mask filter display visibility stop-opacity stop-color').split(' '));
 
 function elements(parent: XmlElement) {
@@ -182,6 +182,39 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
     return field;
   }
 
+  // The provider often draws lettering via <use>, reusing the same
+  // definition for shadows and highlights. Keep those references intact,
+  // and render the front copy inline so its text can receive a canvas click.
+  const primaryUseByTextSource = new Map<XmlElement, XmlElement>();
+  const insideDefinitions = (node: XmlElement) => {
+    for (let parent = node.parentNode; parent; parent = parent.parentNode) {
+      if (parent.nodeName === 'defs') return true;
+    }
+    return false;
+  };
+  for (const use of uses) {
+    if (byUse.has(use) || insideDefinitions(use) || use.hasAttribute('x') || use.hasAttribute('y')
+      || use.getAttribute('pointer-events') === 'none') continue;
+    const target = ids.get(fragment(use) ?? '');
+    if (!target || !insideDefinitions(target) || bySource.has(target)) continue;
+    if (target.localName === 'text' || target.getElementsByTagName('text').length) {
+      primaryUseByTextSource.set(target, use);
+    }
+  }
+  const textSourceByUse = new Map(Array.from(primaryUseByTextSource, ([target, use]) => [use, target]));
+  const includeTextSources = (node: XmlElement) => {
+    const referenced = node.localName === 'use' ? [node] : Array.from(node.getElementsByTagName('use'));
+    for (const use of referenced) {
+      const source = textSourceByUse.get(use);
+      if (!source) continue;
+      const texts = source.localName === 'text' ? [source] : Array.from(source.getElementsByTagName('text'));
+      for (const text of texts) {
+        const field = registerText(text);
+        if (field && !editables.includes(field)) editables.push(field);
+      }
+    }
+  };
+
   const layers: Layer[] = [];
   const groupRows = new Map<XmlElement, XmlElement>();
   for (const node of visual) {
@@ -209,6 +242,7 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
     const field = node.localName === 'text' ? registerText(node) : newField('image', labelFor(node, 'Layer'));
     if (field) editables.push(field);
     layers.push({ node, field });
+    includeTextSources(node);
     if (node.localName !== 'text') {
       for (const text of Array.from(node.getElementsByTagName('text'))) {
         const textField = registerText(text);
@@ -224,14 +258,14 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
   const localRef = (value: string) => value
     .replace(/url\(\s*['"]?#([\w:.-]+)['"]?\s*\)/g, (_match, id: string) => `url(#${id})`);
   const rasterIndexes = new Map<string, number>();
-  function attrCode(node: XmlElement, omitId = false, marker?: string, canvasRoot = false) {
+  function attrCode(node: XmlElement, omitId = false, marker?: string, canvasRoot = false, useWrapper = false) {
     const output: string[] = [];
     const classes = node.getAttribute('class')?.trim().split(/\s+/) ?? [];
     const style: Record<string, string> = Object.assign({}, ...classes.map(name => styles.get(name) ?? {}), cssDeclarations(node.getAttribute('style') ?? ''));
     for (const attr of Array.from(node.attributes)) {
       const name = attr.name === 'xlink:href' ? 'href' : attr.name;
       if (name === 'class' || (name === 'id' && omitId) || !SVG_NAMES.has(name)
-        || (canvasRoot && (name === 'width' || name === 'height'))) continue;
+        || (canvasRoot && (name === 'width' || name === 'height')) || (useWrapper && name === 'href')) continue;
       const prop = name === 'xml:space' ? 'xmlSpace' : name.startsWith('aria-') ? name : camel(name);
       const value = attr.value;
       if (name === 'id') output.push(`id={prefix + ${jsxString(value)}}`);
@@ -250,6 +284,12 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
     if (marker) output.push(`data-editable=${jsxString(marker)}`);
     return output.length ? ` ${output.join(' ')}` : '';
   }
+  function editableTransform(node: XmlElement, marker: string | undefined, drawNode: (innerMarker?: string) => string) {
+    if (!marker || !node.hasAttribute('transform')) return drawNode(marker);
+    // Center interactive scaling on the wrapper, preserving the SVG's
+    // original coordinate origin for its authored skew, rotation or scale.
+    return `<g data-editable=${jsxString(marker)} style={{transformBox:"fill-box",transformOrigin:"center"}}>${drawNode()}</g>`;
+  }
   function draw(node: XmlElement, options: { marker?: string; inDefs?: boolean; clone?: boolean; linkedSource?: boolean } = {}): string {
     if (['style', 'title', 'desc'].includes(node.localName!)) return '';
     const source = !options.linkedSource && bySource.get(node);
@@ -262,6 +302,9 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
     }
     const use = byUse.get(node);
     if (use) return draw(use.source, { clone: true });
+    const textSource = !options.inDefs && textSourceByUse.get(node);
+    if (textSource) return editableTransform(node, options.marker, marker =>
+      `<g${attrCode(node, options.clone, marker, false, true)}>${draw(textSource, { clone: true })}</g>`);
     const text = textBindings.get(node);
     const leaf = textLeafBindings.get(node);
     const marker = options.inDefs ? undefined : options.marker ?? text?.field.id;
@@ -270,7 +313,8 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
     const body = leaf ? `{props.${leaf.field.id}}` : Array.from(node.childNodes).map(child =>
       child.nodeType === 1 ? draw(child as XmlElement, childOptions)
         : (child.nodeType === 3 || child.nodeType === 4) && child.textContent?.trim() ? `{${jsxString(child.textContent)}}` : '').join('');
-    return `<${node.localName}${attrCode(node, options.clone || options.linkedSource, marker)}>${body}</${node.localName}>`;
+    return editableTransform(node, marker, innerMarker =>
+      `<${node.localName}${attrCode(node, options.clone || options.linkedSource, innerMarker)}>${body}</${node.localName}>`);
   }
   const definitions = elements(root).filter(node => node.localName === 'defs').map(node => draw(node)).join('');
   const renderLayers = layers.map(({ node, field, linked }) => {

@@ -63,6 +63,22 @@ describe('painted editable hit testing', () => {
     expect(pickPaintedEditable(rects, 25, 25)).toBe('label');
   });
 
+  it('picks an SVG text glyph through the bounds of a full-canvas raster reference', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.innerHTML = '<defs><g id="art"><image/></g></defs><g data-editable="text"><text>Lobby</text></g><g data-editable="art" data-editable-canvas-cover><use href="#art"/></g>';
+    document.body.append(svg);
+    const [label, art] = svg.querySelectorAll<HTMLElement>('[data-editable]');
+    const reference = art.querySelector('use')!;
+    const glyph = label.querySelector('text')!;
+    const bounds = { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 50, width: 100, height: 50, toJSON() {} };
+    for (const node of [label, art]) node.getBoundingClientRect = () => bounds;
+    const rects = [{ id: 'text', domEl: label }, { id: 'art', domEl: art }];
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [reference, glyph] });
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('text');
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [reference] });
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('art');
+  });
+
   it('does not restore a rectangular hit when every layer is transparent', async () => {
     const node = image('clear', [0, 0]);
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [node] });

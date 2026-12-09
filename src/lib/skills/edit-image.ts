@@ -96,7 +96,7 @@ export async function editImage(
     const adjustments = [...new Set([...plan.adjustments, ...(result.adjustments ?? [])])];
     if (adjustments.length) message += ` ${adjustments.join(' ')}`;
     if (result.fallbackUsed) message += ` Generated with ${result.model} after a completed provider refusal; do not repeat the generation.`;
-    return { success: true, message, image: result.image, images: result.images, taskId: result.taskId, usedModel: result.model, provider: result.provider, contentBlocked: result.contentBlocked, usage: result.usage, recovery: result.recovery };
+    return { success: true, message, image: result.image, images: result.images, svgPreview: result.svgPreview, taskId: result.taskId, usedModel: result.model, provider: result.provider, contentBlocked: result.contentBlocked, usage: result.usage, recovery: result.recovery };
   } catch (error) {
     if (error instanceof NanoBanana3RequestError) return { success: false, taskId: error.taskId, message: error.message };
     if (error instanceof Flux31ImageError || error instanceof KlingImage4RequestError || error instanceof MidjourneyRequestError || error instanceof Seedream55RequestError) return { success: false, taskId: error.taskId, message: `${error.message}${error.taskId ? ` Task: ${error.taskId}. Query this accepted task; do not submit again.` : ''}` };

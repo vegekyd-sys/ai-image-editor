@@ -5,10 +5,18 @@ import { SVG_CANVAS_DESCRIPTION, SVG_CANVAS_ORIGINAL_PROP } from './editor/svg-c
 import { publishDesignSnapshot } from './publish-design';
 import { uploadImage } from './supabase/storage';
 
-export async function prepareNanoBananaSvg(bytes: Buffer) {
+export async function prepareNanoBananaSvg(bytes: Buffer, preview?: Buffer) {
   const { original, design } = await buildNanoBananaSvgDesign(bytes);
-  const poster = await sharp(original, { limitInputPixels: 4_300_000 }).flatten({ background: '#fff' })
-    .jpeg({ quality: 92 }).toBuffer();
+  const renderPoster = (input: sharp.Sharp) => input.flatten({ background: '#fff' }).jpeg({ quality: 92 }).toBuffer();
+  let poster: Buffer | undefined;
+  if (preview) {
+    const input = sharp(preview, { limitInputPixels: 4_300_000 });
+    const meta = await input.metadata().catch(() => null);
+    if (meta?.format === 'png' && meta.width === design.width && meta.height === design.height) {
+      poster = await renderPoster(input).catch(() => undefined);
+    }
+  }
+  poster ??= await renderPoster(sharp(original, { limitInputPixels: 4_300_000 }));
   return { original, design, poster };
 }
 

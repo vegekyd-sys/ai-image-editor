@@ -86,6 +86,9 @@ describe('Nano Banana 3 native contracts', () => {
     expect(safe).not.toContain('@import');
     expect(() => validateGeneratedSvg(shell(raster))).toThrow();
     expect(() => validateGeneratedSvg(shell('<image href="https://example.com/image.png"/>'), { embeddedRaster: true })).toThrow();
+    const clothFilter = '<filter><feImage href="data:image/png;base64,AAAB" result="cloth"/><feDisplacementMap in2="cloth" scale="34"/></filter>';
+    expect(validateGeneratedSvg(shell(clothFilter), { embeddedRaster: true })).toContain('feDisplacementMap');
+    expect(() => validateGeneratedSvg(shell(clothFilter.replace('data:image/png;base64,AAAB', 'https://example.com/cloth.png')), { embeddedRaster: true })).toThrow();
     expect(() => validateGeneratedSvg(shell('<style>.title{fill:url(https://example.com/a)}</style>'), { embeddedRaster: true })).toThrow();
     expect(() => validateGeneratedSvg(shell(`<rect style='fill:image-set("https://example.com/a" 1x)'/>`), { embeddedRaster: true })).toThrow();
   });

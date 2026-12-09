@@ -4,6 +4,10 @@ import type { ImageBackground, ImageOutputFormat } from './types';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SVG_ELEMENTS = new Set('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath title desc linearGradient radialGradient stop clipPath mask pattern filter feGaussianBlur feOffset feBlend feColorMatrix feComposite feFlood feMerge feMergeNode feDropShadow'.split(' '));
+const EMBEDDED_SVG_FILTERS = new Set([
+  'feMorphology', 'feSpecularLighting', 'feDiffuseLighting', 'feDistantLight',
+  'feComponentTransfer', 'feFuncR', 'feFuncG', 'feFuncB', 'feFuncA', 'feDisplacementMap',
+]);
 const SVG_CSS_FUNCTIONS = new Set('url rgb rgba hsl hsla lab lch oklab oklch color color-mix calc min max clamp matrix matrix3d translate translatex translatey scale scalex scaley rotate skewx skewy blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia'.split(' '));
 
 function validateSvgCss(css: string) {
@@ -26,8 +30,8 @@ export function validateGeneratedSvg(buffer: Buffer, options?: { embeddedRaster?
   const nodes = root.getElementsByTagName('*');
   if (nodes.length > 50000) throw new Error('SVG element limit exceeded');
   for (const node of [root, ...Array.from(nodes)]) {
-    const localFilter = options?.embeddedRaster && node.localName === 'feMorphology';
-    const raster = options?.embeddedRaster && node.localName === 'image';
+    const localFilter = options?.embeddedRaster && EMBEDDED_SVG_FILTERS.has(node.localName ?? '');
+    const raster = options?.embeddedRaster && (node.localName === 'image' || node.localName === 'feImage');
     const stylesheet = options?.embeddedRaster && node.localName === 'style';
     if (node.namespaceURI !== SVG_NS || (!raster && !stylesheet && !localFilter && !SVG_ELEMENTS.has(node.localName ?? ''))) {
       throw new Error('Unsupported SVG element');

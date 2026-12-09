@@ -1746,7 +1746,7 @@ function createGenerateImageTool(
           try {
             const { prepareNanoBananaSvg, publishNanoBananaSvg } = await import('./publish-nano-banana-3-svg');
             const raw = Buffer.from(skillResult.image.slice('data:image/svg+xml;base64,'.length), 'base64');
-            const prepared = await prepareNanoBananaSvg(raw);
+            const prepared = await prepareNanoBananaSvg(raw, skillResult.svgPreview);
             const published = await publishNanoBananaSvg({ supabase: ctx.supabase, userId: ctx.userId,
               projectId: ctx.projectId, snapshotId: skillResult.taskId, originalUrl: batchImages[0], prepared });
             stagePublishedLayerDesign(ctx, published);

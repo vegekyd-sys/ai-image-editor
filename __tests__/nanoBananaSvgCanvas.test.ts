@@ -48,6 +48,29 @@ describe('Nano Banana SVG canvas', () => {
     expect(renderScene(design, { ...design.props, [title!.id]: 'New title' })).toContain('>New title</text>');
   });
 
+  it('keeps referenced lettering editable while its lighting effects use the same updated text', async () => {
+    const { design } = await buildNanoBananaSvgDesign(fixture(`
+      <defs>
+        <filter id="brass"><feSpecularLighting lighting-color="#fbc">
+          <feDistantLight azimuth="30" elevation="45"/>
+        </feSpecularLighting></filter>
+        <g id="lettering"><text x="20" y="30" transform="skewY(8)">12</text></g>
+      </defs>
+      <g id="door">
+        <use href="#lettering" opacity="0.3" pointer-events="none"/>
+        <use href="#lettering" filter="url(#brass)"/>
+      </g>`));
+    const field = design.editables?.find(item => item.type === 'text');
+    expect(field?.label).toBe('12');
+    const html = renderScene(design, { ...design.props, [field!.id]: '18' });
+    expect(html.match(/>18<\/text>/g)).toHaveLength(2);
+    expect(html.match(/data-editable="svg_2"/g)).toHaveLength(1);
+    expect(html).toMatch(/<g data-editable="svg_2"[^>]*><text x="20" y="30" transform="skewY\(8\)">18<\/text><\/g>/);
+    expect(html).toContain('lighting-color="#fbc"');
+    expect(html).toContain('azimuth="30"');
+    expect(html).toMatch(/<use[^>]+href="#mkr-svg-[\w-]+-lettering"[^>]*>/);
+  });
+
   it('renders the same persisted pose and text for the subject and linked effects', async () => {
     const { design } = await buildNanoBananaSvgDesign(fixture(`
       <defs>

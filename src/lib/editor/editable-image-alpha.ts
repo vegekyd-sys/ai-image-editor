@@ -146,8 +146,17 @@ export function pendingEditableAlphaAtPoint(rects: Array<{ domEl: HTMLElement }>
 export function pickPaintedEditable(rects: Array<{ id: string; domEl: HTMLElement }>, x: number, y: number, options?: { requireDecodedAlpha?: boolean }): string | null {
   const hits = rects.filter(({ domEl }) => { const r = domEl.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
   const paintOrder = new Map<string, number>();
-  document.elementsFromPoint(x, y).forEach((element, index) => {
+  const stack = document.elementsFromPoint(x, y);
+  const svgText = stack.find(element => element.closest('text')?.closest('[data-editable]')?.closest('svg'));
+  stack.forEach((element, index) => {
     const node = closestEditableRuntimeElement(element);
+    // A full-canvas SVG raster reference can receive hits on clear pixels.
+    // Keep the native text directly clickable where the browser hits a glyph.
+    if (svgText && element.localName === 'use' && node?.hasAttribute('data-editable-canvas-cover')) {
+      const href = element.getAttribute('href');
+      const artwork = href?.startsWith('#') && document.getElementById(href.slice(1));
+      if (artwork && (artwork.localName === 'image' || artwork.querySelector('image'))) return;
+    }
     const id = (node && readEditableRuntimeId(node))
       || element.closest('[data-makaron-svg-link]')?.getAttribute('data-makaron-svg-link');
     if (id && !paintOrder.has(id)) paintOrder.set(id, index);

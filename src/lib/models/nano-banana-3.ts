@@ -229,8 +229,11 @@ export const nanoBanana3Backend: ModelBackend = {
         if (!svg?.data || !isImageBase64(svg.data) || Buffer.byteLength(svg.data, 'base64') > MAX_SVG_BYTES) throw new NanoBanana3RequestError('Google returned no layered SVG.', taskId);
         const safe = validateGeneratedSvg(Buffer.from(svg.data, 'base64'), { embeddedRaster: true });
         const usage = nanoBanana3Usage(data.usage, taskId, /<(?:[\w.-]+:)?image[\s/>]/.test(safe) ? 'layered' : 'vector');
+        const previewData = parts.find(part => part.mime_type === 'image/png')?.data;
+        const svgPreview = previewData && isImageBase64(previewData) && Buffer.byteLength(previewData, 'base64') <= MAX_BYTES
+          ? Buffer.from(previewData, 'base64') : undefined;
         await req.nanoBanana3Journal?.save({ taskId, status: 'completed' });
-        return { image: `data:image/svg+xml;base64,${Buffer.from(safe).toString('base64')}`, provider: PROVIDER, usage, taskId };
+        return { image: `data:image/svg+xml;base64,${Buffer.from(safe).toString('base64')}`, svgPreview, provider: PROVIDER, usage, taskId };
       }
       const usage = nanoBanana3Usage(data.usage, taskId);
       if (req.nanoBananaTask === 'layers') {

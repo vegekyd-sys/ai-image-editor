@@ -75,6 +75,7 @@ export interface TokenUsage {
 export interface GenerateImageResult {
   image: string | null;
   images?: string[];          // complete batch, includes image at index 0
+  svgPreview?: Buffer;        // flattened provider preview for the SVG canvas poster
   taskId?: string;
   model: ModelId;           // model that actually produced the image
   fallbackUsed: boolean;
@@ -88,7 +89,7 @@ export interface GenerateImageResult {
 export interface ModelBackend {
   id: ModelId;
   canHandle(req: GenerateImageRequest): boolean;
-  generate(req: GenerateImageRequest): Promise<{ image: string | null; images?: string[]; taskId?: string; adjustments?: string[]; usage?: TokenUsage; provider?: string }>;
+  generate(req: GenerateImageRequest): Promise<{ image: string | null; images?: string[]; svgPreview?: Buffer; taskId?: string; adjustments?: string[]; usage?: TokenUsage; provider?: string }>;
 }
 
 export const FAL_IMAGE25_IDS = ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'] as const;
