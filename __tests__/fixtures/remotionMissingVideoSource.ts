@@ -63,3 +63,30 @@ function Composition() {
     animation: { fps: 24, durationInSeconds: 2 },
   }
 }
+
+export function rootVideoPropDesign(origin = 'http://127.0.0.1:53532', repaired = false) {
+  return {
+    code: `
+function Clip({ src, trimBefore, trimAfter }) {
+  return <Video src={src} trimBefore={trimBefore} trimAfter={trimAfter} muted
+    data-editable={React.__makaronEditableId(src, [{"id":"clipDemo","paths":["props.clipDemo"]},{"id":"clipIntro","paths":["props.clipIntro"]}])}
+    data-editable-provenance={src} />;
+}
+function Composition(props) {
+  const cuts = [
+    { src: props.clipIntro, from: 0, dur: 24, trimBefore: 0, trimAfter: 24 },
+    { src: props.clipDemo, from: 24, dur: 24, trimBefore: 0, trimAfter: 24 },
+  ];
+  return <AbsoluteFill>{cuts.map(cut =>
+    <Sequence from={cut.from} durationInFrames={cut.dur}>
+      <Clip src={cut.src} trimBefore={cut.trimBefore} trimAfter={cut.trimAfter} />
+    </Sequence>
+  )}</AbsoluteFill>;
+}
+`,
+    props: { clipIntro: `${origin}/red.mp4`, ...(repaired ? { clipDemo: `${origin}/blue.mp4` } : {}) },
+    width: 320,
+    height: 180,
+    animation: { fps: 24, durationInSeconds: 2 },
+  }
+}

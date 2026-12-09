@@ -5,7 +5,7 @@ import { POST } from '@/app/api/remotion/export/route'
 import { POST as materializePOST } from '@/app/api/media/materialize/route'
 import { createTools, type AgentContext } from '@/lib/agent-tools'
 import type { RemotionExportJob } from '@/lib/remotion-export'
-import { shotTableDesign } from './fixtures/remotionMissingVideoSource'
+import { rootVideoPropDesign, shotTableDesign } from './fixtures/remotionMissingVideoSource'
 
 const db = vi.hoisted(() => ({
   from: vi.fn(),
@@ -86,6 +86,32 @@ describe('shared Remotion video admission', () => {
 
   it('uses the same preflight for the media materialize HTTP alias', async () => {
     expect((await materializePOST(request({ design }))).status).toBe(422)
+    expect(db.insert).not.toHaveBeenCalled()
+  })
+
+  it('rejects a missing root video prop before building the export job', async () => {
+    const missing = await POST(request({ design: rootVideoPropDesign(), publish: true }))
+    expect(missing.status).toBe(422)
+    expect(await missing.json()).toMatchObject({
+      code: 'missing_video_source',
+      error: expect.stringContaining('cuts[1].src reads missing prop props["clipDemo"]'),
+    })
+    expect(db.insert).not.toHaveBeenCalled()
+    expect(db.after).not.toHaveBeenCalled()
+
+    const repaired = await POST(request({ design: rootVideoPropDesign(undefined, true) }))
+    expect(repaired.status).toBe(200)
+    expect(db.insert).toHaveBeenCalledOnce()
+  })
+
+  it('reports the missing root prop when loading the composition from a snapshot', async () => {
+    db.read.mockResolvedValue({ content: JSON.stringify(rootVideoPropDesign()) })
+    const response = await POST(request({ snapshotId: 'snapshot' }))
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({
+      code: 'missing_video_source',
+      error: expect.stringContaining('props["clipDemo"]'),
+    })
     expect(db.insert).not.toHaveBeenCalled()
   })
 

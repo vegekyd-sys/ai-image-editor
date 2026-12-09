@@ -1,12 +1,59 @@
 import { describe, expect, it } from 'vitest'
 import { findMissingRemotionVideoSources } from '@/lib/remotion-missing-video-source'
 import { normalizeRemotionScopeDeclarations } from '@/lib/remotion-code-normalization'
-import { shotTableDesign } from './fixtures/remotionMissingVideoSource'
+import { rootVideoPropDesign, shotTableDesign } from './fixtures/remotionMissingVideoSource'
 
 const design = shotTableDesign()
 const check = (code = design.code, durationInSeconds = 2) => findMissingRemotionVideoSources(
   normalizeRemotionScopeDeclarations(code), 'Composition', { fps: 24, durationInSeconds },
 )
+
+describe('a literal video shot sourced from explicit root props', () => {
+  const { code, props, animation } = rootVideoPropDesign()
+  const inspect = (source: string, input: Record<string, unknown> = props) => (
+    findMissingRemotionVideoSources(source, 'Composition', animation, input)
+  )
+
+  it('distinguishes an absent root field from an unknown props payload and a present field', () => {
+    expect(inspect(code)).toEqual([expect.stringContaining('cuts[1].src reads missing prop props["clipDemo"]')])
+    expect(findMissingRemotionVideoSources(code, 'Composition', animation)).toEqual([])
+    expect(inspect(code, { ...props, clipDemo: props.clipIntro })).toEqual([])
+    expect(inspect(code, { ...props, clipDemo: null })).toEqual([])
+  })
+
+  it.each([
+    ['an optional source', '<Clip src={cut.src} trimBefore={cut.trimBefore} trimAfter={cut.trimAfter} />',
+      '{cut.src && <Clip src={cut.src} trimBefore={cut.trimBefore} trimAfter={cut.trimAfter} />}'],
+    ['a source fallback', 'src: props.clipDemo', 'src: props.clipDemo ?? props.clipIntro'],
+    ['a dynamic property', 'src: props.clipDemo', 'src: props[pickVideoKey()]'],
+    ['a wrapper parameter default', 'Clip({ src,', 'Clip({ src = "https://example.invalid/default.mp4",'],
+    ['a root parameter default', 'Composition(props)', 'Composition(props = { clipDemo: "https://example.invalid/default.mp4" })'],
+    ['a render before the shot', 'from: 24, dur:', 'from: 72, dur:'],
+    ['an opaque marker', 'React.__makaronEditableId(src, [', 'customEditableId(src, ['],
+    ['a root-props escape', 'const cuts =', 'const filled = Object.assign(props, {clipDemo: props.clipIntro}); const cuts ='],
+    ['a direct root-props write', 'const cuts =', 'const filled = (props.clipDemo = props.clipIntro); const cuts ='],
+  ])('leaves %s unblocked', (_name, before, after) => {
+    expect(inspect(code.replace(before, after))).toEqual([])
+  })
+
+  it('does not infer absence when the entry can supply defaultProps', () => {
+    expect(inspect(code + '\nComposition.defaultProps = { clipDemo: "https://example.invalid/default.mp4" };')).toEqual([])
+  })
+
+  it('respects real editable overrides and layer removal even when the source is missing', () => {
+    const singleCandidate = code.replace(/\[\{"id":"clipDemo".*?\}\]/, '["clipIntro"]')
+    expect(inspect(singleCandidate)).toEqual([])
+
+    const alias = code.replace('"id":"clipDemo"', '"id":"videoOverride"')
+    expect(inspect(alias, { ...props, videoOverride: props.clipIntro })).toEqual([])
+
+    expect(inspect(code, { ...props, _layerState: { deleted: ['clipDemo'] } })).toEqual([])
+  })
+
+  it('does not let an unrelated deleted layer or unrelated editable source hide the error', () => {
+    expect(inspect(code, { ...props, _layerState: { deleted: ['clipIntro'] } })).toHaveLength(1)
+  })
+})
 
 describe('known missing sources in a literal Remotion shot table', () => {
   it('traces each mounted shot through a timing helper, JSX wrappers and a short-circuit projection', () => {

@@ -2,13 +2,14 @@ import { parse } from '@babel/parser'
 import traverse, { type Binding, type NodePath } from '@babel/traverse'
 import * as t from '@babel/types'
 import type { DesignPayload } from '@/types'
+import { resolveEditableId } from './editor/editable-react-runtime'
 
 const videoTags = new Set(['Video', 'OffthreadVideo', 'Html5Video'])
 const transparentTags = new Set(['AbsoluteFill', 'div', 'main', 'section', 'article', 'span'])
 const math = { round: Math.round, floor: Math.floor, ceil: Math.ceil }
 const unknown = Symbol('unknown')
 
-type Missing = { dictionary: string; key: string; line: number; row?: string }
+type Missing = { dictionary?: string; key: string; line: number; row?: string }
 type Fields = Map<string, Value>
 type Value = typeof unknown | string | number | boolean | null | Missing | Fields
 type Fn = t.FunctionDeclaration | t.FunctionExpression | t.ArrowFunctionExpression
@@ -98,7 +99,7 @@ export function findMissingRemotionVideoSources(
   code: string,
   entryName: string,
   animation: DesignPayload['animation'],
-  designProps: DesignPayload['props'] = {},
+  designProps?: DesignPayload['props'],
 ): string[] {
   if (typeof code !== 'string' || code.length > 300_000 || !/\.map\s*\(/.test(code)
     || !/\b(?:OffthreadVideo|Html5Video|Video)\b/.test(code)) return []
@@ -110,6 +111,8 @@ export function findMissingRemotionVideoSources(
   const activeTiming = new Set<Fn>()
   const paths = new Map<t.Node, NodePath>()
   let program: NodePath<t.Program> | undefined
+  const jsonProps = designProps && Object.getPrototypeOf(designProps) === Object.prototype ? designProps : undefined
+  let rootPropsBinding: Binding | undefined
   let budget = 20_000
   let opaqueScope = false
   const objectSafety = new Map<Binding, boolean>()
@@ -141,11 +144,24 @@ export function findMissingRemotionVideoSources(
     const exported = body.filter(path => path.isExportDefaultDeclaration())
     const declaration = exported[0]?.get('declaration')
     if (!declaration && entryName !== 'Design' && program.scope.getBinding('Design')) return []
-    const root = declaration?.isIdentifier() ? declaration.scope.getBinding(declaration.node.name) : program.scope.getBinding(entryName)
+    const entryId = declaration?.isIdentifier() ? declaration.node
+      : declaration?.isFunctionDeclaration() ? declaration.node.id : undefined
+    const root = program.scope.getBinding(entryId?.name ?? entryName)
     const entry = declaration && !declaration.isIdentifier()
       ? asFunction(declaration) : root?.constant ? asFunction(root.path) : undefined
     if (!entry) return []
 
+    const param = entry.node.params[0]
+    // Only the renderer's actual entry receives the explicit design JSON.
+    // A component reference that can install defaultProps or escape leaves
+    // field presence unknown, as does a root props object that can be mutated.
+    if (jsonProps && root?.constant && asFunction(root.path)?.node === entry.node && t.isIdentifier(param)
+      && root.referencePaths.every(ref => ref.parentPath?.isExportDefaultDeclaration()
+        || ref.parentPath?.isJSXOpeningElement() || ref.parentPath?.isJSXClosingElement())) {
+      const binding = entry.scope.getBinding(param.name)
+      if (binding?.constant && binding.referencePaths.every(ref => ref.parentPath?.isMemberExpression()
+        && ref.parentPath.node.object === ref.node && isRead(ref.parentPath))) rootPropsBinding = binding
+    }
     renderFunction(entry.node, new Map(), new Map(), { offset: 0, start: 0, end: frames })
     return budget >= 0 ? [...findings] : []
   } catch {
@@ -296,6 +312,8 @@ export function findMissingRemotionVideoSources(
       const path = paths.get(node)
       const init = path && constInitializer(path, node.object.name)
       const binding = path?.scope.getBinding(node.object.name)
+      if (fields instanceof Map && jsonProps && binding && binding === rootPropsBinding
+        && !Object.hasOwn(jsonProps, key)) return { key, line: node.loc?.start.line ?? 0 }
       // Only a closed const dictionary of literal keys can prove absence.
       if (init?.isObjectExpression() && fields instanceof Map && binding?.referencePaths.every(ref =>
         ref.parentPath?.isMemberExpression() && ref.parentPath.node.object === ref.node
@@ -413,14 +431,19 @@ export function findMissingRemotionVideoSources(
     if (!path || (react && !isReactImport(react.path))) return
     const binding = path.scope.getBinding(tag)
     const props: Fields = new Map()
+    let editableExpression: t.Expression | undefined
     for (const attr of node.openingElement.attributes) {
       if (!t.isJSXAttribute(attr) || !t.isJSXIdentifier(attr.name)) return
       if (attr.name.name !== 'key') {
         props.set(attr.name.name, attr.value === null ? true
           : t.isJSXExpressionContainer(attr.value) ? read(attr.value.expression, scope) : read(attr.value, scope))
       }
+      if (attr.name.name === 'data-editable') {
+        editableExpression = t.isJSXExpressionContainer(attr.value) && t.isExpression(attr.value.expression)
+          ? attr.value.expression : undefined
+      }
     }
-    if (props.has('data-editable') && editableMayChange(props)) return
+    if (props.has('data-editable') && editableMayChange(props, editableExpression, scope)) return
     if (binding && !isRemotionImport(binding.path)) {
       const fn = localComponent(path, tag)
       if (fn && !props.has('children')) renderFunction(fn.node, props, scope, window)
@@ -432,7 +455,10 @@ export function findMissingRemotionVideoSources(
     if (videoTags.has(name)) {
       const src = props.get('src')
       if (src && isMissing(src) && src.row) {
-        findings.add(`${src.row} reads absent key ${src.dictionary}[${JSON.stringify(src.key)}] (line ${src.line})`)
+        const source = src.dictionary
+          ? `absent key ${src.dictionary}[${JSON.stringify(src.key)}]`
+          : `missing prop props[${JSON.stringify(src.key)}]`
+        findings.add(`${src.row} reads ${source} (line ${src.line})`)
       }
       return
     }
@@ -449,14 +475,50 @@ export function findMissingRemotionVideoSources(
     for (const child of node.children) walk(child, scope, window)
   }
 
-  function editableMayChange(props: Fields) {
-    const id = props.get('data-editable')
-    const layerState = designProps._layerState as { deleted?: unknown } | undefined
+  function editableMayChange(props: Fields, expression: t.Expression | undefined, scope: Scope) {
+    let id = props.get('data-editable')
+    if (id === unknown && jsonProps && t.isCallExpression(expression)
+      && t.isMemberExpression(expression.callee) && t.isIdentifier(expression.callee.object, { name: 'React' })
+      && keyOf(expression.callee.property, expression.callee.computed) === '__makaronEditableId'
+      && expression.arguments.length === 2) {
+      const [value, list] = expression.arguments
+      const candidates = literalEditableCandidates(list)
+      if (candidates && isMissing(read(value, scope))) {
+        // Undefined can resolve to an ID via a single candidate or an exact
+        // path match. Use the runtime resolver before ruling out an override.
+        id = resolveEditableId(undefined, candidates, jsonProps)
+        if (id === undefined) return false
+      }
+    }
+    const layerState = designProps?._layerState as { deleted?: unknown } | undefined
     if (Array.isArray(layerState?.deleted) && (typeof id === 'string'
       ? layerState.deleted.includes(id) : layerState.deleted.length > 0)) return true
     return props.has('src') && (typeof id === 'string'
-      ? typeof designProps[id] === 'string' : Object.values(designProps).some(value => typeof value === 'string'))
+      ? typeof designProps?.[id] === 'string' : Object.values(designProps ?? {}).some(value => typeof value === 'string'))
   }
+}
+
+function literalEditableCandidates(node: t.Node) {
+  if (!t.isArrayExpression(node)) return
+  const candidates: Array<string | { id: string; paths: string[] }> = []
+  for (const item of node.elements) {
+    if (t.isStringLiteral(item)) {
+      candidates.push(item.value)
+      continue
+    }
+    if (!t.isObjectExpression(item) || item.properties.length !== 2) return
+    const [id, paths] = item.properties
+    if (!t.isObjectProperty(id) || !t.isObjectProperty(paths)
+      || keyOf(id.key, id.computed) !== 'id' || !t.isStringLiteral(id.value)
+      || keyOf(paths.key, paths.computed) !== 'paths' || !t.isArrayExpression(paths.value)) return
+    const sourcePaths: string[] = []
+    for (const path of paths.value.elements) {
+      if (!t.isStringLiteral(path)) return
+      sourcePaths.push(path.value)
+    }
+    candidates.push({ id: id.value.value, paths: sourcePaths })
+  }
+  return candidates
 }
 
 // Numeric timing aliases commonly lift Math.round(seconds * fps) into a
