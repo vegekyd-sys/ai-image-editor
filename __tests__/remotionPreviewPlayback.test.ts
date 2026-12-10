@@ -181,7 +181,7 @@ describe('Remotion preview playback contract', () => {
 
     expect(rendererSource).toContain('const designPropsRef = useRef(design.props || {})')
     expect(rendererSource).toContain('designPropsRef.current = design.props || {}')
-    expect(rendererSource).toContain('}, [design.code, design.fontSubstitutions, retryToken, notifyLoading, fontBarrier, fontRenderKey, rasterLayers])')
+    expect(rendererSource).toContain('}, [design.code, design.fontSubstitutions, retryToken, notifyLoading, fontBarrier, fontRenderKey, rasterLayers, editableSvg])')
     expect(rendererSource).toContain('}, [design.props, snapshotId, notifyLoading, fontRenderKey, fontBarrier, previewSources])')
     expect(rendererSource).not.toContain('}, [design.code, design.fontSubstitutions, design.props])')
   })
@@ -197,6 +197,8 @@ describe('Remotion preview playback contract', () => {
     expect(rendererSource).toContain('The Player and media nodes stay mounted')
     expect(rendererSource).not.toContain('void fontCompile.then(result => {\n              if (result.component) setComponent')
     expect(rendererSource).toContain('const INTERACTIVE_FONT_DEADLINE_MS = 4_000')
+    expect(rendererSource).toContain('editableSvg ? EDITABLE_SVG_FONT_DEADLINE_MS : INTERACTIVE_FONT_WAIT_MS')
+    expect(rendererSource).toMatch(/if \(editableSvg && !fontResult\?\.component\) throw[\s\S]+?comp = await compileBrowserDesignWithDeferredPinnedFonts/)
     expect(rendererSource).toContain('if (!fontRenderKey) fontWaitTimeout = setTimeout(finishFontWait')
     expect(rendererSource).toContain('if (fontsSettled) { compileLoadingRef.current = false; fontBarrier.release(); notifyLoading(); }')
     expect(rendererSource).toContain('void fontCompile.then(result => {\n              if (cancelled) return;')

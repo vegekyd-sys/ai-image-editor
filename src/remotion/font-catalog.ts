@@ -645,6 +645,16 @@ function resourceTimingFor(url: string): {
   };
 }
 
+const loadedDocumentFaces = new WeakMap<Document, Map<string, RemotionFontCatalogFace[]>>();
+
+export function getLoadedRemotionFontFaces(target: Document, families: readonly string[], text: string) {
+  const registered = loadedDocumentFaces.get(target);
+  const codePoints = uniqueCodePoints(text);
+  return families.flatMap(family => (registered?.get(family) ?? [])
+    .filter(face => faceMatchesCodePoints(face, codePoints))
+    .map(face => ({ ...face, internalFamily: family })));
+}
+
 export async function loadPreparedRemotionFonts(input: {
   manifest: RemotionFontCatalogManifest;
   prepared: PreparedRemotionFonts;
@@ -729,7 +739,20 @@ export async function loadPreparedRemotionFonts(input: {
             { cause: error },
           );
         }
-        for (const fontFace of fontFaces) targetDocument.fonts.add(fontFace);
+        let registered = loadedDocumentFaces.get(targetDocument);
+        if (!registered) {
+          registered = new Map();
+          loadedDocumentFaces.set(targetDocument, registered);
+        }
+        for (const [index, fontFace] of fontFaces.entries()) {
+          targetDocument.fonts.add(fontFace);
+          const family = registeredFamilies[index];
+          const faces = registered.get(family) ?? [];
+          if (!faces.some(existing => existing.sha256 === face.sha256 && existing.weight === face.weight
+            && existing.style === face.style && existing.unicodeRange === face.unicodeRange)) {
+            registered.set(family, [...faces, face]);
+          }
+        }
         const resource = resourceTimingFor(face.url);
         return {
           timing: {

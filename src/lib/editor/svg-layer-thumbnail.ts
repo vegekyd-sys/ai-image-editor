@@ -1,3 +1,5 @@
+import { getLoadedRemotionFontFaces } from '@/remotion/font-catalog';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SAMPLE_SIZE = 384;
 const THUMBNAIL_SIZE = 128;
@@ -90,10 +92,53 @@ function cropThumbnail(image: HTMLImageElement): string | undefined {
   return thumbnail.toDataURL('image/png');
 }
 
+const embeddedFontCache = new Map<string, Promise<string>>();
+
+function embeddedFontSource(url: string) {
+  const existing = embeddedFontCache.get(url);
+  if (existing) return existing;
+  const pending = (async () => {
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new Error(`Thumbnail font request failed: ${response.status}`);
+    const bytes = await response.blob();
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(bytes);
+    });
+  })();
+  embeddedFontCache.set(url, pending);
+  const oldest = embeddedFontCache.keys().next().value;
+  if (embeddedFontCache.size > 32 && oldest) embeddedFontCache.delete(oldest);
+  void pending.catch(() => { if (embeddedFontCache.get(url) === pending) embeddedFontCache.delete(url); });
+  return pending;
+}
+
+async function embedThumbnailFonts(root: SVGSVGElement) {
+  const textNodes = Array.from(root.querySelectorAll('text, tspan, textPath'));
+  if (!textNodes.length) return;
+  const allFamilies = new Set<string>();
+  for (const node of [root, ...root.querySelectorAll('*')]) {
+    const family = (node as SVGElement).style?.fontFamily || node.getAttribute('font-family');
+    for (const name of family?.split(',') ?? []) allFamilies.add(name.trim().replace(/^['"]|['"]$/g, ''));
+  }
+  const matching = getLoadedRemotionFontFaces(root.ownerDocument, [...allFamilies], textNodes.map(node => node.textContent).join(''));
+  if (!matching.length) return;
+  // Standalone SVG images cannot inherit the editor document's FontFaceSet.
+  const rules = await Promise.all(matching.map(async face =>
+    `@font-face{font-family:${JSON.stringify(face.internalFamily)};font-weight:${face.weight};font-style:${face.style};`
+    + `unicode-range:${face.unicodeRange};src:url(${JSON.stringify(await embeddedFontSource(face.url))}) format("woff2")}`));
+  const style = root.ownerDocument.createElementNS(SVG_NS, 'style');
+  style.textContent = rules.join('');
+  root.prepend(style);
+}
+
 /** A small preview of one live SVG layer. The editable design stays in the canvas. */
 export async function createSvgLayerThumbnail(container: HTMLElement, id: string): Promise<string | undefined> {
   const root = isolateLayer(container, id);
   if (!root) return undefined;
+  await embedThumbnailFonts(root);
   const source = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' }));
   try {
     const image = new Image();
