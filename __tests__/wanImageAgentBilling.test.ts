@@ -56,6 +56,26 @@ function setup(provider = 'azure') {
   return { tool: create({ ctx, runtime: { spec: { provider } } }), ctx, editImage, requireCredits, deductCredits, deductByTokens, getToolPrice, isBillingEnabled, getTokenRate };
 }
 
+describe('App Agent Nano Banana 3 SVG requests', () => {
+  it.each(['gemini-3', undefined])('uses SVG when the Agent adds the bitmap task (%s)', async (model) => {
+    const { tool, ctx, editImage, isBillingEnabled } = setup();
+    isBillingEnabled.mockResolvedValue(false);
+    ctx.preferredModel = undefined;
+    ctx.snapshotImages = ['data:image/jpeg;base64,YQ=='];
+    editImage.mockResolvedValue({ success: false, message: 'Mock provider response' });
+
+    const result = await tool.execute({
+      editPrompt: 'Split the source as an editable SVG.', media_index: 1, model,
+      outputFormat: 'svg', nanoBananaTask: 'layers',
+    }, { toolCallId: 'svg-case' });
+
+    expect(result).toMatchObject({ terminal: true, message: 'Mock provider response' });
+    expect(editImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      preferredModel: 'gemini-3', outputFormat: 'svg', nanoBananaTask: undefined,
+    }), { currentImage: ctx.snapshotImages[0], referenceImages: undefined });
+  });
+});
+
 describe('App Agent Wan execution and billing', () => {
   it('passes automatic format selection through without overriding the chosen model', async () => {
     const { tool, editImage } = setup();

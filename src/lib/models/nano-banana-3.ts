@@ -203,6 +203,7 @@ export const nanoBanana3Backend: ModelBackend = {
     const taskId = randomUUID();
     await req.nanoBanana3Journal?.claim({ endpoint: ENDPOINT, body });
     await req.nanoBanana3Journal?.save({ taskId, status: 'submitting' });
+    let phase: 'request' | 'response_body' | 'result' = 'request';
     try {
       const response = await fetch(ENDPOINT, {
         method: 'POST', headers: { 'x-goog-api-key': key, 'Api-Revision': '2026-05-20', 'Content-Type': 'application/json' },
@@ -219,15 +220,22 @@ export const nanoBanana3Backend: ModelBackend = {
         }
         throw new NanoBanana3RequestError(`Google returned HTTP ${response.status}.`, taskId);
       }
+      phase = 'response_body';
       const data = await response.json() as {
         status?: string; steps?: { type: string; content?: ImageOutput[] }[]; usage?: Usage;
       };
+      phase = 'result';
       if (data.status !== 'completed') throw new NanoBanana3RequestError('Google did not complete this generation.', taskId);
       const parts = (data.steps ?? []).filter(step => step.type === 'model_output').flatMap(step => step.content ?? []).filter(part => part.type === 'image');
       if (req.outputFormat === 'svg') {
         const svg = parts.find(part => part.mime_type === 'image/svg+xml');
         if (!svg?.data || !isImageBase64(svg.data) || Buffer.byteLength(svg.data, 'base64') > MAX_SVG_BYTES) throw new NanoBanana3RequestError('Google returned no layered SVG.', taskId);
-        const safe = validateGeneratedSvg(Buffer.from(svg.data, 'base64'), { embeddedRaster: true });
+        let safe: string;
+        try {
+          safe = validateGeneratedSvg(Buffer.from(svg.data, 'base64'), { embeddedRaster: true });
+        } catch {
+          throw new NanoBanana3RequestError('Google returned an SVG that could not pass Makaron’s SVG validation.', taskId);
+        }
         const usage = nanoBanana3Usage(data.usage, taskId, /<(?:[\w.-]+:)?image[\s/>]/.test(safe) ? 'layered' : 'vector');
         const previewData = parts.find(part => part.mime_type === 'image/png')?.data;
         const svgPreview = previewData && isImageBase64(previewData) && Buffer.byteLength(previewData, 'base64') <= MAX_BYTES
@@ -254,7 +262,11 @@ export const nanoBanana3Backend: ModelBackend = {
       return { image: image.url, provider: PROVIDER, usage, taskId };
     } catch (error) {
       if (error instanceof NanoBanana3RequestError) throw error;
-      throw new NanoBanana3RequestError('The response could not be verified. The provider may have processed the request.', taskId);
+      const reason = error instanceof SyntaxError ? 'invalid_json' : signal.aborted ? 'aborted' : 'unexpected_error';
+      console.warn('[nano-banana-3] Could not verify provider result', { taskId, phase, reason });
+      throw new NanoBanana3RequestError(phase === 'response_body'
+        ? 'Google responded, but its response could not be read. The provider may have processed the request.'
+        : 'The response could not be verified. The provider may have processed the request.', taskId);
     }
   },
 };

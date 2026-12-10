@@ -45,6 +45,32 @@ describe('Nano Banana 3 native contracts', () => {
     }
   });
 
+  it.each([
+    { response: 'not-json', error: 'Google responded, but its response could not be read' },
+    { response: JSON.stringify({
+      status: 'completed',
+      steps: [{ type: 'model_output', content: [{
+        type: 'image', mime_type: 'image/svg+xml',
+        data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>').toString('base64'),
+      }] }],
+    }), error: 'Google returned an SVG that could not pass Makaron’s SVG validation' },
+  ])('reports $error after a single submission', async ({ response, error }) => {
+    const provider = vi.fn().mockResolvedValue(new Response(response));
+    const journal = { claim: vi.fn(), save: vi.fn() };
+    vi.stubEnv('GOOGLE_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', provider);
+    try {
+      await expect(nanoBanana3Backend.generate({ prompt, outputFormat: 'svg', nanoBanana3Journal: journal }))
+        .rejects.toThrow(error);
+      expect(provider).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(provider.mock.calls[0][1].body).generation_config.image_config.task).toBe('svg_layering');
+      expect(journal.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'submitting' }));
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('accepts an aligned background and one transparent subject', async () => {
     const background = await sharp({ create: { width: 32, height: 32, channels: 3, background: 'white' } }).png().toBuffer();
     const subject = await sharp({ create: { width: 32, height: 32, channels: 4, background: '#ff800080' } }).png().toBuffer();

@@ -1578,7 +1578,7 @@ function createGenerateImageTool(
       imageResolution: z.string().optional().describe('Output resolution preference; Nano Banana 3 supports 1K/2K/4K/8K or exact WIDTHxHEIGHT. Kling Image 4.0 uses 2K/4K/8K (default 2K), 1K/2K/4K for other models, or Seedream 5.5 1K/1.5K/2K/3K. GPT Image 2.6 and Nano Banana 2.1 support native high resolution; the capability table governs ratio/size limits and priority. Use larger tiers only when requested. Unsupported preferences relax before submission, including NSFW Spicy requests.'),
         aspectRatio: z.string().optional().describe('Target aspect ratio e.g. "4:5", "1:1", "16:9". For a pure existing-image cutout, omit this field to preserve the source canvas. If the user explicitly requests a new transparent layout/canvas ratio, pass it.'),
         background: z.enum(['auto', 'opaque', 'transparent']).optional().describe('Output background preference. Set "transparent" for transparent/no background, background removal, 抠图/抠像/去背景 or reusable alpha assets. Also pass media_index for source-image cutout. Conflicts are resolved to deliver an image; see the capability table.'),
-        nanoBananaTask: z.enum(NANO_BANANA_3_TASKS).optional().describe('Nano Banana 3 native upscale or aligned raster layers. Supply one source media_index. Upscale uses 2K by default or 4K/8K when requested. Layers returns PNG assets in stack order. When run in the editor, publishes the stack as one editable Makaron canvas. For editable text, request layered SVG.'),
+        nanoBananaTask: z.enum(NANO_BANANA_3_TASKS).optional().describe('Nano Banana 3 native upscale or aligned raster layers. Supply one source media_index. Upscale uses 2K by default or 4K/8K when requested. Layers returns PNG assets in stack order, published as an editable Makaron canvas. For layered SVG, set outputFormat to svg and omit nanoBananaTask.'),
         mask_media_index: z.number().int().positive().optional().describe('User-provided binary PNG mask for Nano Banana 3. Requires a separate base media_index. White is edited; black is retained. Only pass when the user supplied a mask.'),
         flux31BoundingBoxes: flux31BoundingBoxesSchema.optional().describe('FLUX 3.1 Image layout for explicit model flux-3.1-image. Add at most 32 boxes with normalized 0–1 edges. Use box for placement. To move or remove a reference object use its zero-based source_image_index, source_box and optional target_box. Refer to a labeled object as <label> in editPrompt.'),
         midjourney: z.object({
@@ -1594,7 +1594,7 @@ function createGenerateImageTool(
         media_index: z.number().optional().describe('1-based index of the snapshot to edit (<<<media_1>>> = 1, <<<media_2>>> = 2, ...). Omit the field entirely for text-to-image (no photo sent); never send 0. For most edits, pass the current snapshot index.'),
         reference_media_indices: z.array(z.number()).optional().describe('1-based indices of snapshots to use as reference images (e.g. [1, 3] to reference <<<media_1>>> and <<<media_3>>>). Use when combining elements from multiple snapshots — e.g. "use the person from media_1 and the background from media_2". The editPrompt should describe how to combine them (e.g. "Place the person from Media 2 into the scene of Media 1").'),
       }),
-      execute: async ({ editPrompt, skill, model, isNsfw, benignCharacterContent, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat: requestedFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, nanoBananaTask, mask_media_index, midjourney, style_reference_media_indices, media_index, reference_media_indices, retake_source }, executionOptions) => {
+      execute: async ({ editPrompt, skill, model, isNsfw, benignCharacterContent, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat: requestedFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, nanoBananaTask: requestedNanoBananaTask, mask_media_index, midjourney, style_reference_media_indices, media_index, reference_media_indices, retake_source }, executionOptions) => {
         const outputFormat = requestedFormat === 'auto' ? undefined : requestedFormat;
         if (isNsfw) ctx.isNsfw = true;
         // GPT-5.6 currently fills omitted optional numeric tool fields with 0.
@@ -1638,7 +1638,13 @@ function createGenerateImageTool(
         }
 
         // Priority: UI selector > agent tool param > auto-route
-        const resolvedModel = (ctx.preferredModel ? ctx.preferredModel : model || (retake_source ? 'gpt-image-2.6-flare' : undefined)) as ModelId | undefined;
+        const requestedLayeredSvg = requestedNanoBananaTask === 'layers' && outputFormat === 'svg';
+        const defaultModel = retake_source ? 'gpt-image-2.6-flare' : requestedLayeredSvg ? NANO_BANANA_3_ID : undefined;
+        const resolvedModel = (ctx.preferredModel || model || defaultModel) as ModelId | undefined;
+        // An explicit SVG format replaces the bitmap task on Nano Banana 3.
+        const nanoBananaTask = requestedLayeredSvg && normalizeImageModelId(resolvedModel) === NANO_BANANA_3_ID
+          ? undefined
+          : requestedNanoBananaTask;
         let maskImage: string | undefined;
         if (mask_media_index != null && mask_media_index !== 0) {
           const v = validateImageIndex(ctx.snapshotImages, mask_media_index);
