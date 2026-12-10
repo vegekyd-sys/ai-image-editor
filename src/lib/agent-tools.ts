@@ -1443,6 +1443,73 @@ function stagePublishedLayerDesign(ctx: AgentContext, result: {
   state.__lastSavedDraftPath = result.designPath;
 }
 
+function createSeparateSvgLayerTool({ ctx }: AgentToolFactoryScope) {
+  return tool({
+    description: 'Find and separate an existing named object in the current editable image canvas (e.g. “海豚也分出来”). Call with no part_id to list existing groups; then pass the exact part_id and a short label in the user’s language. The object becomes individually movable with the original pixels and placement, and the app opens the saved version. No image generation, re-segmentation, run_code, or publish_draft is needed. If the canvas has no matching separate artwork, report that limit or ask which object they mean; do not switch to a paid image route on your own.',
+    inputSchema: z.object({
+      part_id: z.string().min(1).max(200).optional().describe('Exact ID returned by this tool. Omit to list available parts.'),
+      label: z.string().trim().min(1).max(100).optional().describe('Layer label in the user’s language.'),
+      media_index: z.number().int().positive().optional().describe('Use only when the user explicitly references a different canvas in the Media Index.'),
+    }),
+    execute: async ({ part_id, label, media_index }, { abortSignal }) => {
+      const { supabase, userId, projectId } = ctx;
+      if (!supabase || !userId || !projectId) return { success: false, error: 'An authenticated project is required.' };
+
+      try {
+        const { data: project, error: projectError } = await supabase.from('projects')
+          .select('id').eq('id', projectId).eq('user_id', userId).maybeSingle();
+        if (projectError || !project) return { success: false, error: 'The current project is unavailable.' };
+        const { data: snapshotRows, error } = await supabase.from('snapshots')
+          .select('id,design_path,image_url').eq('project_id', projectId).order('sort_order');
+        if (error) throw error;
+        const snapshots = (snapshotRows ?? []) as { id: string; design_path: string | null; image_url: string | null }[];
+        const source = media_index
+          ? snapshots[media_index - 1]
+          : ctx.selectedElement
+            ? snapshots.find(row => row.id === ctx.selectedElement?.snapshotId)
+            : ctx.currentDesignPath
+              ? snapshots.find(row => row.design_path === ctx.currentDesignPath)
+              : snapshots[ctx.currentSnapshotIndex];
+        if (!source?.design_path) return { success: false, error: 'Open or reference a saved editable canvas before separating an existing part.' };
+        const file = await workspace.readFile(source.design_path, supabase, userId, { fresh: true });
+        if (!file) return { success: false, error: 'Could not load the saved canvas.' };
+
+        const { listSvgSublayers, separateSvgSublayer } = await import('./editor/svg-sublayers.server');
+        const design = JSON.parse(file.content) as import('@/types').DesignPayload;
+        if (!part_id) return { success: true, parts: listSvgSublayers(design) };
+        const result = separateSvgSublayer(design, part_id, label);
+        if (!result) return { success: false, error: 'This part is unavailable on the saved canvas. List its parts before choosing a target.' };
+        if (result.alreadyEditable) {
+          return { success: true, alreadyEditable: true, fieldId: result.fieldId, label: result.label, snapshotId: source.id };
+        }
+
+        const { publishDesignSnapshot } = await import('./publish-design');
+        const { SVG_CANVAS_DESCRIPTION } = await import('./editor/svg-canvas-design');
+        const sourceVersion = createHash('sha256').update(file.content).digest('hex');
+        const snapshotId = stableDraftPromotionSnapshotId({
+          projectId,
+          designPath: `${source.design_path}#svg-part/${part_id}/${sourceVersion}`,
+          agentRunId: ctx.agentRunId ?? ctx.execution?.runId,
+        });
+        abortSignal?.throwIfAborted();
+        ctx.abortSignal?.throwIfAborted();
+        const published = await publishDesignSnapshot({
+          supabase, userId, projectId, snapshotId, design: { ...result.design },
+          description: SVG_CANVAS_DESCRIPTION, posterUrl: source.image_url ?? undefined, preserveExisting: true,
+        });
+        stagePublishedLayerDesign(ctx, { ...published, design: result.design });
+        const origin = process.env.MAKARON_APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'https://www.makaron.app';
+        const editUrl = new URL(`/projects/${encodeURIComponent(projectId)}?snapshot=${published.snapshotId}`, origin).toString();
+        return { success: true, status: 'completed', snapshotId: published.snapshotId, fieldId: result.fieldId, label: result.label, editUrl };
+      } catch (error) {
+        if (abortSignal?.aborted || ctx.abortSignal?.aborted) throw error;
+        console.warn('[agent] separate_svg_layer failed:', error);
+        return { success: false, error: 'The saved canvas could not be updated.' };
+      }
+    },
+  });
+}
+
 function createDecomposeImageTool({ ctx }: AgentToolFactoryScope, statusOnly = false) {
   const schema = statusOnly
     ? z.object({ job_id: z.string().uuid().describe('The existing Layerize job ID. Query it instead of creating another paid task.') })
@@ -6137,6 +6204,7 @@ const tools = preserveOptionalToolFields({
     query_model_prices: createModelPriceTool(),
     generate_image: createGenerateImageTool(scope),
     decompose_image: createDecomposeImageTool(scope),
+    separate_svg_layer: createSeparateSvgLayerTool(scope),
     get_layerize_status: createDecomposeImageTool(scope, true),
 
     generate_animation: createGenerateAnimationTool(scope),
@@ -6206,7 +6274,7 @@ const tools = preserveOptionalToolFields({
   if (ctx.selectedElement) {
     // Selection is an execution boundary, not just prompt advice. An unsuccessful
     // content draft cannot bypass it through run_code or unrelated generation.
-    const allowed = new Set(['inspect_element', 'edit_element', 'preview_frame', 'publish_draft', 'read_file', 'list_files', 'execution_checkpoint', 'analyze_image', 'materialize_media']);
+    const allowed = new Set(['inspect_element', 'edit_element', 'separate_svg_layer', 'preview_frame', 'publish_draft', 'read_file', 'list_files', 'execution_checkpoint', 'analyze_image', 'materialize_media']);
     return Object.fromEntries(Object.entries(tools).filter(([name]) => allowed.has(name))) as typeof tools;
   }
   // Ordinary chat/CLI retains its existing surface. Selection-only tools must

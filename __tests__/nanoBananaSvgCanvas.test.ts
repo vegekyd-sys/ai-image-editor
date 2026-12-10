@@ -6,6 +6,7 @@ import { transform } from 'sucrase';
 import { describe, expect, it } from 'vitest';
 import type { DesignPayload } from '@/types';
 import { isSvgCanvasDesign } from '@/lib/editor/svg-canvas-design';
+import { listSvgSublayers, separateSvgSublayer } from '@/lib/editor/svg-sublayers.server';
 import { buildNanoBananaSvgDesign } from '@/lib/nano-banana-3-svg-design';
 
 function renderScene(design: DesignPayload, props = design.props) {
@@ -102,5 +103,34 @@ describe('Nano Banana SVG canvas', () => {
     const deleted = renderScene(design, { ...props, _layerState: { order: ['svg_1', 'svg_2'], deleted: ['svg_1'] } });
     expect(deleted).not.toContain('<use');
     expect(deleted).not.toContain('data-makaron-svg-handle');
+  });
+
+  it('makes an existing named part editable in its original paint slot', async () => {
+    const { design } = await buildNanoBananaSvgDesign(fixture(`
+      <g id="layer-card">
+        <rect width="100" height="80"/>
+        <g id="layer-dolphin" transform="rotate(2)"><path d="M20 20L30 20L25 30Z"/></g>
+        <g id="layer-code"><rect width="4" height="4" x="20"/></g>
+        <text x="12" y="12">Original</text>
+      </g>`));
+    design.props = { ...design.props, _pos_svg_1: { x: 10, y: 0 }, svg_2: 'Edited' };
+
+    expect(listSvgSublayers(design)).toContainEqual({ id: 'layer-dolphin', label: 'dolphin', parent: 'card', editable: false });
+    const result = separateSvgSublayer(design, 'layer-dolphin', '海豚')!;
+    expect(result).toMatchObject({ fieldId: 'svg_3', label: '海豚', alreadyEditable: false });
+    expect(result.design.props).toMatchObject({ _pos_svg_1: { x: 10, y: 0 }, svg_2: 'Edited',
+      _layerState: { order: ['svg_1', 'svg_3', 'svg_2'] } });
+    const after = renderScene(result.design);
+    const unwrap = /<g data-editable="svg_3" data-makaron-svg-sublayer="layer-dolphin"[^>]*>(<g id="[^"]+-layer-dolphin"[^>]*>.*?<\/g>)<\/g>/;
+    expect(after).toMatch(unwrap);
+    const normalizeId = (html: string) => html.replace(/mkr-svg-[\w-]+?-(?=layer-)/g, 'svg-');
+    expect(normalizeId(after.replace(unwrap, '$1'))).toBe(normalizeId(renderScene(design)));
+    expect(listSvgSublayers(result.design)).toContainEqual({ id: 'layer-dolphin', label: '海豚', parent: 'card', editable: true });
+    expect(separateSvgSublayer(result.design, 'layer-dolphin')).toMatchObject({ fieldId: 'svg_3', alreadyEditable: true });
+
+    const deleted = renderScene(result.design, { ...result.design.props, _layerState: { deleted: [result.fieldId] } });
+    expect(deleted).not.toContain('layer-dolphin');
+    expect(deleted).toContain('layer-code');
+    expect(deleted).toContain('>Edited</text>');
   });
 });

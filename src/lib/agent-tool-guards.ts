@@ -18,6 +18,7 @@ export const DURABLE_INPUT_GUARDED_TOOLS = new Set([
   ...DURABLE_IDEMPOTENT_TOOLS,
   'studio_run',
   'publish_draft',
+  'separate_svg_layer',
   'write_file',
   'write_code_file',
   'run_code',
