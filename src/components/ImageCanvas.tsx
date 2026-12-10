@@ -1,5 +1,6 @@
 'use client';
 
+import { isSvgCanvasDesign } from '@/lib/editor/svg-canvas-design';
 import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import VideoRetakeTimeline, { type VideoRetakeRange } from './VideoRetakeTimeline';
@@ -59,6 +60,7 @@ interface ImageCanvasProps {
   layerEntry?: boolean;
   designLoadFailed?: boolean;
   onLayerReady?: (snapshotId: string | null) => void;
+  onSvgLayerCanvas?: (source: { snapshotId: string; container: HTMLDivElement } | null) => void;
   timeline: string[];
   currentIndex: number;
   onIndexChange: (index: number) => void;
@@ -143,7 +145,7 @@ interface ImageCanvasProps {
 
 export default function ImageCanvas({
   projectId,
-  designSnapshotId, layerEntry = false, designLoadFailed = false, onLayerReady,
+  designSnapshotId, layerEntry = false, designLoadFailed = false, onLayerReady, onSvgLayerCanvas,
   timeline, currentIndex, onIndexChange, isEditing,
   isDraft, isDraftLoading, draftTimelineIndex, onDismissDraft, previousImage, onAnimate,
   isVideoEntry, videoUrl, videoProcessing, videoFailed, videoTaskId, videoModel, videoPosterImage, isDesktop,
@@ -880,6 +882,12 @@ export default function ImageCanvas({
     onLayerReady?.(layersEditable ? designSnapshotId ?? null : null);
     return () => onLayerReady?.(null);
   }, [layerEntry, layersEditable, designSnapshotId, onLayerReady]);
+  const svgLayerReady = layersEditable && canvasReady && isSvgCanvasDesign(currentDesign);
+  useEffect(() => {
+    if (!svgLayerReady || !designContainerEl || !designSnapshotId || !onSvgLayerCanvas) return;
+    onSvgLayerCanvas({ snapshotId: designSnapshotId, container: designContainerEl });
+    return () => onSvgLayerCanvas(null);
+  }, [svgLayerReady, designContainerEl, designSnapshotId, onSvgLayerCanvas]);
   useEffect(() => {
     if (!canvasReady) return;
     lastReadyWasDesign.current = Boolean(currentDesign);

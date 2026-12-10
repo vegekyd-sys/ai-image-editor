@@ -710,6 +710,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   const isViewingDesign = contentType === 'design';
   const layerEntry = !isAtDraftSlot && !isViewingVideo && isLayerSnapshot(currentDesignSnap);
   const [readyLayerSnapshot, setReadyLayerSnapshot] = useState<string | null>(null);
+  const [svgLayerCanvas, setSvgLayerCanvas] = useState<{ snapshotId: string; container: HTMLDivElement } | null>(null);
   const isDesignLoading = !isAtDraftSlot && !isViewingVideo && Boolean(currentDesignSnap?.designPath && !currentDesignSnap.design && !currentDesignSnap.designLoadFailed);
   const allDesignEditables = useMemo(() => currentDesignSnap?.design?.editables ?? [], [currentDesignSnap?.design?.editables]);
   const currentDesignProps = useMemo(() => (currentDesignSnap?.design?.props || {}) as Record<string, unknown>, [currentDesignSnap?.design?.props]);
@@ -3873,6 +3874,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                 layerEntry={layerEntry}
                 designLoadFailed={!!currentSnap?.designLoadFailed && !currentSnap.design}
                 onLayerReady={setReadyLayerSnapshot}
+                onSvgLayerCanvas={setSvgLayerCanvas}
                 key={getEditorCanvasKey({ viewIndex, image: timeline[viewIndex], videoId: isViewingVideoV2 ? currentSnap?.id : isViewingVideo ? currentVideo?.id || 'legacy-video' : undefined, videoUrl: currentVideo?.videoUrl, snapshotVideoUrl: currentSnap?.videoMeta?.videoUrl, annotationMode })}
                 timeline={timeline}
                 currentIndex={viewIndex}
@@ -4384,6 +4386,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                     key={currentDesignSnap?.id}
                     loading={isDesignLoading || ownershipPending || (layerEntry && readyLayerSnapshot !== currentDesignSnap?.id)}
                     editables={allDesignEditables}
+                    svgCanvas={svgLayerCanvas?.snapshotId === currentDesignSnap?.id ? svgLayerCanvas?.container : undefined}
                     renderedOrder={renderedEditableOrder?.snapshotId === currentDesignSnap?.id ? renderedEditableOrder?.ids : undefined}
                     onHistorySeek={handleDesignHistorySeek}
                     props={currentDesignProps}
