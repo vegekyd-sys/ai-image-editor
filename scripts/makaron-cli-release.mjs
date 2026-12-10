@@ -47,8 +47,39 @@ function checkVersionChange(base,pkg,contents){
   if(run('git',['diff','--name-only',base,'--','packages/makaron-cli']).trim().split('\n').some(packedPath))changed=true;
   assert(!changed||old.version!==pkg.version,'Shipped CLI contents changed without a version bump');
 }
+async function checkPublicSkill(contents) {
+  const origin = 'https://www.makaron.app';
+  const discoveryPath = '/.well-known/agent-skills';
+  const bundledRoot = 'skills/makaron/';
+  const canonicalPath = `${discoveryPath}/makaron/SKILL.md`;
+  const skill = contents.get(`${bundledRoot}SKILL.md`);
+  const digest = `sha256:${createHash('sha256').update(skill).digest('hex')}`;
+  async function fetchPublicFile(pathname) {
+    const response = await fetch(`${origin}${pathname}`, { signal: AbortSignal.timeout(15000) });
+    assert(response.ok, `Public Skill check failed: ${origin}${pathname} returned HTTP ${response.status}`);
+    return response;
+  }
+
+  const indexPath = `${discoveryPath}/index.json`;
+  const index = await (await fetchPublicFile(indexPath)).json();
+  assert(Array.isArray(index.skills) && index.skills.some(entry => entry.name === 'makaron' && entry.url === canonicalPath && entry.digest === digest),
+    `Public Skill discovery does not point to the packaged Skill: ${origin}${indexPath}`);
+
+  const publicCopies = [
+    ['/skill.md', skill],
+    ...[...contents].filter(([file]) => file.startsWith(bundledRoot)).map(([file, bytes]) => [
+      `${discoveryPath}/makaron/${file.slice(bundledRoot.length)}`, bytes,
+    ]),
+  ];
+  await Promise.all(publicCopies.map(async ([pathname, bundled]) => {
+    const response = await fetchPublicFile(pathname);
+    assert(Buffer.from(await response.arrayBuffer()).equals(bundled),
+      `Public Skill differs from the npm tarball: ${origin}${pathname}`);
+  }));
+  console.log('Production Skill, discovery digest and bundled references match the npm tarball.');
+}
 async function main(){
-  assert(args.includes('--prepare')||args.includes('--verify'),'Use --prepare [--base <commit>] or --verify --tarball <inspected.tgz> [--report <json>]');
+  assert(args.includes('--prepare')||args.includes('--verify'),'Use --prepare [--base <commit>] [--check-public-skill] or --verify --tarball <inspected.tgz> [--report <json>]');
   const pkg=packageContract();
   const checks=args.includes('--prepare')?['check:skill-sync','test:skill-sync','test:cli','lint:agent-docs']:['check:skill-sync'];
   for(const check of checks)run('pnpm',['run',check],{stdio:'inherit'});
@@ -58,6 +89,7 @@ async function main(){
     const packed=JSON.parse(run('npm',['pack',pkgDir,'--ignore-scripts','--json','--pack-destination',out]))[0];
     const file=path.join(out,packed.filename),inspected=inspectTarball(file,pkg);
     checkVersionChange(value('--base'),pkg,inspected.contents);
+    if (args.includes('--check-public-skill')) await checkPublicSkill(inspected.contents);
     const report={kind:'prepared-not-published',name:pkg.name,version:pkg.version,tarball:file,shasum:inspected.shasum,files:[...inspected.contents.keys()],catalogRevision:inspected.catalog.revision,entries:inspected.catalog.entries.map(e=>e.name)};
     fs.writeFileSync(path.join(out,'prepared.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));return;
   }
@@ -78,6 +110,7 @@ async function main(){
     const discovered=JSON.parse(run(process.execPath,[bin,'skills','list','--built-in','--json']));
     const names=new Set((Array.isArray(discovered)?discovered:discovered.skills||discovered.data?.skills||discovered.data||[]).map(e=>e.name));
     for(const entry of inspected.catalog.entries)assert(names.has(entry.name),`Live service does not expose ${entry.name}`);
+    await checkPublicSkill(inspected.contents);
     const report={kind:'registry-fresh-install-readonly-accepted',version:pkg.version,latest:tags.latest,shasum:inspected.shasum,filesCompared:inspected.contents.size,catalogRevision:inspected.catalog.revision,discoveredEntries:inspected.catalog.entries.map(e=>e.name),mediaOperationsExecuted:0};
     if(value('--report'))fs.writeFileSync(path.resolve(value('--report')),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
   }finally{fs.rmSync(temp,{recursive:true,force:true});}
