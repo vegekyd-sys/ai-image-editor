@@ -81,6 +81,7 @@ export async function resolveExportAudioProp(
 
 const projectMediaPath = /^\/storage\/v1\/object\/public\/images\/([\w-]+)\/([\w-]+)\/((?:[\w-][\w.-]*\/)*[\w-][\w.-]*)$/
 const audioExtension = /\.(?:wav|mp3|m4a|aac|ogg|opus|flac|pcm)$/i
+const verifiableAudioExtension = /\.(mp3|wav|ogg)$/i
 
 function mapPropStrings<T>(value: T, map: (value: string) => string): T {
   if (typeof value === 'string') return map(value) as T
@@ -91,9 +92,23 @@ function mapPropStrings<T>(value: T, map: (value: string) => string): T {
   return value
 }
 
-async function hasVerifiedAudioReplacement(original: string, replacement: string): Promise<boolean> {
+function matchesAudioHeader(bytes: Buffer, extension: string): boolean {
+  switch (extension.toLowerCase()) {
+    case 'mp3':
+      // MP3 may start with an ID3 tag or a MPEG Layer III frame.
+      return bytes.toString('ascii', 0, 3) === 'ID3' || (bytes[0] === 0xff && (bytes[1] & 0xe6) === 0xe2)
+    case 'wav':
+      return bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WAVE'
+    case 'ogg':
+      return bytes.toString('ascii', 0, 4) === 'OggS'
+    default:
+      return false
+  }
+}
+
+async function hasVerifiedAudioReplacement(original: string, replacement: string, extension?: string): Promise<boolean> {
   // Probe the public object URLs without forwarding Storage credentials or following redirects.
-  const options = { redirect: 'error', cache: 'no-store' } as const
+  const options = { credentials: 'omit', redirect: 'error', cache: 'no-store' } as const
   try {
     const source = await fetch(original, {
       ...options,
@@ -108,8 +123,33 @@ async function hasVerifiedAudioReplacement(original: string, replacement: string
       if (source.status !== 404) return false
     }
 
-    const target = await fetch(replacement, { ...options, method: 'HEAD', signal: AbortSignal.timeout(5000) })
-    return target.ok && /^audio\//i.test(target.headers.get('content-type') || '')
+    const target = await fetch(replacement, {
+      ...options,
+      ...(extension ? { headers: { Range: 'bytes=0-11' } } : { method: 'HEAD' }),
+      signal: AbortSignal.timeout(5000),
+    })
+    const isAudio = /^audio\//i.test(target.headers.get('content-type') || '')
+    if (!extension) return target.ok && isAudio
+    const range = /^bytes 0-11\/(\d+)$/.exec(target.headers.get('content-range') || '')
+    if (!isAudio || target.status !== 206 || !target.body || !range || Number(range[1]) < 12) {
+      await target.body?.cancel()
+      return false
+    }
+
+    const reader = target.body.getReader()
+    const bytes = Buffer.alloc(12)
+    let offset = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) return offset === bytes.length && matchesAudioHeader(bytes, extension)
+        if (offset + value.length > bytes.length) return false
+        bytes.set(value, offset)
+        offset += value.length
+      }
+    } finally {
+      await reader.cancel()
+    }
   } catch {
     return false
   }
@@ -125,17 +165,30 @@ export async function resolveExportProjectAudioProps(
   if (!props || !/^[\w-]+$/.test(projectId) || !/^[\w-]+$/.test(userId)) return props
   const root = new URL(supabase.storage.from('images').getPublicUrl('').data.publicUrl)
   const origins = new Set([root.origin, 'https://cdn.makaron.app'])
-  const candidates = new Map<string, string>()
+  const candidates = new Map<string, { url: string; extension?: string }>()
   mapPropStrings(props, value => {
     if (!URL.canParse(value)) return value
     const url = new URL(value)
     if (value !== url.origin + url.pathname) return value
     const path = projectMediaPath.exec(url.pathname)
-    if (!path || path[1] === userId || path[2] !== projectId || !audioExtension.test(path[3])) return value
+    if (!path) return value
+    const [, owner, directory, suffix] = path
+    let replacementSuffix = suffix
+    let extension: string | undefined
+    if (directory === 'audio' && !suffix.includes('/')) {
+      if (owner !== userId) return value
+      extension = verifiableAudioExtension.exec(suffix)?.[1]
+      if (!extension) return value
+      replacementSuffix = `audio/${suffix}`
+    } else if (owner === userId || directory !== projectId || !audioExtension.test(suffix)) {
+      return value
+    }
     if (!origins.has(url.origin) && !origins.has(new URL(toPublicStorageUrl(value)).origin)) return value
 
-    const [, , , suffix] = path
-    candidates.set(value, `${url.origin}/storage/v1/object/public/images/${userId}/${projectId}/${suffix}`)
+    candidates.set(value, {
+      url: `${url.origin}/storage/v1/object/public/images/${userId}/${projectId}/${replacementSuffix}`,
+      extension,
+    })
     return value
   })
   if (!candidates.size) return props
@@ -145,7 +198,7 @@ export async function resolveExportProjectAudioProps(
   if (projectError || project?.id !== projectId) return props
 
   const replacements = new Map<string, string>()
-  await Promise.all([...candidates].map(async ([original, replacement]) => {
+  await Promise.all([...candidates].map(async ([original, { url: replacement, extension }]) => {
     const { data, error } = await supabase.from('project_music')
       .select('audio_url')
       .eq('project_id', projectId)
@@ -154,7 +207,7 @@ export async function resolveExportProjectAudioProps(
       .eq('audio_url', replacement)
       .limit(2)
     if (!error && data?.length === 1 && data[0].audio_url === replacement
-      && await hasVerifiedAudioReplacement(original, replacement)) {
+      && await hasVerifiedAudioReplacement(original, replacement, extension)) {
       replacements.set(original, replacement)
     }
   }))
