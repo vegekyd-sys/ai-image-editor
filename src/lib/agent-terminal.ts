@@ -70,7 +70,9 @@ export function classifyModelTermination(
       if (/maximum context length is [\d,]+ tokens.*you requested [\d,]+ tokens/i.test(error.message)) {
         return { ok: false, retryable: false, code: 'context_length_exceeded', detail: describeModelStreamError(error) };
       }
-      if (/\bmessages\[\d+\]\.content\[\d+\]:\s*(?:failed to download image|you have uploaded an unsupported image)\b/i.test(error.message)) {
+      const unreadableImage = /\bmessages\[\d+\]\.content\[\d+\]:\s*(?:failed to download image|you have uploaded an unsupported image)\b/i;
+      const oversizedImage = /\bmessages\[\d+\]\.content\[\d+\]:\s*the image is too large to process: its width and height must each be at most \d[\d,]* pixels\b/i;
+      if (unreadableImage.test(error.message) || oversizedImage.test(error.message)) {
         return {
           ok: false,
           retryable: false,
