@@ -10,7 +10,8 @@ import { renderDesignVideo } from '@/lib/remotion-server'
 import * as workspace from '@/lib/workspace'
 
 vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: vi.fn() }))
-vi.mock('@/lib/remotion-server', () => ({
+vi.mock('@/lib/remotion-server', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/remotion-server')>(),
   prepareRemotionCodeForSandbox: (code: string) => code,
   renderDesignVideo: vi.fn(),
   renderDesignFrame: vi.fn(),
@@ -128,17 +129,33 @@ afterEach(() => {
 })
 
 describe('project audio recovery at the export worker', () => {
-  it('recovers the exact JSX track with a workspace WAV default on the render copy only', async () => {
-    const design = { code: legacyCode, props: {}, width: 320, height: 240, animation: { fps: 24, durationInSeconds: 1 } }
+  it.each([
+    ['source default', legacyCode, {}],
+    ['explicit merged prop', legacyCode.replace('media/narration.wav', 'media/default.wav'), { voUrl: malformedVoice }],
+    ['explicit direct prop', `
+      function Design(input) {
+        return <><Audio src={input.music}/><Audio src={input.audioMaster}/><Audio src={input.effect}/>
+          <span data-original={input.audioMaster}/></>;
+      }
+    `, { audioMaster: malformedVoice, unused: malformedVoice,
+      music: `${projectBase}audio/music.mp3`, effect: `${projectBase}audio/effect.wav` }],
+    ['explicit destructured prop', `
+      function Design({ music, narration: voiceover, effect }) {
+        return <><Audio src={music}/><Audio src={voiceover}/><Audio src={effect}/></>;
+      }
+    `, { narration: malformedVoice, music: `${projectBase}audio/music.mp3`, effect: `${projectBase}audio/effect.wav` }],
+  ])('recovers the exact JSX track from %s on the render copy only', async (_kind, sourceCode, props) => {
+    const design = { code: sourceCode, props, width: 320, height: 240, animation: { fps: 24, durationInSeconds: 1 } }
     const job: RemotionExportJob = {
       id: 'fixture-workspace-audio', project_id: 'project', user_id: 'owner', status: 'rendering',
       output_type: 'video', publish: true, metadata: { design },
     }
     const audible = () => new Response('synthetic audio', { status: 206 })
-    const { media, published } = fixture({ job,
+    const { db, media, published } = fixture({ job,
       workspaceRows: [indexedVoice],
       media: {
-        [malformedVoice]: () => Response.json({ code: 'NoSuchKey' }, { status: 404 }),
+        [malformedVoice]: sourceCode === legacyCode
+          ? () => Response.json({ code: 'NoSuchKey' }, { status: 404 }) : missing,
         [workspaceVoice]: () => wavPrefix(),
         [`${projectBase}audio/music.mp3`]: audible,
         [`${projectBase}audio/effect.wav`]: audible,
@@ -147,14 +164,17 @@ describe('project audio recovery at the export worker', () => {
     vi.stubEnv('REMOTION_RENDERER', 'local')
     vi.mocked(workspace.writeFile).mockResolvedValue({ success: true, storageUrl: `${root}owner/output.mp4` })
     const downloaded: string[] = []
+    const originalDraft = JSON.stringify(design)
     vi.mocked(renderDesignVideo).mockImplementation(async renderCopy => {
-      expect(renderCopy.code).toContain(legacyCode.split('function Design')[0])
+      if (sourceCode === legacyCode) expect(renderCopy.code).toContain(legacyCode.split('function Design')[0])
+      expect(renderCopy.props).toEqual(props)
       // Compile and execute only this test's synthetic composition to inspect the actual src values.
       const { code } = transform(renderCopy.code, { transforms: ['jsx'], jsxRuntime: 'classic' })
       const audioSources: string[] = []
       const Audio = Symbol('Audio')
-      const React = { createElement: (type: unknown, props: { src: string }) => {
+      const React = { createElement: (type: unknown, props: { src: string; 'data-original': string }) => {
         if (type === Audio) audioSources.push(props.src)
+        if (type === 'span') expect(props['data-original']).toBe(malformedVoice)
       } }
       new Function('React', 'Audio', 'incoming', `${code}\nDesign(incoming);`)(React, Audio, renderCopy.props)
       for (const url of audioSources) {
@@ -170,8 +190,12 @@ describe('project audio recovery at the export worker', () => {
     expect(result.job.status).toBe('completed')
     expect(downloaded).toEqual([`${projectBase}audio/music.mp3`, workspaceVoice, `${projectBase}audio/effect.wav`])
     expect(media.mock.calls.map(([url]) => url)).toEqual([malformedVoice, workspaceVoice, ...downloaded])
+    expect(db.mock.calls.map(([url]) => new URL(String(url)).pathname)
+      .filter(path => ['/rest/v1/projects', '/rest/v1/workspace_files'].includes(path)))
+      .toEqual(['/rest/v1/projects', '/rest/v1/workspace_files'])
     expect(result.design).toMatchObject(design)
     expect(result.job.metadata?.design).toEqual(design)
+    expect(JSON.stringify(design)).toBe(originalDraft)
     expect(published).toHaveBeenCalledTimes(1)
     expect(workspace.writeFile).toHaveBeenCalledTimes(1)
     expect(workspace.writeFile).toHaveBeenCalledWith(expect.stringMatching(/\.mp4$/), expect.any(Buffer), expect.anything(), 'owner', 'video/mp4')
@@ -245,6 +269,26 @@ describe('project audio recovery at the export worker', () => {
     }), expect.anything())
     expect(media.mock.calls.map(([url]) => url)).toEqual([oldMusic, musicUrl])
     expect(design.props.audio).toBe(projectAudioRef(voiceId))
+  })
+
+  it('keeps the stable track resolution when its URL resembles a workspace WAV candidate', async () => {
+    const design = { code: 'function Design(input) { return <Audio src={input.audio}/>; }', width: 320, height: 240,
+      props: { audio: projectAudioRef(voiceId), unused: malformedVoice } }
+    const job: RemotionExportJob = {
+      id: 'fixture-stable-workspace-shaped', project_id: 'project', user_id: 'owner', status: 'rendering',
+      output_type: 'video', publish: false, metadata: { design },
+    }
+    const { db, media } = fixture({ job, tracks: [{ ...track(malformedVoice), id: voiceId }], workspaceRows: [indexedVoice] })
+    vi.stubEnv('REMOTION_RENDERER', 'local')
+    vi.mocked(workspace.writeFile).mockResolvedValue({ success: true, storageUrl: `${root}owner/output.mp4` })
+    vi.mocked(renderDesignVideo).mockResolvedValue(Buffer.from('fixture output'))
+
+    await runRemotionExportJob(job.id)
+
+    expect(renderDesignVideo).toHaveBeenCalledWith(expect.objectContaining({ code: design.code,
+      props: { audio: malformedVoice, unused: malformedVoice } }), expect.anything())
+    expect(db.mock.calls.map(([url]) => new URL(String(url)).pathname)).not.toContain('/rest/v1/workspace_files')
+    expect(media).not.toHaveBeenCalled()
   })
   it('keeps good, external and cross-project references without probing them', async () => {
     const { client, db, media } = fixture()
@@ -379,6 +423,30 @@ describe('workspace WAV recovery guards', () => {
     const { client, media } = fixture({ workspaceRows: [indexedVoice] })
     const input = { ...design, props: { voUrl: voiceUrl } }
     expect(await repair(client, input)).toBe(input)
+    expect(media).not.toHaveBeenCalled()
+  })
+
+  it('keeps a live explicit workspace-shaped source after only probing the original', async () => {
+    const { client, db, media } = fixture({ workspaceRows: [indexedVoice], media: { [malformedVoice]: () => wavPrefix() } })
+    const input = { ...design, code: 'function Design(props) { return <Audio src={props["audioMaster"]}/>; }',
+      props: { audioMaster: malformedVoice } }
+    expect(await repair(client, input)).toBe(input)
+    expect(db).toHaveBeenCalledTimes(1)
+    expect(media.mock.calls.map(([url]) => url)).toEqual([malformedVoice])
+  })
+
+  it.each([
+    ['not read by Audio', 'function Design(props) { return <div>{props.audioMaster}</div>; }', malformedVoice],
+    ['read on child props', 'function Child(props) { return <Audio src={props.audioMaster}/>; }\n'
+      + 'function Design(props) { return <Child audioMaster={props.other}/>; }', malformedVoice],
+    ['read on shadowed props', 'function Design(props) { const child = props => <Audio src={props.audioMaster}/>; return child({}); }', malformedVoice],
+    ['external URL', 'function Design(props) { return <Audio src={props.audioMaster}/>; }', malformedVoice.replace(origin, 'https://external.example.test')],
+    ['ambiguous sites', 'function Design(props) { return <><Audio src={props.audioMaster}/><Audio src={props.audioMaster}/></>; }', malformedVoice],
+  ])('does not probe an explicit prop %s', async (_kind, code, audioMaster) => {
+    const { client, db, media } = fixture({ workspaceRows: [indexedVoice] })
+    const input = { ...design, code, props: { audioMaster } }
+    expect(await repair(client, input)).toBe(input)
+    expect(db).not.toHaveBeenCalled()
     expect(media).not.toHaveBeenCalled()
   })
 })

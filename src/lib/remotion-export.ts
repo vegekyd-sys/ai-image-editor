@@ -892,7 +892,7 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
     const preparedMedia = job.output_type === 'video'
       ? await prepareRemotionExportMedia(await repairWorkspaceAudioForExport(resolvedDesign, {
           projectId: job.project_id, userId: job.user_id, supabase: admin,
-        }), {
+        }, design.props), {
           userId: job.user_id,
           onHeartbeat: async () => {
             const { error } = await admin.from('remotion_export_jobs').update({heartbeat_at: nowIso()}).eq('id', job.id)
