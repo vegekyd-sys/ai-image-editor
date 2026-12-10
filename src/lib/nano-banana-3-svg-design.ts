@@ -49,7 +49,7 @@ function cssClasses(root: XmlElement) {
   return rules;
 }
 
-type TextBinding = { field: EditableField; leaf: XmlElement };
+type TextLeaf = { field: EditableField; slice?: { start: number; end?: number } };
 type Layer = { node: XmlElement; field?: EditableField; linked?: LinkedSubject };
 type Bounds = readonly [number, number, number, number];
 type LinkedSubject = { source: XmlElement; primaryUse: XmlElement; field: EditableField; bounds: Bounds };
@@ -98,13 +98,13 @@ function fragment(node: XmlElement) {
 
 // Keep the original SVG in project storage. Only the embedded images in the
 // interactive copy need to fit the normal design payload budget.
-async function compactCanvasRasters(sources: string[]): Promise<string[]> {
+async function compactCanvasRasters(sources: string[], quality: number): Promise<string[]> {
   const compacted: string[] = [];
   for (const source of sources) {
     const data = parseImageDataUrl(source);
     if (!data || source.length < 64 * 1024) { compacted.push(source); continue; }
     const raster = sharp(Buffer.from(data.base64, 'base64'), { limitInputPixels: 16_777_216 });
-    const bytes = await raster.webp({ quality: 93, alphaQuality: 100, effort: 4 }).toBuffer();
+    const bytes = await raster.webp({ quality, alphaQuality: 100, effort: 4 }).toBuffer();
     const url = `data:image/webp;base64,${bytes.toString('base64')}`;
     compacted.push(url.length < source.length ? url : source);
   }
@@ -113,9 +113,8 @@ async function compactCanvasRasters(sources: string[]): Promise<string[]> {
 
 /** Translate validated SVG into an ordinary Makaron editable scene. Keep SVG filters,
  * text paths, and use references native so the browser and still exporter render them alike. */
-export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design: DesignPayload; original: Buffer }> {
-  if (bytes.length > MAX_EDITABLE_SVG_BYTES) throw new Error('The SVG is too large to edit on this canvas.');
-  const validated = validateGeneratedSvg(bytes, { embeddedRaster: true });
+export async function buildNanoBananaSvgDesign(bytes: Buffer, maxBytes = MAX_EDITABLE_SVG_BYTES): Promise<{ design: DesignPayload; original: Buffer }> {
+  const validated = validateGeneratedSvg(bytes, { embeddedRaster: true, maxBytes });
   const original = Buffer.from(validated);
   const document = new DOMParser().parseFromString(validated, 'image/svg+xml');
   const root = document.documentElement!;
@@ -163,21 +162,28 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
     }
   }
 
-  const textBindings = new Map<XmlElement, TextBinding>();
-  const textLeafBindings = new Map<XmlElement, TextBinding>();
+  const textBindings = new Map<XmlElement, EditableField>();
+  const textLeafBindings = new Map<XmlElement, TextLeaf>();
   function registerText(node: XmlElement) {
-    if (textBindings.has(node)) return textBindings.get(node)!.field;
-    const text = node.textContent?.trim();
-    if (!text) return undefined;
+    const registered = textBindings.get(node);
+    if (registered) return registered;
     const children = elements(node);
-    // Keep glyph layout of a curved label or styled line. Complex multi-run
-    // typography stays as authored instead of collapsing distinct style runs.
-    if (children.length && (children.length !== 1 || !['textPath', 'tspan'].includes(children[0].localName!)
-      || elements(children[0]).length || Array.from(node.childNodes).some(child => child.nodeType === 3 && child.textContent?.trim()))) return undefined;
-    const field = newField('text', text.slice(0, 100));
-    const binding = { field, leaf: children[0] ?? node };
-    textBindings.set(node, binding);
-    textLeafBindings.set(binding.leaf, binding);
+    const leaves = children.length ? children : [node];
+    if (children.length && (leaves.some(child => elements(child).length)
+      || Array.from(node.childNodes).some(child => (child.nodeType === 3 || child.nodeType === 4) && child.textContent?.trim())
+      || (leaves.length === 1 ? !['textPath', 'tspan'].includes(leaves[0].localName!)
+        : leaves.some(child => child.localName !== 'tspan')))) return undefined;
+    const content = leaves.map(leaf => leaf.textContent ?? '');
+    const text = content.join('');
+    if (!text.trim()) return undefined;
+    const field = newField('text', text.trim().slice(0, 100));
+    textBindings.set(node, field);
+    let start = 0;
+    for (const [index, leaf] of leaves.entries()) {
+      const end = start + Array.from(content[index]).length;
+      textLeafBindings.set(leaf, { field, ...(leaves.length > 1 ? { slice: { start, end: index === leaves.length - 1 ? undefined : end } } : {}) });
+      start = end;
+    }
     values[field.id] = text;
     return field;
   }
@@ -253,7 +259,7 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
   if (!editables.length) throw new Error('The SVG contains no editable layers.');
   const referencedTextFields = new Set(Array.from(textSourceByUse.values()).flatMap(source =>
     (source.localName === 'text' ? [source] : Array.from(source.getElementsByTagName('text')))
-      .map(node => textBindings.get(node)?.field.id)));
+      .map(node => textBindings.get(node)?.id)));
 
   const declaredLayerIds = editables.map(field => field.id);
   values._layerState = { order: declaredLayerIds, deleted: [] };
@@ -310,13 +316,15 @@ export async function buildNanoBananaSvgDesign(bytes: Buffer): Promise<{ design:
       `<g${attrCode(node, options.clone, marker, false, true)}>${draw(textSource, { clone: true })}</g>`);
     const text = textBindings.get(node);
     const leaf = textLeafBindings.get(node);
-    const marker = options.inDefs ? undefined : options.marker ?? text?.field.id;
+    const marker = options.inDefs ? undefined : options.marker ?? text?.id;
     const inDefs = options.inDefs || node.localName === 'defs';
     const childOptions = { inDefs, clone: options.clone };
-    const body = leaf ? `{props.${leaf.field.id}}` : Array.from(node.childNodes).map(child =>
+    const valueCode = leaf && `props.${leaf.field.id}`;
+    const leafCode = leaf?.slice ? `Array.from(String(${valueCode} ?? '')).slice(${leaf.slice.start}${leaf.slice.end === undefined ? '' : `,${leaf.slice.end}`}).join('')` : valueCode;
+    const body = leafCode ? `{${leafCode}}` : Array.from(node.childNodes).map(child =>
       child.nodeType === 1 ? draw(child as XmlElement, childOptions)
         : (child.nodeType === 3 || child.nodeType === 4) && child.textContent?.trim() ? `{${jsxString(child.textContent)}}` : '').join('');
-    const fieldId = text?.field.id;
+    const fieldId = text?.id;
     const drawnNode = (innerMarker?: string) =>
       `<${node.localName}${attrCode(node, options.clone || options.linkedSource, innerMarker)}>${body}</${node.localName}>`;
     if (fieldId && referencedTextFields.has(fieldId)) {
@@ -366,8 +374,9 @@ export default function Composition(props) {
 }`;
   const rasterSources = Array.from(rasterIndexes.keys());
   let code = renderCode(rasterSources);
-  if (Buffer.byteLength(code) > MAX_CANVAS_CODE_BYTES && rasterSources.length) {
-    code = renderCode(await compactCanvasRasters(rasterSources));
+  for (const quality of [93, 80, 64]) {
+    if (Buffer.byteLength(code) <= MAX_CANVAS_CODE_BYTES || !rasterSources.length) break;
+    code = renderCode(await compactCanvasRasters(rasterSources, quality));
   }
   if (Buffer.byteLength(code) > MAX_CANVAS_CODE_BYTES) throw new Error('The SVG is too large to edit on this canvas.');
   return { original, design: { code, width, height, props: values, editables } };

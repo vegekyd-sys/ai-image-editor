@@ -14,6 +14,7 @@ import { imagePricingInput } from '@/lib/billing/image-pricing-policy';
 import { normalizeImageModelId } from '@/lib/image-model-capabilities';
 import { flux31BoundingBoxesSchema } from '@/lib/flux31-layout';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from '@/lib/nano-banana-3-options';
+import { describeIndependentSvgParts, independentSvgPartsSchema } from '@/lib/nano-banana-3-layer-options';
 import { Flux31ImageError, flux31Endpoint } from '@/lib/models/flux31-image';
 
 const { getToolPrice, getTokenRate } = vi.hoisted(() => ({ getToolPrice: vi.fn(), getTokenRate: vi.fn() }));
@@ -44,7 +45,7 @@ function setup(provider = 'azure') {
     flux31BoundingBoxesSchema, Flux31ImageError, flux31Endpoint, NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS,
     createImageSubmissionJournal: () => ({ claim: async () => {}, save: async () => {} }),
     createKlingImage4Journal: () => ({ beforeKlingImage4Submit: async () => {}, onKlingImage4Receipt: async () => {} }),
-    generateImageToolPrompt: '', normalizeGenerateImageMediaIndex, formatImageCapabilitiesForAgent, ImageCapabilityError, planImageGeneration,
+    generateImageToolPrompt: '', describeIndependentSvgParts, independentSvgPartsSchema, normalizeGenerateImageMediaIndex, formatImageCapabilitiesForAgent, ImageCapabilityError, planImageGeneration,
     validateImageIndex: (images: string[], index: number) => images[index - 1] ? { idx: index - 1 } : { error: 'Invalid media index' }, getToolPrice, isBillingEnabled,
     editImage, requireCredits, deductCredits, refreshSnapshotUrls: vi.fn(), console, crypto: webcrypto,
     require: (name: string) => {

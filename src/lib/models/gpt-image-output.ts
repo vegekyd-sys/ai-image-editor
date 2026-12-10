@@ -27,9 +27,11 @@ function validateSvgCss(css: string) {
 }
 
 /** Reject active/external SVG content, retain genuine vector paths. Render only as img, never inline HTML. */
-export function validateGeneratedSvg(buffer: Buffer, options?: { embeddedRaster?: true }): string {
+export function validateGeneratedSvg(buffer: Buffer, options?: { embeddedRaster?: true; maxBytes?: number }): string {
+  const maxBytes = options?.maxBytes ?? (options?.embeddedRaster ? 25 : 5) * 1024 * 1024;
+  if (buffer.length > maxBytes) throw new GeneratedSvgValidationError('Unsupported SVG document');
   const source = buffer.toString('utf8');
-  if (buffer.length > (options?.embeddedRaster ? 25 : 5) * 1024 * 1024 || /<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(source)) throw new GeneratedSvgValidationError('Unsupported SVG document');
+  if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(source)) throw new GeneratedSvgValidationError('Unsupported SVG document');
   const document = new DOMParser({ onError: (level) => { throw new GeneratedSvgValidationError(`Invalid SVG XML (${level})`); } }).parseFromString(source, 'image/svg+xml');
   const root = document.documentElement;
   if (!root || root.localName !== 'svg' || root.namespaceURI !== SVG_NS) throw new GeneratedSvgValidationError('Expected SVG root');

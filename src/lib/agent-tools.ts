@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from './nano-banana-3-options';
+import { describeIndependentSvgParts, independentSvgPartsSchema } from './nano-banana-3-layer-options';
 import { NanoBanana3RequestError } from './models/nano-banana-3';
 import { flux31BoundingBoxesSchema } from './flux31-layout';
 import { Flux31ImageError, flux31Endpoint, type Flux31ImageReceipt } from './models/flux31-image';
@@ -1445,7 +1446,7 @@ function stagePublishedLayerDesign(ctx: AgentContext, result: {
 
 function createSeparateSvgLayerTool({ ctx }: AgentToolFactoryScope) {
   return tool({
-    description: 'Find and separate an existing named object in the current editable image canvas (e.g. “海豚也分出来”). Call with no part_id to list existing groups; then pass the exact part_id and a short label in the user’s language. The object becomes individually movable with the original pixels and placement, and the app opens the saved version. No image generation, re-segmentation, run_code, or publish_draft is needed. If the canvas has no matching separate artwork, report that limit or ask which object they mean; do not switch to a paid image route on your own.',
+    description: 'Find and separate an existing named object in the current editable image canvas (e.g. “海豚也分出来”). Call with no part_id to list existing groups; then pass the exact part_id and a short label in the user’s language. An editable child can already move independently of its parent, and still follows when the parent moves. Do not separate it again just because it has a parent. When a part is newly separated, the app opens the saved version. No image generation, re-segmentation, run_code, or publish_draft is needed. If the canvas has no matching separate artwork, report that limit or ask which object they mean; do not switch to a paid image route on your own.',
     inputSchema: z.object({
       part_id: z.string().min(1).max(200).optional().describe('Exact ID returned by this tool. Omit to list available parts.'),
       label: z.string().trim().min(1).max(100).optional().describe('Layer label in the user’s language.'),
@@ -1579,10 +1580,7 @@ function createGenerateImageTool(
         aspectRatio: z.string().optional().describe('Target aspect ratio e.g. "4:5", "1:1", "16:9". For a pure existing-image cutout, omit this field to preserve the source canvas. If the user explicitly requests a new transparent layout/canvas ratio, pass it.'),
         background: z.enum(['auto', 'opaque', 'transparent']).optional().describe('Output background preference. Set "transparent" for transparent/no background, background removal, 抠图/抠像/去背景 or reusable alpha assets. Also pass media_index for source-image cutout. Conflicts are resolved to deliver an image; see the capability table.'),
         nanoBananaTask: z.enum(NANO_BANANA_3_TASKS).optional().describe('Nano Banana 3 native upscale or aligned raster layers. Supply one source media_index. Upscale uses 2K by default or 4K/8K when requested. Layers returns PNG assets in stack order, published as an editable Makaron canvas. For layered SVG, set outputFormat to svg and omit nanoBananaTask.'),
-        independent_svg_parts: z.array(z.object({
-          id: z.string().regex(/^layer-[a-z][a-z0-9-]{0,49}$/),
-          label: z.string().trim().min(1).max(100),
-        })).max(8).optional().describe('Only for Nano Banana 3 SVG. Name any artwork the user explicitly wants to move independently while it still follows a parent group. Use a unique English group ID such as layer-dolphin and a display label in the user’s language. The same requested groups will be opened on the delivered canvas. Omit for plain text fields or effects that only need to follow their subject.'),
+        independent_svg_parts: independentSvgPartsSchema.optional().describe('Only for Nano Banana 3 SVG. Name any artwork the user explicitly wants to move independently while it still follows a parent group. Use a unique English group ID such as layer-dolphin and a display label in the user’s language. The same requested groups will be opened on the delivered canvas. Omit for plain text fields or effects that only need to follow their subject.'),
         mask_media_index: z.number().int().positive().optional().describe('User-provided binary PNG mask for Nano Banana 3. Requires a separate base media_index. White is edited; black is retained. Only pass when the user supplied a mask.'),
         flux31BoundingBoxes: flux31BoundingBoxesSchema.optional().describe('FLUX 3.1 Image layout for explicit model flux-3.1-image. Add at most 32 boxes with normalized 0–1 edges. Use box for placement. To move or remove a reference object use its zero-based source_image_index, source_box and optional target_box. Refer to a labeled object as <label> in editPrompt.'),
         midjourney: z.object({
@@ -1722,10 +1720,7 @@ function createGenerateImageTool(
         const requestedParts = billingModel === NANO_BANANA_3_ID && outputFormat === 'svg'
           ? independent_svg_parts ?? []
           : [];
-        const artworkInstructions = requestedParts.length
-          ? ['Place each independently movable part once within its intended parent group. Use these exact SVG group IDs and keep their original lower paint slots clean:',
-            ...requestedParts.map(({ id, label }) => `${id} — ${label}`)].join('\n')
-          : '';
+        const artworkInstructions = describeIndependentSvgParts(requestedParts);
         const imageStartedAt = Date.now();
         const skillResult = await editImage(
           { editPrompt: artworkInstructions ? `${editPrompt}\n\n${artworkInstructions}` : editPrompt, ...klingJournal, flux31Journal, flux31BoundingBoxes, nanoBanana3Journal, maskImage, nanoBananaTask, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: billingModel === NANO_BANANA_3_ID ? billingModel : resolvedModel, isNsfw: ctx.isNsfw,
@@ -1827,13 +1822,12 @@ function createGenerateImageTool(
             return { success: false, terminal: true, taskId: skillResult.taskId, message: 'The layers could not be published to the canvas. Do not resubmit automatically.' };
           }
         }
-        let svgCanvasFallback = false;
         if (billingModel === NANO_BANANA_3_ID && outputFormat === 'svg' && !elementInput && ctx.supabase && ctx.userId
           && skillResult.taskId && skillResult.image?.startsWith('data:image/svg+xml;base64,') && batchImages[0]) {
           try {
-            const { prepareNanoBananaSvg, publishNanoBananaSvg } = await import('./publish-nano-banana-3-svg');
+            const { prepareProviderNanoBananaSvg, publishNanoBananaSvg } = await import('./publish-nano-banana-3-svg');
             const raw = Buffer.from(skillResult.image.slice('data:image/svg+xml;base64,'.length), 'base64');
-            const prepared = await prepareNanoBananaSvg(raw, skillResult.svgPreview, requestedParts);
+            const prepared = await prepareProviderNanoBananaSvg(raw, skillResult.svgPreview, requestedParts);
             const published = await publishNanoBananaSvg({ supabase: ctx.supabase, userId: ctx.userId,
               projectId: ctx.projectId, snapshotId: skillResult.taskId, originalUrl: batchImages[0], prepared });
             stagePublishedLayerDesign(ctx, published);
@@ -1848,7 +1842,8 @@ function createGenerateImageTool(
               editableText, editableArtwork, separatedParts: prepared.separatedParts, missingParts: prepared.missingParts,
               message: `Published the SVG as an editable Makaron canvas. Use the actual editable field inventory in this result. If a requested child is missing, list the published canvas with separate_svg_layer and try the existing part before reporting it as editable. Downloadable SVG original: ${published.originalUrl}.${ctx.deliverySurface === 'external' ? ` Edit: ${editUrl}` : ''}` };
           } catch {
-            svgCanvasFallback = true;
+            return { success: false, terminal: true, errorCode: 'nano_banana_svg_not_delivered', taskId: skillResult.taskId,
+              originalUrl: batchImages[0], message: `The original SVG was saved, but it could not be opened as an editable canvas. Downloadable SVG: ${batchImages[0]}` };
           }
         }
         const imageGeneration: import('@/types').PhotoMetadata['imageGeneration'] = {
@@ -1909,7 +1904,7 @@ function createGenerateImageTool(
           retakePreviewBase64, retakePreviewAnalysis,
           ...(runtime.spec.supportsImageInput && retakePreviewBase64 ? {retakeSourcePreviewBase64, retakeSourceTime:retake_source?.source_time} : {}),
           success: skillResult.success as true,
-          message: skillResult.message + (svgCanvasFallback ? ' The original SVG is available as a file; its structure could not be imported into the editable canvas.' : '') + indexInfo + (nanoBananaTask === 'layers'
+          message: skillResult.message + indexInfo + (nanoBananaTask === 'layers'
             ? ` Layers from back to front: ${mediaIndices.map(i => `<<<media_${i}>>>`).join(', ')}.` : mediaIndices.length > 1 ? ` Candidates: ${mediaIndices.map(i => `<<<media_${i}>>>`).join(', ')}. User can choose any candidate for further editing with an edit-capable model.` : '') + (receiptPath ? ` Provider receipt saved at ${receiptPath}.` : ''),
           ...(mediaIndices.length > 1 ? { mediaIndices, ...(nanoBananaTask === 'layers' ? { layerCount: mediaIndices.length } : { candidateCount: mediaIndices.length }) } : {}),
           ...(skillResult.taskId ? { taskId: skillResult.taskId } : {}),

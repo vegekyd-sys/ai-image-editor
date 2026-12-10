@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import { providerCostToCredits } from '../billing/token-rates';
 import type { ImagePricingInput } from '../billing/image-pricing-policy';
 import { validateImageModelRequest } from '../image-model-capabilities';
-import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_RATES as RATES, nanoBanana3Canvas, nanoBanana3OutputTokens } from '../nano-banana-3-options';
+import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_RATES as RATES, NANO_BANANA_3_SVG_MAX_BYTES, nanoBanana3Canvas, nanoBanana3OutputTokens } from '../nano-banana-3-options';
 import { readProviderImage } from '../provider-image-preflight';
 import { GeneratedSvgValidationError, validateGeneratedSvg } from './gpt-image-output';
 import { isImageBase64, parseImageDataUrl } from './image-data-url';
@@ -15,7 +15,6 @@ const MAX_PIXELS = 70_000_000;
 const MAX_INPUT_BYTES = 15 * 1024 * 1024;
 const MAX_TOTAL_INPUT_BYTES = 24 * 1024 * 1024;
 const PROVIDER = 'google';
-const MAX_SVG_BYTES = 25 * 1024 * 1024;
 
 export class NanoBanana3RequestError extends Error {
   constructor(message: string, public readonly taskId?: string) {
@@ -231,19 +230,25 @@ export const nanoBanana3Backend: ModelBackend = {
       const parts = (data.steps ?? []).filter(step => step.type === 'model_output').flatMap(step => step.content ?? []).filter(part => part.type === 'image');
       if (req.outputFormat === 'svg') {
         const svg = parts.find(part => part.mime_type === 'image/svg+xml');
-        if (!svg?.data) throw new NanoBanana3RequestError('Google returned no layered SVG.', taskId);
+        const previewData = parts.find(part => part.mime_type === 'image/png')?.data;
+        if (!svg?.data) {
+          const hasPreview = Boolean(previewData);
+          console.warn('[nano-banana-3] No editable SVG in completed provider result', { taskId, hasPreview });
+          throw new NanoBanana3RequestError(hasPreview
+            ? 'Google returned a flattened PNG preview only. No editable SVG canvas was created.'
+            : 'Google completed the request without returning a layered SVG or a PNG preview.', taskId);
+        }
         if (!isImageBase64(svg.data)) throw new NanoBanana3RequestError('Google returned invalid SVG image encoding.', taskId);
-        if (Buffer.byteLength(svg.data, 'base64') > MAX_SVG_BYTES) throw new NanoBanana3RequestError('Google returned an SVG larger than 25 MB.', taskId);
+        if (Buffer.byteLength(svg.data, 'base64') > NANO_BANANA_3_SVG_MAX_BYTES) throw new NanoBanana3RequestError('Google returned an SVG larger than 50 MiB.', taskId);
         let safe: string;
         try {
-          safe = validateGeneratedSvg(Buffer.from(svg.data, 'base64'), { embeddedRaster: true });
+          safe = validateGeneratedSvg(Buffer.from(svg.data, 'base64'), { embeddedRaster: true, maxBytes: NANO_BANANA_3_SVG_MAX_BYTES });
         } catch (error) {
           const diagnostic = error instanceof GeneratedSvgValidationError ? { reason: error.reason, element: error.element } : { reason: 'SVG parser failed' };
           console.warn('[nano-banana-3] SVG validation failed', { taskId, ...diagnostic });
           throw new NanoBanana3RequestError('Google returned an SVG that could not pass Makaron’s SVG validation.', taskId);
         }
         const usage = nanoBanana3Usage(data.usage, taskId, /<(?:[\w.-]+:)?image[\s/>]/.test(safe) ? 'layered' : 'vector');
-        const previewData = parts.find(part => part.mime_type === 'image/png')?.data;
         const svgPreview = previewData && isImageBase64(previewData) && Buffer.byteLength(previewData, 'base64') <= MAX_BYTES
           ? Buffer.from(previewData, 'base64') : undefined;
         await req.nanoBanana3Journal?.save({ taskId, status: 'completed' });

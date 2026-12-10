@@ -1,14 +1,15 @@
 import sharp from 'sharp';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { separateSvgSublayer } from './editor/svg-sublayers.server';
+import { NANO_BANANA_3_SVG_MAX_BYTES } from './nano-banana-3-options';
 import { buildNanoBananaSvgDesign } from './nano-banana-3-svg-design';
 import { SVG_CANVAS_DESCRIPTION, SVG_CANVAS_ORIGINAL_PROP } from './editor/svg-canvas-design';
 import { publishDesignSnapshot } from './publish-design';
 import { uploadImage } from './supabase/storage';
 
 export async function prepareNanoBananaSvg(bytes: Buffer, preview?: Buffer,
-  independentParts: ReadonlyArray<{ id: string; label: string }> = []) {
-  const imported = await buildNanoBananaSvgDesign(bytes);
+  independentParts: ReadonlyArray<{ id: string; label: string }> = [], maxBytes?: number) {
+  const imported = await buildNanoBananaSvgDesign(bytes, maxBytes);
   const { original } = imported;
   let design = imported.design;
   const separatedParts: string[] = [];
@@ -49,4 +50,9 @@ export async function publishNanoBananaSvg(input: {
   const published = await publishDesignSnapshot({ supabase, userId, projectId, snapshotId, design,
     description: SVG_CANVAS_DESCRIPTION, posterUrl, preserveExisting: true });
   return { ...published, design, originalUrl };
+}
+
+export function prepareProviderNanoBananaSvg(bytes: Buffer, preview?: Buffer,
+  independentParts?: ReadonlyArray<{ id: string; label: string }>) {
+  return prepareNanoBananaSvg(bytes, preview, independentParts, NANO_BANANA_3_SVG_MAX_BYTES);
 }

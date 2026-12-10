@@ -49,6 +49,10 @@ describe('Nano Banana 3 native contracts', () => {
     { response: 'not-json', error: 'Google responded, but its response could not be read' },
     { response: JSON.stringify({
       status: 'completed',
+      steps: [{ type: 'model_output', content: [{ type: 'image', mime_type: 'image/png', data: 'AAAB' }] }],
+    }), error: 'Google returned a flattened PNG preview only. No editable SVG canvas was created.' },
+    { response: JSON.stringify({
+      status: 'completed',
       steps: [{ type: 'model_output', content: [{
         type: 'image', mime_type: 'image/svg+xml',
         data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>').toString('base64'),

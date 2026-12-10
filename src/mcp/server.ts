@@ -1,4 +1,6 @@
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from '../lib/nano-banana-3-options';
+import { describeIndependentSvgParts, independentSvgPartsSchema } from '../lib/nano-banana-3-layer-options';
+import type { DirectNanoBananaLayersInput, deliverDirectNanoBananaLayers } from '../lib/nano-banana-3-direct-layers';
 import { NanoBanana3RequestError } from '../lib/models/nano-banana-3';
 import { flux31BoundingBoxesSchema } from '../lib/flux31-layout';
 import { Flux31ImageError, flux31Endpoint, type Flux31ImageReceipt } from '../lib/models/flux31-image';
@@ -86,6 +88,8 @@ export interface McpServerOptions {
   authenticateStdioAudio?: () => Promise<{ userId: string; keyId: string }>;
   /** Store hosted originals before billing, keeping large base64 payloads out of JSON responses. */
   publishImageOriginal?: (image: string, taskId: string, model: 'kling-image-4.0' | 'seedream-5.5' | 'flux-3.1-image' | typeof NANO_BANANA_3_ID) => Promise<string>;
+  canPublishImageLayers?: (projectId: string) => Promise<boolean>;
+  deliverImageLayers?: (input: DirectNanoBananaLayersInput) => ReturnType<typeof deliverDirectNanoBananaLayers>;
   /** HTTP user workspace receipt; saved before polling an accepted Seedream task. */
   onSeedream55Receipt?: import('../lib/models/types').GenerateImageRequest['onSeedream55Receipt'];
   /** HTTP clients receive original media bytes; stdio may save to disk. */
@@ -150,7 +154,7 @@ ${formatImageCapabilitiesForAgent()}
 
 When skill is set, the caller reads the skill prompt and supplies its instructions in editPrompt.
 Input image can be a local file path (stdio), URL, or base64 data URL. Kling Image 4.0, Seedream 5.5 and FLUX 3.1 Image require uploaded public HTTPS originals (the CLI uploads local files automatically). Omit image for text-to-image generation.
-Generation timing varies; report actual completion. Unknown submissions are never repeated. An independently assessed benign-character request may use one compatible alternate after a terminal provider refusal; callers must not add retries.`,
+Nano Banana 3 layer requests return structuredContent plus the original media links. Use nanoBananaTask=layers for a PNG stack or outputFormat=svg for an SVG document. Pass projectId to also save an editable canvas. Generation timing varies; report actual completion. Unknown submissions are never repeated. An independently assessed benign-character request may use one compatible alternate after a terminal provider refusal; callers must not add retries.`,
     {
       image: z.string().nullish().describe('Input image: local file path, URL, or base64 data URL. Omit for text-to-image generation.'),
       editPrompt: z.string().describe('For design/product/layout tasks, pass the user request verbatim in its original language with concise prior feedback. For ordinary edits, use specific English editing instructions'),
@@ -175,6 +179,8 @@ Generation timing varies; report actual completion. Unknown submissions are neve
       aspectRatio: z.string().nullish().describe('Target aspect ratio e.g. "4:5", "1:1", "16:9"'),
       flux31BoundingBoxes: flux31BoundingBoxesSchema.optional().describe('FLUX 3.1 Image layout for explicit model flux-3.1-image. Add at most 32 boxes with normalized 0–1 edges. Use box for placement. To move or remove a reference object use its zero-based source_image_index, source_box and optional target_box. Refer to a labeled object as <label> in editPrompt.'),
       nanoBananaTask: z.enum(NANO_BANANA_3_TASKS).optional().describe('Nano Banana 3 native upscale or ordered PNG layers. Requires one source image.'),
+      projectId: z.string().uuid().optional().describe('Optional owned Makaron project for a Nano Banana 3 PNG stack or SVG editable canvas. Omit for standalone assets.'),
+      independentSvgParts: independentSvgPartsSchema.optional().describe('Nano Banana 3 SVG only. Give exact layer-... group IDs and display labels for children that must move independently inside a parent.'),
       maskImage: z.string().optional().describe('Nano Banana 3 binary PNG mask, same dimensions as the opaque base. White is edited and black is preserved.'),
       imageRequestId: z.string().uuid().optional().describe('Required for hosted Nano Banana 3, Kling Image 4.0 and FLUX 3.1 Image: stable UUID per generation. Reuse on retry; the server never repeats an accepted or uncertain paid POST.'),
       background: z.enum(['auto', 'opaque', 'transparent']).nullish().describe('Output background preference. Set transparent for cutout/alpha assets. Explicit Kling Image 4.0 rejects transparent backgrounds and unsupported resolutions without fallback; see the capability table.'),
@@ -182,6 +188,15 @@ Generation timing varies; report actual completion. Unknown submissions are neve
     async (params) => {
       try {
         const plan = planImageGeneration({ image: params.image ?? undefined, references: params.referenceImages?.map(url => ({ url, role: 'reference' })), prompt: params.editPrompt, model: params.model ?? undefined, background: params.background ?? undefined, category: params.skill ?? undefined, aspectRatio: params.aspectRatio ?? undefined, imageResolution: params.imageResolution ?? undefined, imageQuality: params.imageQuality ?? undefined, imageReasoningEffort: params.imageReasoningEffort ?? undefined, outputFormat: params.outputFormat ?? undefined, frameCount: params.frameCount ?? undefined, frameDurationMs: params.frameDurationMs ?? undefined, gifFrameSize: params.gifFrameSize ?? undefined, flux31BoundingBoxes: params.flux31BoundingBoxes, maskImage: params.maskImage, nanoBananaTask: params.nanoBananaTask, isNsfw: params.isNsfw ?? undefined, midjourney: params.midjourney ?? undefined });
+        const layerFormat = plan.model === NANO_BANANA_3_ID
+          ? plan.request.outputFormat === 'svg' ? 'svg' : plan.request.nanoBananaTask === 'layers' ? 'png' : undefined
+          : undefined;
+        if (params.projectId && (!layerFormat || !options?.deliverImageLayers || !await options.canPublishImageLayers?.(params.projectId))) {
+          return { isError: true, content: [{ type: 'text' as const, text: 'Layer publication requires an owned project and Nano Banana 3 SVG or PNG layers. Nothing was submitted.' }] };
+        }
+        if (params.independentSvgParts?.length && layerFormat !== 'svg') {
+          return { isError: true, content: [{ type: 'text' as const, text: 'Independent SVG parts require Nano Banana 3 SVG output.' }] };
+        }
         const imageInputCount = (plan.request.image ? 1 : 0) + (plan.request.references?.length ?? 0);
         const imagePricing = imagePricingInput(plan.request);
         // Credit check before execution
@@ -214,9 +229,10 @@ Generation timing varies; report actual completion. Unknown submissions are neve
           referenceImages: params.referenceImages?.map(reference => resolveImage(reference, allowBareBase64)),
         };
 
+        const artworkInstructions = describeIndependentSvgParts(params.independentSvgParts ?? []);
         const result = await editImage(
           {
-            editPrompt: wrappedPrompt,
+            editPrompt: artworkInstructions ? `${wrappedPrompt}\n\n${artworkInstructions}` : wrappedPrompt,
             ...klingJournal,
             flux31Journal, flux31BoundingBoxes: params.flux31BoundingBoxes,
             nanoBanana3Journal, nanoBananaTask: params.nanoBananaTask,
@@ -239,6 +255,23 @@ Generation timing varies; report actual completion. Unknown submissions are neve
 
         if (!result.success || !result.image) {
           return { isError: true, content: [{ type: 'text' as const, text: result.message }] };
+        }
+        if (layerFormat && result.usedModel === NANO_BANANA_3_ID && result.taskId && options?.deliverImageLayers) {
+          const delivery = await options.deliverImageLayers({
+            taskId: result.taskId, requestId: params.imageRequestId!, format: layerFormat,
+            images: result.images ?? [result.image], svgPreview: result.svgPreview, sourceImage: image,
+            supplierCostUsd: result.usage?.providerCostUsd, projectId: params.projectId, independentParts: params.independentSvgParts,
+          });
+          await options.onToolComplete?.('makaron_edit_image', result.usedModel, Date.now() - t0, result.usage, { imagePricing });
+          const detail = delivery.project?.status === 'published' ? ` Edit in Makaron: ${delivery.project.url}`
+            : delivery.project?.status === 'failed' ? ` ${delivery.project.message}` : '';
+          return {
+            structuredContent: delivery,
+            content: [
+              { type: 'text' as const, text: `Nano Banana 3 returned ${layerFormat.toUpperCase()} layers. Google request: ${result.taskId}.${detail}` },
+              ...delivery.assets.map(({ name, url, mimeType }) => ({ type: 'resource_link' as const, name, uri: url, mimeType })),
+            ],
+          };
         }
         if (result.usedModel === NANO_BANANA_3_ID && result.taskId && options?.publishImageOriginal) {
           const publish = options.publishImageOriginal;

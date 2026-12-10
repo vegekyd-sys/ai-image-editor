@@ -1,3 +1,5 @@
+export const NANO_BANANA_3_SVG_MAX_BYTES = 50 * 1024 * 1024;
+
 export const NANO_BANANA_3_ID = 'gemini-3';
 export const NANO_BANANA_3_MODEL = 'gemini-nano-banana-3';
 export const NANO_BANANA_3_TASKS = ['upscale', 'layers'] as const;

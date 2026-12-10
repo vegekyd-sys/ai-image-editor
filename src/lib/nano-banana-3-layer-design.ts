@@ -64,5 +64,5 @@ export async function publishNanoBanana3Layers(input: {
   if (!manifestWrite.success) throw new Error('The layer manifest could not be stored.');
   const published = await publishDesignSnapshot({ supabase: admin, userId, projectId, snapshotId: taskId, design,
     description: 'Layerized image', posterUrl, preserveExisting: true });
-  return { ...published, design };
+  return { ...published, design, manifest };
 }

@@ -1,5 +1,6 @@
 import { fixedImageBillingSku, imageAdmissionCredits } from '@/lib/billing/image-pricing';
 import { normalizeImageModelId } from '@/lib/image-model-capabilities';
+import { getPublicOrigin } from '@/lib/auth/public-origin';
 import { createMakaronMcpServer } from '@/mcp/server';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { validateApiKey } from '@/lib/billing/api-keys';
@@ -79,6 +80,17 @@ async function handleMcp(req: Request): Promise<Response> {
       const url = await uploadImage(getSupabaseAdmin(), auth.userId!, folder, `${taskId}.png`, image);
       if (!url) throw new Error(`${model} original could not be saved. Retain task ${taskId} and do not regenerate. No image credits were deducted.`);
       return url;
+    } : undefined,
+    canPublishImageLayers: auth.type === 'user' ? async projectId => {
+      const { getSupabaseAdmin } = await import('@/lib/supabase/service');
+      const { data, error } = await getSupabaseAdmin().from('projects')
+        .select('id').eq('id', projectId).eq('user_id', auth.userId!).maybeSingle();
+      return !error && !!data;
+    } : undefined,
+    deliverImageLayers: auth.type === 'user' ? async input => {
+      const { deliverDirectNanoBananaLayers } = await import('@/lib/nano-banana-3-direct-layers');
+      const { getSupabaseAdmin } = await import('@/lib/supabase/service');
+      return deliverDirectNanoBananaLayers({ ...input, supabase: getSupabaseAdmin(), userId: auth.userId!, origin: getPublicOrigin(req) });
     } : undefined,
     onSeedream55Receipt: auth.type === 'user' ? async receipt => {
       const { writeFile } = await import('@/lib/workspace');

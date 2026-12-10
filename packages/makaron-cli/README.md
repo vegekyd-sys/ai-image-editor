@@ -435,6 +435,26 @@ Options: `--image`, `--image-model gemini|gemini-3|gemini-2.1|gemini-lite|qwen-s
 
 For Nano Banana 3 (`--image-model gemini-3`), use `--background transparent` for an alpha PNG, `--output-format svg` for editable lettering, or `--image-resolution 8K` for a large original. With a source image, `--mask mask.png` targets the white area, `--nano-task upscale` enlarges it, and `--nano-task layers` saves aligned PNGs in stacking order. Retain the image request ID if the outcome is uncertain.
 
+Use the direct layer response when scripting.
+
+```bash
+# Original PNG stack, without creating a project
+makaron edit --image photo.jpg --nano-task layers --json "Separate the cup and its shadow"
+
+# SVG plus an editable private project and a local copy
+makaron edit --image card.jpg --image-model gemini-3 --output-format svg \
+  --svg-part layer-logo=Logo --project auto --out card.svg --json \
+  "Keep the logo movable inside the card group and leave the title editable"
+```
+
+For Nano Banana 3, CLI `--json` and MCP `makaron_edit_image` (`structuredContent`) expose the same layer response.
+
+- `assets` lists the original files with stable IDs, URLs and MIME types. `canvas` gives dimensions when known.
+- PNG `layers` reference asset IDs and include `x`, `y`, `width`, `height`, `role` and bottom-to-top `z`. Layer zero is the background. PNG output preserves the provider's aligned stack.
+- SVG returns the original document URL in `assets`, with named `svg.groups` and `parentId` where present. `svg.editables` lists supported Makaron fields and current text. Use the original SVG as the full source of masks, transforms, effects, nested groups and text. A result with `svg.compatibleCanvas=false` still has its original file.
+- Use `--project <uuid|auto>` (MCP `projectId` for an existing owned project) to publish the same assets as an editable canvas. `project.url` opens that snapshot, and `makaron chat --project <id>` can continue on the saved project. `project.status=failed` means the original assets are available and project publication failed.
+- With linked assets, `--json` alone does not download files. Add `--out` to save originals locally. PNG layers use numbered files in stack order. Keep `requestId` when a result is uncertain.
+
 
 Midjourney V8.2 (`mj-v8.2`) accepts natural-language briefs and prepares the English prompt automatically. Fast returns up to 4 images, Draft up to 24 smaller drafts, and HD regenerates up to 4 higher-resolution images. Every returned image is saved; `--out scene.png` produces `scene-1.png`, `scene-2.png`, etc. A single result keeps the requested filename. Provider filtering can reduce the batch size.
 
