@@ -14,7 +14,7 @@ import { getEditorCanvasKey } from '@/lib/editor/canvas-key';
 import TipsBar from '@/components/TipsBar';
 import { presentTips } from '@/lib/editor/tips-presentation';
 import { tipsActivityReducer } from '@/lib/editor/tips-activity';
-import { isLayerSnapshot } from '@/lib/editor/layer-preview';
+import { isLayerSnapshot, isSvgLayerSnapshot } from '@/lib/editor/layer-preview';
 import { EditablePanelSkeleton } from '@/components/PillCarousel';
 import { editableDisplayLabel } from '@/lib/editor/editable-label';
 import AgentStatusBar from '@/components/AgentStatusBar';
@@ -708,6 +708,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   // Design editable: current snapshot has a design with editables
   const currentDesignSnap = snapshots[currentSnapIndex];
   const isViewingDesign = contentType === 'design';
+  const activeSvgLayers = !isAtDraftSlot && isSvgLayerSnapshot(currentDesignSnap);
   const layerEntry = !isAtDraftSlot && !isViewingVideo && isLayerSnapshot(currentDesignSnap);
   const [readyLayerSnapshot, setReadyLayerSnapshot] = useState<string | null>(null);
   const [svgLayerCanvas, setSvgLayerCanvas] = useState<{ snapshotId: string; container: HTMLDivElement } | null>(null);
@@ -937,7 +938,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   // Used by both Chat button (openCUI) and pull-down gesture commit.
   const startHeroToCUI = useCallback((fromRect: { l: number; t: number; w: number; h: number }, fromRadius: string) => {
     const src = currentDisplayImageRef.current;
-    if (!src) { setViewMode('cui'); return; }
+    if (!src || activeSvgLayers) { setHeroAnim(null); setViewMode('cui'); return; }
 
     // pushState if not already done (pull-down pushes at gesture start)
     if (!hasCuiHistoryState.current) {
@@ -965,7 +966,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
     }));
     setTimeout(() => setHeroAnim(null), HERO_DURATION + 120);
     setViewMode('cui');
-  }, [timeline, viewIndex]);
+  }, [activeSvgLayers]);
 
   // Chat button → open CUI with hero animation
   const openCUI = useCallback(() => {
@@ -997,6 +998,8 @@ const isTipsFetchingRef = useRef(isTipsFetching);
 
   // Handle PiP tap: hero animation (PiP → canvas), then trigger GUI return
   const handlePipTap = useCallback((pipRect: DOMRect) => {
+    // The generation poster does not contain subsequent SVG edits.
+    if (activeSvgLayers) return;
     const cr = lastCanvasRect.current;
     const src = currentDisplayImageRef.current;
     if (cr && src) {
@@ -1015,7 +1018,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
       ));
       setTimeout(() => setHeroAnim(null), HERO_DURATION + 120);
     }
-  }, [timeline, viewIndex]);
+  }, [activeSvgLayers]);
 
   // ── Pull-down gesture callbacks ──────────────────────────────────
   const handlePullDown = useCallback((dx: number, dy: number, progress: number) => {
@@ -3209,7 +3212,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       }
     } else {
       const cr = lastCanvasRect.current;
-      if (imgRect && cr && src) {
+      if (imgRect && cr && src && !isSvgLayerSnapshot(snap)) {
         // Compute actual image position within canvas (object-contain)
         const imgEl = canvasAreaRef.current?.querySelector('img');
         const vidEl = canvasAreaRef.current?.querySelector('video');

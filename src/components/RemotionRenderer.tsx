@@ -9,7 +9,7 @@ import { renderStillOnWeb, renderMediaOnWeb, type RenderMediaOnWebProgress } fro
 import { usesThreeCanvas } from '@/lib/remotion-gl';
 import { evalRemotionJSX, preloadBabel } from '@/lib/evalRemotionJSX';
 import { isFixedCanvasDesign } from '@/lib/editor/design-layer-state';
-import { SVG_CANVAS_ORIGINAL_PROP } from '@/lib/editor/svg-canvas-design';
+import { isSvgCanvasDesign, SVG_CANVAS_ORIGINAL_PROP } from '@/lib/editor/svg-canvas-design';
 import { fetchPreviewImageBlob, playerLayerSources } from '@/lib/editor/layer-preview';
 export { layerPreviewSources } from '@/lib/editor/layer-preview';
 import { isRasterLayerizeDesign } from '@/lib/layerize-design';
@@ -146,8 +146,13 @@ async function resolveBrowserFontManifest(
   code: string,
   props: Record<string, unknown>,
 ): Promise<RemotionFontCatalogManifest> {
+  // Embedded raster bytes never participate in font discovery. Keep them in
+  // the render code and leave them out of the manifest request for native SVGs.
+  const fontCode = isSvgCanvasDesign(design)
+    ? code.replace(/data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=]+/g, '')
+    : code;
   const body = JSON.stringify({
-    code,
+    code: fontCode,
     props,
     fontSubstitutions: design.fontSubstitutions || {},
   });

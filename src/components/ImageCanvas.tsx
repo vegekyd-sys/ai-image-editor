@@ -872,7 +872,8 @@ export default function ImageCanvas({
     ? videoFrameLoaded
     : currentDesign ? readyDesignIdentity === designIdentity && Boolean(remotionPlayer) && !remotionLoading : imageLoaded);
   const lastReadyWasDesign = useRef(false);
-  const layerPhase = useLayerReveal(designIdentity, layerEntry, !!currentDesign && canvasReady, designContainerEl, editableFields);
+  const usesEditableSvg = isSvgCanvasDesign(currentDesign);
+  const layerPhase = useLayerReveal(designIdentity, layerEntry, !!currentDesign && canvasReady, designContainerEl, editableFields, !usesEditableSvg);
   const rendererFailed = layerEntry && currentDesign && !remotionLoading && readyDesignIdentity === designIdentity && !remotionPlayer;
   const layerLoadFailed = designLoadFailed || layerPhase === 'error';
   const layersEditable = !layerEntry || layerPhase === 'ready';
@@ -882,7 +883,7 @@ export default function ImageCanvas({
     onLayerReady?.(layersEditable ? designSnapshotId ?? null : null);
     return () => onLayerReady?.(null);
   }, [layerEntry, layersEditable, designSnapshotId, onLayerReady]);
-  const svgLayerReady = layersEditable && canvasReady && isSvgCanvasDesign(currentDesign);
+  const svgLayerReady = layersEditable && canvasReady && usesEditableSvg;
   useEffect(() => {
     if (!svgLayerReady || !designContainerEl || !designSnapshotId || !onSvgLayerCanvas) return;
     onSvgLayerCanvas({ snapshotId: designSnapshotId, container: designContainerEl });
@@ -1676,7 +1677,7 @@ export default function ImageCanvas({
               snapshotId={designSnapshotId}
               mode={isLongDesign ? 'inline' : 'fill'}
               hideControls
-              posterImage={displayImage || undefined}
+              posterImage={usesEditableSvg && !rendererFailed ? undefined : displayImage || undefined}
               showPlaybackPoster={!selectedEditableId}
               onLoading={handleRemotionLoading}
               onError={(err) => console.error('[canvas design]', err)}
@@ -1698,7 +1699,7 @@ export default function ImageCanvas({
             />
 
             {/* Poster fallback while RemotionRenderer is loading (fetching images/fonts/audio) */}
-            {remotionLoading && displayImage && (
+            {!usesEditableSvg && remotionLoading && displayImage && (
               <img
                 src={displayImage}
                 alt="poster"

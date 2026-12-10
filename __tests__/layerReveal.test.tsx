@@ -72,6 +72,20 @@ it('keeps the background unchanged and waits for its decode while highlighting o
   expect(background.style.filter).toBe('contrast(1.1)');
 });
 
+it('enables SVG editing after commit without waiting for a reveal animation', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const root = document.createElement('div'), identity = {}, decode = deferred();
+  const image = layer(() => decode.promise);
+  const animate = vi.fn();
+  Object.defineProperty(image, 'animate', { value: animate });
+  root.append(image);
+  const view = renderHook(() => useLayerReveal(identity, true, true, root, fields, false));
+  expect(view.result.current).toBe('loading');
+  await act(async () => { decode.resolve(); });
+  expect(view.result.current).toBe('ready');
+  expect(animate).not.toHaveBeenCalled();
+});
+
 it('keeps editing closed on a failed image decode', async () => {
   const root = document.createElement('div'), identity = {};
   root.append(layer(async () => { throw new Error('Decode failed'); }));

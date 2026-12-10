@@ -4,9 +4,14 @@ import { getOriginFormatThumbnailUrl, getThumbnailUrl } from '@/lib/supabase/sto
 import { hasCompleteRasterLayerManifest } from '@/lib/layerize-design';
 import { isFixedCanvasDesign } from './design-layer-state';
 
+export function isSvgLayerSnapshot(snapshot?: Snapshot): boolean {
+  return !!snapshot && (isSvgCanvasDesign(snapshot.design)
+    || (!!snapshot.designPath && snapshot.description === SVG_CANVAS_DESCRIPTION));
+}
+
 export function isLayerSnapshot(snapshot?: Snapshot): boolean {
   return !!snapshot && !snapshot.design?.animation && (
-    isSvgCanvasDesign(snapshot.design) || (!!snapshot.designPath && snapshot.description === SVG_CANVAS_DESCRIPTION) ||
+    isSvgLayerSnapshot(snapshot) ||
     !!snapshot.design?.layerizeManifestPath ||
     (!!snapshot.designPath && (snapshot.description === 'Layerized image' || /\/layerize\/[^/]+\/poster\./.test(snapshot.imageUrl ?? ''))) ||
     (!!snapshot.design && isFixedCanvasDesign(snapshot.design) && !!snapshot.design.editables?.some(field => /^layer_\d+/.test(field.id))) ||
