@@ -27,15 +27,19 @@ pnpm run test:skill-routing -- --live --env <已有私密环境文件>
 
 ## CI 与发布
 
+每次 CLI 发布在 PR 里核对实际命令、`--help`、README 和官方 Skill。模型 ID、能力、默认路由、时长、参数、报价方式或返回值有外部可见变化时，同一 PR 更新 `packages/makaron-cli/skills/makaron/SKILL.md` 的对应正文和示例。仅内部修复时，记录现有 Skill 仍适用的原因。目录同步脚本检查生成结果，PR 需要审核正文是否讲对了实际行为。
+
 `.github/workflows/makaron-skill-sync.yml` 在相关 PR、dev push 及手动运行时检查目录、public 副本和源指纹；跑故障用例、CLI smoke、文档 lint，并检查实际 npm tarball。PR/dev 比较上一个版本：已发包文件变化但版本未升时失败。此 workflow 不发布 npm、不执行付费测试。是否作为分支保护 required check，取决于仓库现有保护设置。
 
 ```bash
 pnpm run release:cli:prepare -- --base <合入前提交> --out <临时目录>
+# 官网 Skill 已同步后，正式发包前校验线上文件
+pnpm run release:cli:prepare -- --base <合入前提交> --check-public-skill --out <临时目录>
 # 审查 prepared.json 指定的 tarball，已获发布授权时发布该文件
 npm publish <已检查的.tgz> --access public --tag latest --ignore-scripts
 pnpm run release:cli:verify -- --tarball <同一个.tgz> --report <验收.json>
 ```
 
-prepare 对齐四处版本元数据、检查生成状态和路由证据、运行测试，并逐文件检查打包内容。verify 核对 npm version/latest/SHA1，以全新目录和 cache 从 registry 安装，逐文件对比、检查版本和 chat help，再只读查询线上 built-in 目录确认 9 项可发现。
+prepare 对齐四处版本元数据、检查生成状态和路由证据、运行测试，并逐文件检查打包内容。发包 tag 工作流启用 `--check-public-skill`，逐字节校验官网两个 Skill 入口及参考文件，并核对发现目录的摘要。verify 核对 npm version/latest/SHA1，以全新目录和 cache 从 registry 安装，逐文件对比、检查版本和 chat help，再回查官网 Skill 和 9 个 built-in 工作流入口。
 
 内部正文变化会使路由证据失效，但不会改变外部目录元数据；npm 已发包内容无变化时无需升版。描述、触发词、输入要求或外部入口变化会更新 package，必须同步升版发布。网站、CLI/npm 和独立插件的发布状态分别记录；此机制不隐式部署网站或发布其他插件。

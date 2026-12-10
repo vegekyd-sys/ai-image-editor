@@ -24,5 +24,5 @@
 ## 4. 合入、上线和验收
 
 - Preview 通过后合入 `dev`，按 [发布检查清单](makaron-release-checklist.md#deploy) 从干净的 canonical `dev` 执行生产发布。核对最终提交、正式域名、共享 Dev 和 Preview 配置，重测受影响的网页与 CLI 入口。
-- 发布前检查 CLI 包是否要同步。需要更新时先让正式 API 可用，再发布验收过的 tarball。等 registry 的 `latest` 与下载均可用后，验证哈希、全新安装、实际命令和 bundled Skill。验收命令见 [CLI Publish](makaron-release-checklist.md#cli-publish)。
+- 模型能力、默认路由或参数影响外部 Agent 时，同一 PR 更新 CLI README 和官方 Makaron Skill。先上线依赖的 API 与官网 Skill，再发布已验收的 npm 包。等 registry 的 `latest` 与下载均可用后，验证哈希、全新安装、实际命令和 bundled Skill。验收命令见 [CLI Publish](makaron-release-checklist.md#cli-publish)。
 - 记录线上提交和部署、实际报价或生成结果、CLI 发包及全新安装结果，并留好回滚基线。以后会话从本文件进入，实时模型、价格和可用性以当前代码、配置和环境验证为准。

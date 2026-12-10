@@ -136,15 +136,15 @@ production release.
 
 ## CLI Publish
 
-Every release must assess CLI and npm parity, including model/provider and API changes that do not directly touch `packages/makaron-cli`. Check whether the shipped capabilities, parameters, help, README, and bundled Skill need an update. If they do, update and publish the CLI in the same release loop; a website deployment does not complete a CLI release. If no package update is needed, record that conclusion in the release result.
+Review the official Makaron Skill in every CLI release, including when a model or API changes outside `packages/makaron-cli`. In the release PR, compare the changed behavior with the actual command, `--help`, README, and [canonical Skill](../packages/makaron-cli/skills/makaron/SKILL.md). Update the Skill in the same PR when a change affects how an external agent chooses a model, calls a command, supplies inputs, or interprets the result. Check default routes, supported durations and modes, model IDs, flags, quotes, and examples. For an internal fix with the same public behavior, record why the Skill still applies.
 
 Before publishing:
 
 - Compare the npm package contents with the accepted repository package. Equal version numbers alone do not prove parity.
 - Update CLI behavior, help, README, and canonical `packages/makaron-cli/skills/makaron/SKILL.md` as applicable. Keep unaccepted feature branches out of the package.
 - Bump and align `package.json`, `.codex-plugin/plugin.json`, `.claude-plugin/plugin.json`, and `evals/agent-discovery.json`.
-- Run `pnpm run build:agent-discovery` and `pnpm run check:agent-discovery` when Skill contents change; inspect the actual tarball, including references and plugin metadata.
-- Release any required production API before the npm package that depends on it. Reuse authorization for the agreed release scope; a request to prepare without publishing still takes precedence.
+- Run `pnpm run build:skill-sync` and `pnpm run check:skill-sync` when Skill contents change. Inspect the actual tarball, including the Skill, references, and plugin metadata.
+- Release any required production API and any updated official Skill pages before publishing npm. The tag workflow checks both public Skill URLs, the discovery digest, and bundled references against the tarball before publish. For a manual release, add `--check-public-skill` to the prepare command after the website update.
 
 ```bash
 pnpm run build:skill-sync
@@ -157,7 +157,7 @@ For an authorized CLI release, create the matching `makaron-cli-vX.Y.Z` tag at t
 
 目录来源、自动生成范围、CI 与正文/元数据变更的发布规则见 [Skill 同步机制](agent-guidance/makaron-skill-sync.md)。普通 CI 只检查已提交的路由回执，不调用模型。
 
-Wait for the registry to expose the published version and `latest` tag, then install into a fresh temporary directory and check the affected commands and bundled Skill. Verify the published tarball hash matches the inspected artifact. A successful `npm publish` response alone is not completion evidence.
+Wait for the registry to expose the published version and `latest` tag, then install into a fresh temporary directory and check the affected commands, help, and bundled Skill. Verify the published tarball hash against the inspected artifact and compare the installed Skill with the official website. A successful `npm publish` response alone is not completion evidence.
 
 The release result must state the app deployment status, CLI version, npm `latest`, and fresh-install verification separately. Do not leave npm publishing as an untracked follow-up after announcing the feature is released.
 
