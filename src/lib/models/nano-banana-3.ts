@@ -5,7 +5,7 @@ import type { ImagePricingInput } from '../billing/image-pricing-policy';
 import { validateImageModelRequest } from '../image-model-capabilities';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_RATES as RATES, nanoBanana3Canvas, nanoBanana3OutputTokens } from '../nano-banana-3-options';
 import { readProviderImage } from '../provider-image-preflight';
-import { validateGeneratedSvg } from './gpt-image-output';
+import { GeneratedSvgValidationError, validateGeneratedSvg } from './gpt-image-output';
 import { isImageBase64, parseImageDataUrl } from './image-data-url';
 import type { GenerateImageRequest, ModelBackend } from './types';
 
@@ -111,8 +111,10 @@ export async function buildNanoBanana3Request(req: GenerateImageRequest, signal 
   const roles = sources.length > 1 && !req.maskImage ? `${sources.map(({ role }, index) => `Image ${index + 1}: ${role}`).join('\n')}\n\n` : '';
   if (req.nanoBananaTask !== 'upscale') {
     const instructions = req.nanoBananaTask === 'layers'
-      ? 'Decompose the source into 2–6 aligned PNG layers. Return the inpainted opaque background first, then the isolated RGBA layers from back to front, preserving source positions and canvas size. '
-      : '';
+      ? 'Decompose the source into 2–6 aligned PNG layers. Return the inpainted opaque background first, then the isolated RGBA layers from back to front, preserving source positions and canvas size. Remove each extracted object from the lower layer beneath it. '
+      : svg
+        ? 'Return a complete SVG with local assets. Draw each extracted object once and reconstruct the clean surface behind it. Keep requested editable lettering in visible SVG text elements using the source wording. Group artwork with the text, shadow, or reflection that belongs to it. '
+        : '';
     input.push({ type: 'text', text: roles + instructions + req.prompt });
   }
   return {
@@ -229,11 +231,15 @@ export const nanoBanana3Backend: ModelBackend = {
       const parts = (data.steps ?? []).filter(step => step.type === 'model_output').flatMap(step => step.content ?? []).filter(part => part.type === 'image');
       if (req.outputFormat === 'svg') {
         const svg = parts.find(part => part.mime_type === 'image/svg+xml');
-        if (!svg?.data || !isImageBase64(svg.data) || Buffer.byteLength(svg.data, 'base64') > MAX_SVG_BYTES) throw new NanoBanana3RequestError('Google returned no layered SVG.', taskId);
+        if (!svg?.data) throw new NanoBanana3RequestError('Google returned no layered SVG.', taskId);
+        if (!isImageBase64(svg.data)) throw new NanoBanana3RequestError('Google returned invalid SVG image encoding.', taskId);
+        if (Buffer.byteLength(svg.data, 'base64') > MAX_SVG_BYTES) throw new NanoBanana3RequestError('Google returned an SVG larger than 25 MB.', taskId);
         let safe: string;
         try {
           safe = validateGeneratedSvg(Buffer.from(svg.data, 'base64'), { embeddedRaster: true });
-        } catch {
+        } catch (error) {
+          const diagnostic = error instanceof GeneratedSvgValidationError ? { reason: error.reason, element: error.element } : { reason: 'SVG parser failed' };
+          console.warn('[nano-banana-3] SVG validation failed', { taskId, ...diagnostic });
           throw new NanoBanana3RequestError('Google returned an SVG that could not pass Makaron’s SVG validation.', taskId);
         }
         const usage = nanoBanana3Usage(data.usage, taskId, /<(?:[\w.-]+:)?image[\s/>]/.test(safe) ? 'layered' : 'vector');

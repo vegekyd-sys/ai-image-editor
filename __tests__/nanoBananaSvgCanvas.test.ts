@@ -8,6 +8,7 @@ import type { DesignPayload } from '@/types';
 import { isSvgCanvasDesign } from '@/lib/editor/svg-canvas-design';
 import { listSvgSublayers, separateSvgSublayer } from '@/lib/editor/svg-sublayers.server';
 import { buildNanoBananaSvgDesign } from '@/lib/nano-banana-3-svg-design';
+import { prepareNanoBananaSvg } from '@/lib/publish-nano-banana-3-svg';
 
 function renderScene(design: DesignPayload, props = design.props) {
   const { code } = transform(design.code, { transforms: ['jsx', 'imports'], production: true });
@@ -132,5 +133,20 @@ describe('Nano Banana SVG canvas', () => {
     expect(deleted).not.toContain('layer-dolphin');
     expect(deleted).toContain('layer-code');
     expect(deleted).toContain('>Edited</text>');
+  });
+
+  it('exposes requested children as part of the first published canvas and reports missing children', async () => {
+    const prepared = await prepareNanoBananaSvg(fixture(`
+      <g id="layer-card"><rect width="100" height="80"/>
+        <g id="layer-dolphin"><path d="M20 20L30 20L25 30Z"/></g>
+        <text x="12" y="12">Card title</text>
+      </g>`), undefined, [
+      { id: 'layer-dolphin', label: '海豚' },
+      { id: 'layer-missing', label: '标志' },
+    ]);
+    expect(prepared.separatedParts).toEqual(['海豚']);
+    expect(prepared.missingParts).toEqual(['标志']);
+    expect(prepared.design.editables?.map(field => field.label)).toEqual(['card', 'Card title', '海豚']);
+    expect(renderScene(prepared.design)).toMatch(/data-editable="svg_3"[^>]*><g id="[^"]+-layer-dolphin"/);
   });
 });

@@ -1579,6 +1579,10 @@ function createGenerateImageTool(
         aspectRatio: z.string().optional().describe('Target aspect ratio e.g. "4:5", "1:1", "16:9". For a pure existing-image cutout, omit this field to preserve the source canvas. If the user explicitly requests a new transparent layout/canvas ratio, pass it.'),
         background: z.enum(['auto', 'opaque', 'transparent']).optional().describe('Output background preference. Set "transparent" for transparent/no background, background removal, 抠图/抠像/去背景 or reusable alpha assets. Also pass media_index for source-image cutout. Conflicts are resolved to deliver an image; see the capability table.'),
         nanoBananaTask: z.enum(NANO_BANANA_3_TASKS).optional().describe('Nano Banana 3 native upscale or aligned raster layers. Supply one source media_index. Upscale uses 2K by default or 4K/8K when requested. Layers returns PNG assets in stack order, published as an editable Makaron canvas. For layered SVG, set outputFormat to svg and omit nanoBananaTask.'),
+        independent_svg_parts: z.array(z.object({
+          id: z.string().regex(/^layer-[a-z][a-z0-9-]{0,49}$/),
+          label: z.string().trim().min(1).max(100),
+        })).max(8).optional().describe('Only for Nano Banana 3 SVG. Name any artwork the user explicitly wants to move independently while it still follows a parent group. Use a unique English group ID such as layer-dolphin and a display label in the user’s language. The same requested groups will be opened on the delivered canvas. Omit for plain text fields or effects that only need to follow their subject.'),
         mask_media_index: z.number().int().positive().optional().describe('User-provided binary PNG mask for Nano Banana 3. Requires a separate base media_index. White is edited; black is retained. Only pass when the user supplied a mask.'),
         flux31BoundingBoxes: flux31BoundingBoxesSchema.optional().describe('FLUX 3.1 Image layout for explicit model flux-3.1-image. Add at most 32 boxes with normalized 0–1 edges. Use box for placement. To move or remove a reference object use its zero-based source_image_index, source_box and optional target_box. Refer to a labeled object as <label> in editPrompt.'),
         midjourney: z.object({
@@ -1594,7 +1598,7 @@ function createGenerateImageTool(
         media_index: z.number().optional().describe('1-based index of the snapshot to edit (<<<media_1>>> = 1, <<<media_2>>> = 2, ...). Omit the field entirely for text-to-image (no photo sent); never send 0. For most edits, pass the current snapshot index.'),
         reference_media_indices: z.array(z.number()).optional().describe('1-based indices of snapshots to use as reference images (e.g. [1, 3] to reference <<<media_1>>> and <<<media_3>>>). Use when combining elements from multiple snapshots — e.g. "use the person from media_1 and the background from media_2". The editPrompt should describe how to combine them (e.g. "Place the person from Media 2 into the scene of Media 1").'),
       }),
-      execute: async ({ editPrompt, skill, model, isNsfw, benignCharacterContent, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat: requestedFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, nanoBananaTask: requestedNanoBananaTask, mask_media_index, midjourney, style_reference_media_indices, media_index, reference_media_indices, retake_source }, executionOptions) => {
+      execute: async ({ editPrompt, skill, model, isNsfw, benignCharacterContent, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat: requestedFormat, frameCount, frameDurationMs, gifFrameSize, flux31BoundingBoxes, nanoBananaTask: requestedNanoBananaTask, independent_svg_parts, mask_media_index, midjourney, style_reference_media_indices, media_index, reference_media_indices, retake_source }, executionOptions) => {
         const outputFormat = requestedFormat === 'auto' ? undefined : requestedFormat;
         if (isNsfw) ctx.isNsfw = true;
         // GPT-5.6 currently fills omitted optional numeric tool fields with 0.
@@ -1715,9 +1719,16 @@ function createGenerateImageTool(
         const nanoBanana3Journal = billingModel === NANO_BANANA_3_ID
           ? createImageSubmissionJournal('nano-banana-3', ctx.userId!, `${ctx.projectId}:${executionOptions!.toolCallId}`,
             (message, taskId) => new NanoBanana3RequestError(message, taskId)) : undefined;
+        const requestedParts = billingModel === NANO_BANANA_3_ID && outputFormat === 'svg'
+          ? independent_svg_parts ?? []
+          : [];
+        const artworkInstructions = requestedParts.length
+          ? ['Place each independently movable part once within its intended parent group. Use these exact SVG group IDs and keep their original lower paint slots clean:',
+            ...requestedParts.map(({ id, label }) => `${id} — ${label}`)].join('\n')
+          : '';
         const imageStartedAt = Date.now();
         const skillResult = await editImage(
-          { editPrompt, ...klingJournal, flux31Journal, flux31BoundingBoxes, nanoBanana3Journal, maskImage, nanoBananaTask, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: billingModel === NANO_BANANA_3_ID ? billingModel : resolvedModel, isNsfw: ctx.isNsfw,
+          { editPrompt: artworkInstructions ? `${editPrompt}\n\n${artworkInstructions}` : editPrompt, ...klingJournal, flux31Journal, flux31BoundingBoxes, nanoBanana3Journal, maskImage, nanoBananaTask, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: billingModel === NANO_BANANA_3_ID ? billingModel : resolvedModel, isNsfw: ctx.isNsfw,
             benignCharacterContent, signal: executionOptions?.abortSignal,
             beforeImageRecovery: request => authorizeImageRecovery(ctx.userId, request),
           },
@@ -1745,7 +1756,10 @@ function createGenerateImageTool(
             ja: '今回は FLUX 3.1 Image の画像を取得できませんでした。タスク ID がある場合は、そのタスクを確認してください。',
           },
         };
-        if ((billingModel === 'kling-image-4.0' || billingModel === NANO_BANANA_3_ID) && !skillResult.success) return { success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message };
+        if ((billingModel === 'kling-image-4.0' || billingModel === NANO_BANANA_3_ID) && !skillResult.success) return {
+          success: false, terminal: true, taskId: skillResult.taskId, message: skillResult.message,
+          ...(billingModel === NANO_BANANA_3_ID && outputFormat === 'svg' ? { errorCode: 'nano_banana_svg_not_delivered' } : {}),
+        };
         // Reuse the existing terminal-tool contract: the model must not start
         // another paid workflow after the bounded character attempt fails.
         // This is a result for this input, not a project/NSFW state mutation.
@@ -1819,16 +1833,20 @@ function createGenerateImageTool(
           try {
             const { prepareNanoBananaSvg, publishNanoBananaSvg } = await import('./publish-nano-banana-3-svg');
             const raw = Buffer.from(skillResult.image.slice('data:image/svg+xml;base64,'.length), 'base64');
-            const prepared = await prepareNanoBananaSvg(raw, skillResult.svgPreview);
+            const prepared = await prepareNanoBananaSvg(raw, skillResult.svgPreview, requestedParts);
             const published = await publishNanoBananaSvg({ supabase: ctx.supabase, userId: ctx.userId,
               projectId: ctx.projectId, snapshotId: skillResult.taskId, originalUrl: batchImages[0], prepared });
             stagePublishedLayerDesign(ctx, published);
+            ctx.currentDesignPath = published.designPath;
             await refreshSnapshotUrls(ctx);
             const origin = process.env.MAKARON_APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'https://www.makaron.app';
             const editUrl = new URL(`/projects/${encodeURIComponent(ctx.projectId)}?snapshot=${published.snapshotId}`, origin).toString();
+            const editableText = published.design.editables?.filter(field => field.type === 'text').map(field => field.label) ?? [];
+            const editableArtwork = published.design.editables?.filter(field => field.type === 'image').map(field => field.label) ?? [];
             return { success: true, status: 'completed', snapshotId: published.snapshotId, imageUrl: published.posterUrl,
               originalUrl: published.originalUrl, editUrl, usedModel: skillResult.usedModel, taskId: skillResult.taskId,
-              message: `Published the SVG as an editable Makaron canvas. Downloadable SVG original: ${published.originalUrl}.${ctx.deliverySurface === 'external' ? ` Edit: ${editUrl}` : ''}` };
+              editableText, editableArtwork, separatedParts: prepared.separatedParts, missingParts: prepared.missingParts,
+              message: `Published the SVG as an editable Makaron canvas. Use the actual editable field inventory in this result. If a requested child is missing, list the published canvas with separate_svg_layer and try the existing part before reporting it as editable. Downloadable SVG original: ${published.originalUrl}.${ctx.deliverySurface === 'external' ? ` Edit: ${editUrl}` : ''}` };
           } catch {
             svgCanvasFallback = true;
           }

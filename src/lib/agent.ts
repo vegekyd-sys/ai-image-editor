@@ -730,7 +730,7 @@ export async function* runMakaronAgent(
       let finalStepDeliveredArtifact = false;
       let attemptDeliveredArtifact = false;
       const attemptCommittedTools = new Set<string>();
-      let providerPaymentError: Extract<AgentStreamEvent, { type: 'error' }> | undefined;
+      let terminalImageError: Extract<AgentStreamEvent, { type: 'error' }> | undefined;
       let nonRetryableToolFailure: { message: string; code?: string } | undefined;
       let streamError: unknown;
       let lastTool = '';
@@ -1335,9 +1335,11 @@ export async function* runMakaronAgent(
               message: rawMessage,
               code: typeof outputRecord.errorCode === 'string' ? outputRecord.errorCode : undefined,
             };
-            if (outputRecord.errorCode === 'image_provider_payment_required') {
+            if (outputRecord.errorCode === 'image_provider_payment_required'
+              || outputRecord.errorCode === 'nano_banana_svg_not_delivered'
+              || outputRecord.errorCode === 'nano_banana_svg_submission_unverified') {
               // Drain the current SDK step for token usage before closing the run.
-              providerPaymentError = { type: 'error', code: outputRecord.errorCode, recoverable: false, message: userFacingMessage };
+              terminalImageError = { type: 'error', code: outputRecord.errorCode, recoverable: false, message: userFacingMessage };
             }
             finalStepTextChars += userFacingMessage.trim().length;
             yield { type: 'content', text: `\n\n${userFacingMessage}` };
@@ -1598,10 +1600,10 @@ export async function* runMakaronAgent(
         return;
       }
 
-      if (providerPaymentError) {
+      if (terminalImageError) {
         const usageEvent = buildUsageEvent();
         if (usageEvent) yield usageEvent;
-        yield providerPaymentError;
+        yield terminalImageError;
         return;
       }
       if (compactionFailed) {
