@@ -48,7 +48,7 @@ beforeEach(() => {
   state.debit.mockResolvedValue({ charged: 3, remaining: 97 });
   state.tokenDebit.mockResolvedValue({ charged: 7, remaining: 93 });
   state.generate.mockImplementation(async req => ({ image: 'data:image/png;base64,YQ==', provider: 'supplier',
-    ...(req.model !== 'qwen-spicy' ? { usage: { modelId: req.model === 'gemini-2.1' ? 'google/gemini-nano-banana-2.1' : req.model, inputTokens: 4, outputTokens: 5, providerCostUsd: 0.0336 } } : {}),
+    ...(req.model !== 'qwen-spicy' ? { usage: { modelId: req.model === 'gemini-2.1' ? 'google/gemini-nano-banana-2.1' : req.model === 'gemini-3' ? 'gemini-nano-banana-3' : req.model, inputTokens: 4, outputTokens: 5, providerCostUsd: 0.0336 } } : {}),
   }));
   state.backend.mockImplementation(id => ({ id, canHandle: () => true, generate: state.generate }));
 });
@@ -61,15 +61,18 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     [{ model: 'seedream-5.5', imageResolution: '3K', aspectRatio: '16:9' }, 'seedream-5.5', 13],
     [{ model: 'gpt-image-2.6-flare' }, 'gpt-image-2.6-flare', 6],
     [{ model: 'gpt-image-2.6-sunburst', background: 'transparent' }, 'gpt-image-2.6-sunburst', 6],
-    [{ aspectRatio: '8:1' }, 'gemini-2.1', 7],
+    [{ aspectRatio: '8:1' }, 'gemini-3', 10],
     [{ imageResolution: '4K' }, 'gpt-image-2.6-flare', 48],
-    [{ imageResolution: '4K', aspectRatio: '1:1' }, 'gemini-2.1', 16],
-    [{ imageResolution: '4K', aspectRatio: '1:1', background: 'transparent' }, 'gpt-image-2.6-flare', 24],
+    [{ imageResolution: '4K', aspectRatio: '1:1' }, 'gemini-3', 26],
+    [{ imageResolution: '4K', aspectRatio: '1:1', background: 'transparent' }, 'gemini-3', 26],
     [{ model: 'gpt-image-2.6-flare', isNsfw: true }, 'qwen-spicy', 3],
     [{ model: 'unknown-model' }, 'gpt-image-2.6-flare', 6],
-    [{ background: 'transparent', aspectRatio: '8:1' }, 'gemini-2.1', 7],
+    [{ background: 'transparent', aspectRatio: '8:1' }, 'gemini-3', 10],
+    [{ model: 'nano-banana', imageRequestId: '72e821f0-d151-47b3-8f49-d22270e47150' }, 'gemini-3', 10],
+    [{ model: 'gemini-2.1' }, 'gemini-2.1', 7],
     [{ isNsfw: true, aspectRatio: '8:1', imageResolution: '8K', background: 'transparent' }, 'qwen-spicy', 3],
-  ] as const)('keeps preflight and actual execution aligned for %j', async (args, model, quote) => {
+  ] satisfies [Record<string, unknown>, string, number][])('keeps preflight and actual execution aligned for %j', async (args, model, quote) => {
+    if (model === 'gemini-3') state.admin.mockReturnValue({ storage: { from: () => ({}) } });
     const { response, payload } = await callImage(args);
     expect(payload.result.isError).not.toBe(true);
     expect(payload.result.content[0].text).toContain(`model: ${model}`);
@@ -85,11 +88,12 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     { model: 'gpt-image-2.6-flare', aspectRatio: '8:1' },
     { isNsfw: true, image: 'data:image/png;base64,YQ==', aspectRatio: '1:1' },
   ])('relaxes incompatible %j before quoting and submitting', async args => {
+    state.admin.mockReturnValue({ storage: { from: () => ({}) } });
     const { payload } = await callImage(args);
     expect(payload.result.isError).not.toBe(true);
     expect(state.requireCredits).toHaveBeenCalledTimes(1);
     expect(state.backend).toHaveBeenCalledTimes(1);
-    const expected = args.isNsfw ? 'qwen-spicy' : 'gemini-2.1';
+    const expected = args.isNsfw ? 'qwen-spicy' : 'gemini-3';
     expect(state.backend).toHaveBeenCalledWith(expected);
     if (args.isNsfw) expect(state.generate.mock.calls[0][0].aspectRatio).toBeUndefined();
     expect(state.tokenDebit.mock.calls.length + state.debit.mock.calls.length).toBe(1);

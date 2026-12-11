@@ -1723,7 +1723,7 @@ function createGenerateImageTool(
         const artworkInstructions = describeIndependentSvgParts(requestedParts);
         const imageStartedAt = Date.now();
         const skillResult = await editImage(
-          { editPrompt: artworkInstructions ? `${editPrompt}\n\n${artworkInstructions}` : editPrompt, ...klingJournal, flux31Journal, flux31BoundingBoxes, nanoBanana3Journal, maskImage, nanoBananaTask, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: billingModel === NANO_BANANA_3_ID ? billingModel : resolvedModel, isNsfw: ctx.isNsfw,
+          { editPrompt: artworkInstructions ? `${editPrompt}\n\n${artworkInstructions}` : editPrompt, ...klingJournal, flux31Journal, flux31BoundingBoxes, nanoBanana3Journal, maskImage, nanoBananaTask, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: resolvedModel, isNsfw: ctx.isNsfw,
             benignCharacterContent, signal: executionOptions?.abortSignal,
             beforeImageRecovery: request => authorizeImageRecovery(ctx.userId, request),
           },

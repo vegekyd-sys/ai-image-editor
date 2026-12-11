@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
   generateImage: vi.fn(),
+  tipsModel: 'google/gemini-nano-banana-2.1',
   generateLite: vi.fn(),
   requireCredits: vi.fn(),
   deductByTokens: vi.fn(),
@@ -16,17 +17,18 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'user-1' } } } }) } }),
 }))
 vi.mock('@/lib/model-router', () => ({ generateImage: mocks.generateImage }))
-vi.mock('@/lib/gemini', () => ({ generateTipsPreviewImageOpenRouter: mocks.generateLite, TIPS_PREVIEW_IMAGE_MODEL: 'google/gemini-nano-banana-2.1' }))
+vi.mock('@/lib/gemini', () => ({ generateTipsPreviewImageOpenRouter: mocks.generateLite, get TIPS_PREVIEW_IMAGE_MODEL() { return mocks.tipsModel } }))
 vi.mock('@/lib/billing/credits', () => ({
   requireCredits: mocks.requireCredits,
   deductByTokens: mocks.deductByTokens,
   deductCredits: mocks.deductCredits,
   isBillingEnabled: mocks.isBillingEnabled,
 }))
-vi.mock('@/lib/billing/token-rates', () => ({ getTokenRate: mocks.getTokenRate }))
+vi.mock('@/lib/billing/token-rates', async original => ({ ...await original<typeof import('@/lib/billing/token-rates')>(), getTokenRate: mocks.getTokenRate }))
 vi.mock('@/lib/billing/pricing', () => ({ getToolPrice: mocks.getToolPrice }))
 
 import { POST } from '@/app/api/preview/route'
+import { NanoBanana3RequestError } from '@/lib/models/nano-banana-3'
 import { NanoBanana21RequestError } from '@/lib/models/nano-banana-21'
 
 function request(extra: Record<string, unknown> = {}) {
@@ -40,6 +42,7 @@ describe('Tips preview billing', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     delete process.env.MOCK_AI
+    mocks.tipsModel = 'google/gemini-nano-banana-2.1'
     mocks.getToolPrice.mockImplementation(async (name: string) => ({
       credits: name === 'edit_image_qwen-spicy' ? 8 : 2,
       isFree: false,
@@ -68,15 +71,30 @@ describe('Tips preview billing', () => {
     if (fields.isNsfw) expect(mocks.generateImage).toHaveBeenCalledWith(expect.objectContaining({ model: 'qwen-spicy', aspectRatio: undefined }))
   })
 
-  it('quotes and delivers Nano for transparent 8:1, keeping the ratio instead of failing', async () => {
-    mocks.generateImage.mockResolvedValue({ image: 'panorama-image', model: 'gemini-2.1', usage: { modelId: 'google/gemini-nano-banana-2.1', inputTokens: 10, outputTokens: 20, providerCostUsd: 0.04 } })
-    const response = await POST(request({ background: 'transparent', aspectRatio: '8:1' }))
+  it.each([{ background: 'transparent', aspectRatio: '8:1' }, { category: 'creative' }])('charges actual Banana 3 usage on %j', async fields => {
+    mocks.tipsModel = 'gemini-nano-banana-3'
+    mocks.getTokenRate.mockResolvedValue({ model_id: 'gemini-nano-banana-3', markup: 2 })
+    mocks.generateImage.mockResolvedValue({ image: 'nano-image', model: 'gemini-3', usage: { modelId: 'gemini-nano-banana-3', inputTokens: 10, outputTokens: 20, providerCostUsd: 0.04 } })
+    const response = await POST(request(fields))
     expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ image: 'panorama-image', background: 'opaque', adjustments: expect.arrayContaining([expect.stringContaining('opaque')]) })
-    expect(mocks.generateImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: 'gemini-2.1', aspectRatio: '8:1', background: 'opaque' }))
+    expect(await response.json()).toMatchObject({ image: 'nano-image', ...('background' in fields ? { background: 'transparent' } : {}) })
+    expect(mocks.generateImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: 'gemini-3', ...fields }))
     expect(mocks.generateLite).not.toHaveBeenCalled()
-    expect(mocks.getTokenRate).toHaveBeenCalledWith('google/gemini-nano-banana-2.1')
-    expect(mocks.deductByTokens).toHaveBeenCalledTimes(1)
+    expect(mocks.getTokenRate).toHaveBeenCalledWith('gemini-nano-banana-3')
+    expect(mocks.requireCredits).toHaveBeenCalledWith('user-1', 11)
+    expect(mocks.deductByTokens).toHaveBeenCalledExactlyOnceWith('user-1', 'preview', 'gemini-nano-banana-3', 10, 20, undefined, undefined, undefined, 0.04)
+  })
+
+  it('returns the uncertain Banana 3 task ID without switching providers', async () => {
+    mocks.tipsModel = 'gemini-nano-banana-3'
+    mocks.getTokenRate.mockResolvedValue({ model_id: 'gemini-nano-banana-3', markup: 2 })
+    mocks.generateImage.mockRejectedValue(new NanoBanana3RequestError('The response could not be verified.', 'existing-task'))
+    const response = await POST(request())
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ taskId: 'existing-task', code: 'preview_generation_failed' })
+    expect(mocks.generateImage).toHaveBeenCalledTimes(1)
+    expect(mocks.generateLite).not.toHaveBeenCalled()
+    expect(mocks.deductByTokens).not.toHaveBeenCalled()
   })
 
   it('checks the Spicy price again before a definite 2.1 rejection can fall back to it', async () => {

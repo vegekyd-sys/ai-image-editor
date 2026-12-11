@@ -14,7 +14,7 @@ describe('Image Model Capability acceptance matrix', () => {
     expect(DEFAULT_IMAGE_MODEL).toBe('gpt-image-2.6-flare');
     const guide = formatImageCapabilitiesForAgent();
     for (const c of listImageModelCapabilities()) expect(guide).toContain(c.id);
-    expect(guide).toContain('gpt-image-2.6-flare > gemini-2.1 > qwen-spicy');
+    expect(guide).toContain('gpt-image-2.6-flare > gemini-3 > qwen-spicy');
     expect(guide).toContain('set isNsfw=true');
   });
   it.each([
@@ -24,25 +24,30 @@ describe('Image Model Capability acceptance matrix', () => {
     expect(route(req)).toEqual(['gpt-image-2.6-flare']);
   });
   it.each(['8:1', '1:8', '4:1', '1:4'])('R02: Auto %s uses 2.1 before submission', aspectRatio => {
-    expect(route({ aspectRatio, image: 'base' })).toEqual(['gemini-2.1']);
+    expect(route({ aspectRatio, image: 'base' })).toEqual(['gemini-3']);
   });
   it.each(['1K', '2K', '4K'] as const)('R03: explicit %s resolution retains Flare-first Auto', imageResolution => {
     expect(route({ imageResolution })).toEqual(['gpt-image-2.6-flare']);
   });
-  it('R03: square 4K uses Nano; transparent square retains alpha with explained 2K', () => {
-    expect(route({ imageResolution: '4K', aspectRatio: '1:1' })).toEqual(['gemini-2.1']);
+  it('R03: square 4K uses Nano; transparent square also retains its 4K tier', () => {
+    expect(route({ imageResolution: '4K', aspectRatio: '1:1' })).toEqual(['gemini-3']);
     const plan = planImageGeneration({ prompt: 'cutout', imageResolution: '4K', aspectRatio: '1:1', background: 'transparent' });
-    expect(plan).toMatchObject({ model: 'gpt-image-2.6-flare', request: { imageResolution: '2K', aspectRatio: '1:1', background: 'transparent' } });
-    expect(plan.adjustments.join(' ')).toContain('2K');
+    expect(plan).toMatchObject({ model: 'gemini-3', request: { imageResolution: '4K', aspectRatio: '1:1', background: 'transparent' } });
+    expect(plan.adjustments).toEqual([]);
     expect(() => validateImageModelRequest(plan.request, plan.model)).not.toThrow();
   });
   it.each([...IMAGE_MODEL_IDS, 'openai'] as const)('R04/R05: explicit %s is retained or normalized', model => {
     expect(route({ model })).toEqual([model === 'openai' ? 'gpt-image-2.6-flare' : model]);
   });
+  it.each([['Nano Banana', 'gemini-3'], ['nano-banana', 'gemini-3'],
+    ['Nano Banana 2.1', 'gemini-2.1'], ['Nano Banana 2', 'gemini'],
+    ['Nano Banana 2 Lite', 'gemini-lite']])('resolves %s to %s', (model, expected) => {
+    expect(route({ model })).toEqual([expected]);
+  });
   it('R05: old Qwen normalizes; unknown and retired IDs use Flare-first Auto', () => {
     expect(route({ model: 'qwen' })).toEqual(['qwen-spicy']);
     for (const model of ['pony', 'wai', 'unknown', 'constructor']) expect(route({ model })).toEqual(['gpt-image-2.6-flare']);
-    expect(route({ model: 'unknown', aspectRatio: '8:1' })).toEqual(['gemini-2.1']);
+    expect(route({ model: 'unknown', aspectRatio: '8:1' })).toEqual(['gemini-3']);
   });
   it.each([{}, { image: 'base' }, { image: 'base', references: refs(2) }, { model: 'gpt-image-2.6-flare' as const }])('R06: NSFW goes directly to Spicy: %j', req => {
     expect(route({ ...req, isNsfw: true })).toEqual(['qwen-spicy']);
@@ -62,7 +67,7 @@ describe('Image Model Capability acceptance matrix', () => {
   it('R08/R09: transparent Sunburst stays selected; transparent panorama keeps 8:1', () => {
     expect(route({ model: 'gpt-image-2.6-sunburst', background: 'transparent' })).toEqual(['gpt-image-2.6-sunburst']);
     const plan = planImageGeneration({ prompt: 'banner', aspectRatio: '8:1', background: 'transparent' });
-    expect(plan).toMatchObject({ model: 'gemini-2.1', request: { aspectRatio: '8:1', background: 'opaque' } });
+    expect(plan).toMatchObject({ model: 'gemini-3', request: { aspectRatio: '8:1', background: 'transparent' } });
     const contentFirst = planImageGeneration({ prompt: 'banner', aspectRatio: '8:1', background: 'transparent', references: refs(16) });
     expect(contentFirst).toMatchObject({ model: 'gpt-image-2.6-flare', request: { aspectRatio: undefined, background: 'transparent' } });
     expect(contentFirst.request.references).toHaveLength(16);
@@ -102,7 +107,7 @@ describe('Image Model Capability acceptance matrix', () => {
     expect(edit).toMatchObject({ model: 'qwen-spicy', request: { aspectRatio: undefined, imageResolution: undefined, background: 'opaque' } });
   });
   it('R13: explicit Flare panorama uses Nano before submission, preserving all requirements', () => {
-    expect(route({ model: 'gpt-image-2.6-flare', aspectRatio: '8:1', imageResolution: '4K', references: refs(14) })).toEqual(['gemini-2.1']);
+    expect(route({ model: 'gpt-image-2.6-flare', aspectRatio: '8:1', imageResolution: '4K', references: refs(14) })).toEqual(['gemini-3']);
   });
   it('R20: explicitly configured Tips 2.1 and Enhance Spicy retain their route', () => {
     expect(route({ model: 'gemini-2.1', category: 'captions', image: 'base' })).toEqual(['gemini-2.1']);
@@ -121,7 +126,7 @@ describe('one selected paid submission', () => {
     vi.mocked(getBackend).mockReset().mockImplementation(id => ({ id, canHandle: () => true, generate }));
   });
   it.each([
-    [{}, 'gpt-image-2.6-flare'], [{ aspectRatio: '8:1' }, 'gemini-2.1'], [{ isNsfw: true }, 'qwen-spicy'],
+    [{}, 'gpt-image-2.6-flare'], [{ aspectRatio: '8:1' }, 'gemini-3'], [{ isNsfw: true }, 'qwen-spicy'],
   ] as const)('R18: executes the selected route once: %j', async (req, model) => {
     generate.mockResolvedValue({ image: 'decoded-artwork', provider: 'supplier', usage: { modelId: model, inputTokens: 4, outputTokens: 5, providerCostUsd: 0.05 } });
     await expect(generateImage({ prompt: 'artwork', ...req })).resolves.toMatchObject({ model, image: 'decoded-artwork', provider: 'supplier', fallbackUsed: false, usage: { providerCostUsd: 0.05 } });
@@ -134,11 +139,11 @@ describe('one selected paid submission', () => {
     expect(getBackend).toHaveBeenCalledTimes(1);
     expect(generate).toHaveBeenCalledTimes(1);
   });
-  it('R13/R17: conflict relaxes before one paid submission and returns the adjustment', async () => {
+  it('R13/R17: a compatible route preserves both requirements before submission', async () => {
     generate.mockResolvedValue({ image: 'artwork', provider: 'supplier' });
     const result = await generateImage({ prompt: 'artwork', aspectRatio: '8:1', background: 'transparent', model: 'gpt-image-2.6-flare' });
-    expect(result.model).toBe('gemini-2.1');
-    expect(result.adjustments?.join(' ')).toContain('opaque');
-    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ aspectRatio: '8:1', background: 'opaque', model: 'gemini-2.1' }));
+    expect(result.model).toBe('gemini-3');
+    expect(result.adjustments?.join(' ')).toContain('Nano Banana 3');
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ aspectRatio: '8:1', background: 'transparent', model: 'gemini-3' }));
   });
 });

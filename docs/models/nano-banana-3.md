@@ -1,6 +1,6 @@
 # Nano Banana 3
 
-Google 在 2026 年 12 月 8 日开放 `gemini-nano-banana-3`。Makaron 模型 ID 是 `gemini-3`，服务端通过 Gemini Developer Interactions API 直连 Google。用户可在编辑器选 Nano Banana 3，也可在对话或 CLI 里明确指定。普通 Auto 仍从 Flare 开始。兼容的 8K 和精确像素尺寸请求可在 Auto 使用 Nano Banana 3。
+Google 在 2026 年 12 月 8 日开放 `gemini-nano-banana-3`。Makaron 模型 ID 是 `gemini-3`，服务端通过 Gemini Developer Interactions API 直连 Google。在编辑器选 Nano Banana 3、在对话中说「用 Nano Banana」，或在 CLI 传 `--image-model nano-banana`，都会使用 3。普通 Auto 优先使用 Flare。Flare 无法满足的兼容超宽画幅、方形 4K、8K 或精确像素请求可由 Nano Banana 3 处理。显式 `gemini-2.1` 继续使用 OpenRouter 的 2.1。Tips 图片预览默认使用 3，`TIPS_PREVIEW_IMAGE_MODEL` 可按环境显式选择。
 
 - [Google 发布说明](https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/)
 - [Gemini 图像 API](https://ai.google.dev/gemini-api/docs/image-generation)

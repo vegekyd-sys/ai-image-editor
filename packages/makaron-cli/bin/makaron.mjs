@@ -2138,14 +2138,14 @@ Usage:
 Options:
   --image <file|url>        Base image to edit. Omit for text-to-image.
   --ref <file|url>          Additional reference image. Repeatable; model-specific limit (Nano Banana 2.1: 14 total inputs).
-  --image-request-id <uuid> Stable generation ID for Nano Banana 3, Kling Image 4.0 or FLUX 3.1 Image.
+  --image-request-id <uuid> Stable generation ID for Nano Banana 3, Kling Image 4.0 or FLUX 3.1 Image. Generated when omitted.
   --mask <file|url>         Nano Banana 3 binary PNG matching the opaque base. White edits, black preserves.
   --nano-task <task>        Nano Banana 3: upscale or aligned PNG layers. Both use one source image.
   --project <id|auto>       Save Nano Banana 3 layer output to an owned project or create a private one.
   --svg-part <id[=label]>   Repeat for parts that must move independently within their SVG group.
   --json                   Return machine-readable assets, layer structure, and project link. Use --out to download.
   --bounding-boxes <path>   FLUX 3.1 Image layout as a JSON file (or - for stdin).
-  --image-model <id>        gemini, gemini-3, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. Legacy qwen maps to qwen-spicy.
+  --image-model <id>        gemini, gemini-3, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. nano-banana selects Nano Banana 3; legacy qwen maps to qwen-spicy.
   --skill <id>              enhance, creative, wild, or captions.
   --image-resolution <id>  Nano Banana 3: 1K/2K/4K/8K or WIDTHxHEIGHT; Kling Image 4.0: 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. FLUX 3.1 Image defaults to 1K. Auto remains Flare-first.
   --nsfw                  Route NSFW directly to Qwen Spicy.
@@ -3505,7 +3505,8 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     if ((mjArgs.styleReferences?.length || 0) > 20) { console.error('Midjourney accepts at most 20 style references.'); process.exit(1); }
     editArgs.midjourney = mjArgs;
   }
-  if (['nano-banana-3', 'gemini-nano-banana-3'].includes(editArgs.model)) editArgs.model = 'gemini-3';
+  const imageModelAlias = editArgs.model?.trim().toLowerCase().replace(/\s+/g, '-');
+  if (['nano-banana', 'nano-banana-3', 'gemini-nano-banana-3', 'google/gemini-nano-banana-3'].includes(imageModelAlias)) editArgs.model = 'gemini-3';
   if ((maskFile || editArgs.nanoBananaTask || editArgs.independentSvgParts) && !editArgs.model) editArgs.model = 'gemini-3';
   const nanoSvg = editArgs.model === 'gemini-3' && editArgs.outputFormat === 'svg';
   const nanoStack = editArgs.model === 'gemini-3' && editArgs.nanoBananaTask === 'layers';
@@ -3536,10 +3537,11 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     console.error('--bounding-boxes requires --image-model flux-3.1-image.');
     process.exit(1);
   }
+  // Auto can select Nano Banana 3 and needs a stable submission ID too.
+  editArgs.imageRequestId ||= randomUUID();
   const autoNanoCanvas = (!editArgs.model || editArgs.model === 'auto')
     && /^(?:8K|\d{2,5}x\d{2,5})$/i.test(editArgs.imageResolution || '');
   if (autoNanoCanvas || ['gemini-3', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
-    editArgs.imageRequestId ||= randomUUID();
     process.stderr.write(`Image request ID: ${editArgs.imageRequestId} (retain it; never repeat an uncertain paid submission with a new ID)\n`);
   }
   if (autoNanoCanvas || ['gemini-3', 'seedream-5.5', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {

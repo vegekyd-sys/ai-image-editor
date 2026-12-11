@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from '../lib/nano-banana-3-options';
 import { describeIndependentSvgParts, independentSvgPartsSchema } from '../lib/nano-banana-3-layer-options';
 import type { DirectNanoBananaLayersInput, deliverDirectNanoBananaLayers } from '../lib/nano-banana-3-direct-layers';
@@ -8,7 +9,7 @@ import { createImageSubmissionJournal } from '../lib/models/image-submission-jou
 import { imagePricingInput, type ImagePricingInput } from '../lib/billing/image-pricing-policy';
 import { createKlingImage4Journal } from '../lib/models/kling-image4-journal';
 import { isImageBase64 } from '../lib/models/image-data-url';
-import { formatImageCapabilitiesForAgent, getImageModelCapability, planImageGeneration } from '../lib/image-model-capabilities';
+import { formatImageCapabilitiesForAgent, getImageModelCapability, normalizeImageModelId, planImageGeneration } from '../lib/image-model-capabilities';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
@@ -213,11 +214,15 @@ Nano Banana 3 layer requests return structuredContent plus the original media li
         const flux31Journal = plan.model === 'flux-3.1-image'
           ? createImageSubmissionJournal<Flux31ImageReceipt>('flux31-image', options!.userId!, params.imageRequestId!,
             (message, taskId) => new Flux31ImageError(message, taskId)) : undefined;
-        if (plan.model === NANO_BANANA_3_ID && (!options?.userId || !params.imageRequestId || !options.publishImageOriginal)) {
+        // Older hosted clients let Auto pick the model and may omit a submission ID.
+        const nanoRequestId = params.imageRequestId ?? (plan.model === NANO_BANANA_3_ID
+          && !layerFormat && !params.nanoBananaTask && !params.maskImage
+          && normalizeImageModelId(params.model) !== NANO_BANANA_3_ID ? randomUUID() : undefined);
+        if (plan.model === NANO_BANANA_3_ID && (!options?.userId || !nanoRequestId || !options.publishImageOriginal)) {
           return { isError: true, content: [{ type: 'text' as const, text: 'Nano Banana 3 requires an authenticated hosted user and a stable imageRequestId UUID.' }] };
         }
         const nanoBanana3Journal = plan.model === NANO_BANANA_3_ID
-          ? createImageSubmissionJournal('nano-banana-3', options!.userId!, params.imageRequestId!,
+          ? createImageSubmissionJournal('nano-banana-3', options!.userId!, nanoRequestId!,
             (message, taskId) => new NanoBanana3RequestError(message, taskId)) : undefined;
         const t0 = Date.now();
         const allowBareBase64 = plan.model === 'gemini-2.1' || plan.model === NANO_BANANA_3_ID;
@@ -239,7 +244,7 @@ Nano Banana 3 layer requests return structuredContent plus the original media li
             maskImage: params.maskImage ? resolveImage(params.maskImage, allowBareBase64) : undefined,
             midjourney: params.midjourney ?? undefined,
             skill: params.skill ?? undefined,
-            preferredModel: plan.model === NANO_BANANA_3_ID ? plan.model : params.model ?? undefined,
+            preferredModel: params.model ?? undefined,
             isNsfw: params.isNsfw ?? undefined,
             benignCharacterContent: params.benignCharacterContent ?? undefined,
             signal: options?.imageSignal,
