@@ -17,7 +17,7 @@
 import { createWriteStream, existsSync } from 'fs';
 import { mediaContentTypeOrBinary } from './media-content-type';
 import { createHash } from 'crypto';
-import { mkdir, open, readFile as readLocalFile, stat, writeFile as writeLocalFile } from 'fs/promises';
+import { mkdir, open, readFile as readLocalFile, rm, stat, writeFile as writeLocalFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import { Readable } from 'node:stream';
@@ -101,6 +101,10 @@ export interface WorkspaceWriteResult {
   size?: number;
   updatedAt?: string;
   error?: string;
+}
+
+interface WorkspaceWriteOptions {
+  skipLocalMirror?: boolean;
 }
 
 // ── Cache ───────────────────────────────────────────────────────────────────
@@ -514,6 +518,7 @@ async function dbWriteFile(
   content: string | Buffer,
   contentType?: string,
   marketplaceId?: string,
+  options?: WorkspaceWriteOptions,
 ): Promise<WorkspaceWriteResult> {
   const ct = contentType || pathToContentType(path);
   const sp = storagePath(userId, path);
@@ -522,11 +527,13 @@ async function dbWriteFile(
   const sizeBytes = typeof content === 'string' ? Buffer.byteLength(content, 'utf-8') : (Buffer.isBuffer(content) ? content.length : 0);
   let localPath: string | undefined;
 
-  try {
-    localPath = await writeLocalMirror(userId, path, body);
-    console.log(`[workspace] local write ${path}`);
-  } catch (e) {
-    console.warn('[workspace] local write failed:', e);
+  if (!options?.skipLocalMirror) {
+    try {
+      localPath = await writeLocalMirror(userId, path, body);
+      console.log(`[workspace] local write ${path}`);
+    } catch (e) {
+      console.warn('[workspace] local write failed:', e);
+    }
   }
 
   // Upload to Storage
@@ -565,6 +572,10 @@ async function dbWriteFile(
   }
 
   cache.clear();
+  if (options?.skipLocalMirror) {
+    // Invalidate after publication because a same-size mirror can be stale.
+    await rm(getLocalWorkspacePath(userId, path), { force: true });
+  }
   return { success: true, storageUrl: publicUrl, localPath, size: sizeBytes, updatedAt };
 }
 
@@ -954,8 +965,9 @@ export async function writeFile(
   userId: string,
   contentType?: string,
   marketplaceId?: string,
+  options?: WorkspaceWriteOptions,
 ): Promise<WorkspaceWriteResult> {
-  const result = await dbWriteFile(supabase, userId, filePath, content, contentType, marketplaceId);
+  const result = await dbWriteFile(supabase, userId, filePath, content, contentType, marketplaceId, options);
   const skillName = userSkillNameFromPath(filePath);
   if (!result.success || !skillName) return result;
 

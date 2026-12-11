@@ -114,16 +114,23 @@ function parseDuration(value?: string): number | null {
   return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)
 }
 
-async function probeVideoFileWithFfmpeg(filePath: string, localOnly = false, signal?: AbortSignal): Promise<VideoProbe> {
+function runVideoProbe(command: string, args: string[], maxBuffer: number, signal?: AbortSignal, input?: Buffer) {
+  const execution = execFileAsync(command, args, { timeout: 30_000, maxBuffer, signal })
+  if (input) {
+    // A header-only probe can close stdin before consuming the entire file.
+    execution.child.stdin?.on('error', () => {})
+    execution.child.stdin?.end(input)
+  }
+  return execution
+}
+
+async function probeVideoFileWithFfmpeg(file: string | Buffer, localOnly: boolean, signal?: AbortSignal): Promise<VideoProbe> {
   const ffmpegPath = await findFfmpeg()
   try {
     // Header inspection intentionally exits without an output. Decoding the
     // whole video was both expensive and discarded metadata on success.
-    await execFileAsync(ffmpegPath, ['-hide_banner', ...(localOnly ? ['-protocol_whitelist', 'file,pipe'] : []), '-i', filePath], {
-      timeout: 30_000,
-      maxBuffer: 10 * 1024 * 1024,
-      signal,
-    })
+    await runVideoProbe(ffmpegPath, ['-hide_banner', ...probeInputArgs(file, localOnly), '-i', typeof file === 'string' ? file : 'pipe:0'],
+      10 * 1024 * 1024, signal, Buffer.isBuffer(file) ? file : undefined)
   } catch (e) {
     signal?.throwIfAborted()
     const stderr = typeof (e as { stderr?: unknown }).stderr === 'string'
@@ -146,19 +153,24 @@ async function probeVideoFileWithFfmpeg(filePath: string, localOnly = false, sig
   return { duration: null }
 }
 
-export async function probeVideoFile(filePath: string, localOnly = false, signal?: AbortSignal): Promise<VideoProbe> {
+function probeInputArgs(file: string | Buffer, localOnly: boolean): string[] {
+  if (Buffer.isBuffer(file)) return ['-protocol_whitelist', 'pipe']
+  return localOnly ? ['-protocol_whitelist', 'file,pipe'] : []
+}
+
+export async function probeVideoFile(file: string | Buffer, localOnly = false, signal?: AbortSignal): Promise<VideoProbe> {
   signal?.throwIfAborted()
   const ffprobePath = await findFfprobe().catch(() => null)
-  if (!ffprobePath) return probeVideoFileWithFfmpeg(filePath, localOnly, signal)
+  if (!ffprobePath) return probeVideoFileWithFfmpeg(file, localOnly, signal)
 
-  const { stdout } = await execFileAsync(ffprobePath, [
+  const { stdout } = await runVideoProbe(ffprobePath, [
     '-v', 'error',
-    ...(localOnly ? ['-protocol_whitelist', 'file,pipe'] : []),
+    ...probeInputArgs(file, localOnly),
     '-print_format', 'json',
     '-show_format',
     '-show_streams',
-    filePath,
-  ], { timeout: 30_000, maxBuffer: 10 * 1024 * 1024, signal })
+    typeof file === 'string' ? file : 'pipe:0',
+  ], 10 * 1024 * 1024, signal, Buffer.isBuffer(file) ? file : undefined)
 
   const parsed = JSON.parse(stdout)
   const streams = Array.isArray(parsed.streams) ? parsed.streams : []

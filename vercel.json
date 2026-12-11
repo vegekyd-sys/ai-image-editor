@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "codex/sandbox-output-scratch-pressure": false,
       "codex/remotion-bind-audio-index": false,
       "codex/remotion-export-probe-fallback": false,
       "codex/soft-compaction-recovery": false,

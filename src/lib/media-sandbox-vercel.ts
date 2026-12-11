@@ -1,13 +1,15 @@
-import { mkdir, writeFile } from 'fs/promises'
+import fs from 'node:fs/promises'
 import { ASSEMBLE_SANDBOX_INPUTS, planSandboxInputUpload, SandboxInputChangedError, uploadMediaSandboxInputs } from './media-sandbox-upload'
 import path from 'path'
-import type { MediaInputFile, MediaItem } from './media-sandbox'
+import type { MediaInputFile, MediaItem, MediaSandboxOutput } from './media-sandbox'
 
 const SANDBOX_ROOT = '/vercel/sandbox'
 const SANDBOX_INPUT_DIR = `${SANDBOX_ROOT}/agent-inputs`
 const SANDBOX_OUTPUT_DIR = `${SANDBOX_ROOT}/agent-outputs`
 const SANDBOX_WORK_DIR = `${SANDBOX_ROOT}/agent-work`
 const SANDBOX_RESULT_PATH = `${SANDBOX_ROOT}/agent-result.json`
+// The workspace writer publishes to the images bucket (50 MiB per object).
+const MAX_WORKSPACE_OUTPUT_BYTES = 50 * 1024 * 1024
 
 export interface VercelMediaSandboxOptions {
   code: string
@@ -22,6 +24,11 @@ export interface VercelMediaSandboxOptions {
   projectId: string
   userId: string
   timeoutMs: number
+  recoverOutputs?: (result: unknown, files: {
+    paths: string[]
+    failedPath: string
+    read: (localPath: string) => Promise<Buffer>
+  }) => Promise<MediaSandboxOutput[]>
 }
 
 interface SandboxOutputManifest {
@@ -32,6 +39,19 @@ interface SandboxOutputManifest {
 interface SandboxExecutionManifest {
   result: unknown
   outputs: SandboxOutputManifest[]
+}
+
+async function readWorkspaceOutput(stream: NodeJS.ReadableStream | null): Promise<Buffer> {
+  if (!stream) throw new Error('Output is missing from the Sandbox')
+  const chunks: Buffer[] = []
+  let bytes = 0
+  for await (const chunk of stream) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    bytes += buffer.length
+    if (bytes > MAX_WORKSPACE_OUTPUT_BYTES) throw new Error('Output exceeds the 50 MiB workspace upload limit')
+    chunks.push(buffer)
+  }
+  return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, bytes)
 }
 
 export { SandboxInputChangedError }
@@ -332,7 +352,7 @@ main().catch(async error => {
 
 export async function runNodeMediaCodeInVercelSandbox(
   options: VercelMediaSandboxOptions,
-): Promise<{ result: unknown; sandboxId: string }> {
+): Promise<{ result: unknown; sandboxId: string; recoveredOutputs?: MediaSandboxOutput[] }> {
   const { Sandbox } = await import('@vercel/sandbox')
   const snapshotId = process.env.MEDIA_SANDBOX_SNAPSHOT_ID
   const createOptions = {
@@ -465,25 +485,63 @@ export async function runNodeMediaCodeInVercelSandbox(
       )
     }
 
-    stage('retrieve_outputs', { files: manifest.outputs.length })
-    const pathMap = new Map<string, string>()
-    for (const output of manifest.outputs) {
-      const relativePath = output.relativePath
-        .split(/[\\/]+/)
-        .filter(part => part && part !== '.' && part !== '..')
-        .join(path.sep)
-      const localPath = path.join(options.localOutputDir, relativePath || safeFileName(output.path, 'output.bin'))
-      const body = await sandbox.readFileToBuffer({ path: output.path })
-      if (!body) continue
-      await mkdir(path.dirname(localPath), { recursive: true })
-      await writeFile(localPath, body)
-      pathMap.set(output.path, localPath)
-    }
+    try {
+      stage('retrieve_outputs', { files: manifest.outputs.length })
+      const remoteByLocalPath = new Map<string, string>()
+      const pathMap = new Map<string, string>()
+      for (const { path: remotePath, relativePath } of manifest.outputs) {
+        if (typeof relativePath !== 'string' || /[\\\0]/.test(relativePath)
+          || relativePath.split('/').some(part => !part || part === '.' || part === '..')
+          || remotePath !== `${SANDBOX_OUTPUT_DIR}/${relativePath}`) {
+          throw new Error('Invalid file path in Sandbox output manifest')
+        }
+        const localPath = path.join(options.localOutputDir, relativePath)
+        if (remoteByLocalPath.has(localPath)) throw new Error('Duplicate file path in Sandbox output manifest')
+        remoteByLocalPath.set(localPath, remotePath)
+        pathMap.set(remotePath, localPath)
+      }
 
-    stage('complete')
-    return {
-      result: rewriteSandboxPaths(manifest.result, pathMap),
-      sandboxId: sandbox.sandboxId,
+      let stagedFiles = 0
+      for (const [localPath, remotePath] of remoteByLocalPath) {
+        let body = await sandbox.readFileToBuffer({ path: remotePath })
+        if (!body) throw new Error(`Sandbox output is missing: ${path.relative(options.localOutputDir, localPath)}`)
+        try {
+          await fs.mkdir(path.dirname(localPath), { recursive: true })
+          await fs.writeFile(localPath, body)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOSPC' || !options.recoverOutputs) throw error
+          stage('recover_outputs_enospc', { stagedFiles })
+          try {
+            const result = rewriteSandboxPaths(manifest.result, pathMap)
+            const recoveredOutputs = await options.recoverOutputs(result, {
+              paths: [...remoteByLocalPath.keys()],
+              failedPath: localPath,
+              async read(outputPath) {
+                const source = remoteByLocalPath.get(outputPath)
+                if (!source) throw new Error('Output is missing from the Sandbox manifest')
+                // Consume or release the failed write's buffer before reading another file.
+                const cached = outputPath === localPath ? body : null
+                body = null
+                if (cached) {
+                  if (cached.length > MAX_WORKSPACE_OUTPUT_BYTES) throw new Error('Output exceeds the 50 MiB workspace upload limit')
+                  return cached
+                }
+                return readWorkspaceOutput(await sandbox.readFile({ path: source }))
+              },
+            })
+            stage('complete')
+            return { result, sandboxId: sandbox.sandboxId, recoveredOutputs }
+          } catch (recoveryError) {
+            throw new Error(`Host output write failed (ENOSPC); workspace recovery failed: ${recoveryError instanceof Error ? recoveryError.message : String(recoveryError)}`)
+          }
+        }
+        stagedFiles++
+      }
+
+      stage('complete')
+      return { result: rewriteSandboxPaths(manifest.result, pathMap), sandboxId: sandbox.sandboxId }
+    } catch (error) {
+      throw new VercelMediaSandboxExecutionError(`Sandbox completed but output delivery failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   } finally {
     await sandbox.stop().catch(() => {})
