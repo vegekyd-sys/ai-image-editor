@@ -1,6 +1,6 @@
 import { parse } from '@babel/parser'
-import traverse, { type NodePath } from '@babel/traverse'
-import type { Node } from '@babel/types'
+import traverse, { type Binding, type NodePath } from '@babel/traverse'
+import type { MemberExpression, Node } from '@babel/types'
 import { compositionAudioMarkerPattern, resolveCompositionAudioMarker, type ResolvableAudioReference } from './audio-reference-resolver'
 
 const audioComponents = new Set(['Audio', 'Html5Audio'])
@@ -64,8 +64,79 @@ function isCreateElement(node: Node, path: NodePath): boolean {
   return init?.node ? isCreateElement(init.node, init.path) : false
 }
 
+function memberName(node: MemberExpression): string | undefined {
+  return node.computed && node.property.type !== 'StringLiteral' ? undefined : nameOf(node.property)
+}
+
+function isPropertyRead(path: NodePath<MemberExpression>): boolean {
+  const parent = path.parentPath
+  // Reject writes and uses that pass the row as a method receiver.
+  return path.isReferenced()
+    && !(parent.isObjectProperty() && parent.parentPath.isObjectPattern())
+    && !parent.isUpdateExpression()
+    && !parent.isUnaryExpression({ operator: 'delete' })
+    && !parent.isForXStatement({ left: path.node })
+    && !parent.isCallExpression({ callee: path.node })
+    && !parent.isOptionalCallExpression({ callee: path.node })
+    && !parent.isTaggedTemplateExpression({ tag: path.node })
+    && !parent.isTSAsExpression() && !parent.isTSTypeAssertion()
+    && !parent.isTSNonNullExpression() && !parent.isTSSatisfiesExpression() && !parent.isTSInstantiationExpression()
+}
+
+function sectionMapRows(binding: Binding): Binding[] | undefined {
+  const rows: Binding[] = []
+  for (const reference of binding.referencePaths) {
+    const member = reference.parentPath
+    if (!member?.isMemberExpression() || reference.key !== 'object') return
+    const name = memberName(member.node)
+    if (name === 'length' && isPropertyRead(member)) continue
+    const call = member.parentPath
+    if (name !== 'map' || member.key !== 'callee' || !call.isCallExpression() || call.node.arguments.length !== 1) return
+    const callback = call.get('arguments')[0]
+    if (!callback.isArrowFunctionExpression()) return
+    const [first, ...rest] = callback.node.params
+    if (first?.type !== 'Identifier' || rest.length > 1 || rest.some(param => param.type !== 'Identifier')) return
+    const row = callback.scope.getOwnBinding(first.name)
+    if (!row?.constant || !row.referencePaths.every(ref => {
+      const property = ref.parentPath
+      if (!property?.isMemberExpression() || ref.key !== 'object') return false
+      const name = memberName(property.node)
+      return name != null && name !== '__proto__' && name !== 'constructor' && isPropertyRead(property)
+    })) return
+    rows.push(row)
+  }
+  return rows
+}
+
+function staticSectionMarkers(binding: Binding): Set<string> | undefined {
+  if (binding.kind !== 'const' || !binding.constant || !binding.path.isVariableDeclarator()
+    || !binding.path.parentPath.parentPath?.isProgram()) return
+  const { id, init } = binding.path.node
+  if (id.type !== 'Identifier' || init?.type !== 'ArrayExpression') return
+  const markers = new Set<string>()
+  for (const item of init.elements) {
+    if (item?.type !== 'ObjectExpression') return
+    let hasAudio = false
+    for (const prop of item.properties) {
+      if (prop.type !== 'ObjectProperty' || prop.computed || nameOf(prop.key) === '__proto__') return
+      if (nameOf(prop.key) !== 'audio') continue
+      if (hasAudio) return
+      hasAudio = true
+      if (prop.value.type === 'NullLiteral' || prop.value.type === 'BooleanLiteral') continue
+      const value = staticString(prop.value, binding.path)
+      if (value === undefined) return
+      if (compositionAudioMarkerPattern.test(value)) markers.add(value)
+    }
+  }
+  return markers
+}
+
+type AudioMarkerSite = { start: number; end: number } & (
+  { marker: string; jsxLiteral: boolean } | { sectionMarkers: Set<string> }
+)
+
 function audioMarkerSites(code: string) {
-  const sites: Array<{ start: number; end: number; marker: string; jsxLiteral: boolean }> = []
+  const sites: AudioMarkerSite[] = []
   if (!/<<<audio_/i.test(code)) return sites
   let tree
   try {
@@ -73,13 +144,33 @@ function audioMarkerSites(code: string) {
   } catch {
     return sites
   }
+  const sectionRows = new Map<Binding, Set<string>>()
+  let hasDynamicScope = false
   function record(node: Node, path: NodePath, jsxLiteral = false) {
+    if (node.start == null || node.end == null) return
+    const { start, end } = node
     const marker = staticString(node, path)
-    if (marker && compositionAudioMarkerPattern.test(marker) && node.start != null && node.end != null) {
-      sites.push({ start: node.start, end: node.end, marker, jsxLiteral })
+    if (marker && compositionAudioMarkerPattern.test(marker)) {
+      sites.push({ start, end, marker, jsxLiteral })
+    } else if (node.type === 'MemberExpression' && memberName(node) === 'audio' && node.object.type === 'Identifier') {
+      const binding = path.scope.getBinding(node.object.name)
+      const sectionMarkers = binding && sectionRows.get(binding)
+      if (sectionMarkers) sites.push({ start, end, sectionMarkers })
     }
   }
   traverse(tree, {
+    Program(path) {
+      // Follow lexical bindings only while the array and every row stay local
+      // to ordinary map callbacks. A const alone does not prevent mutation.
+      for (const binding of Object.values(path.scope.bindings)) {
+        const markers = staticSectionMarkers(binding)
+        if (!markers?.size) continue
+        for (const row of sectionMapRows(binding) ?? []) sectionRows.set(row, markers)
+      }
+    },
+    WithStatement() {
+      hasDynamicScope = true
+    },
     JSXOpeningElement(path) {
       if (!isAudio(path.node.name, path)) return
       // A later spread or src can overwrite the source.
@@ -89,6 +180,7 @@ function audioMarkerSites(code: string) {
       if (src.value.type === 'JSXExpressionContainer') record(src.value.expression, path)
     },
     CallExpression(path) {
+      if (path.node.callee.type === 'Identifier' && path.node.callee.name === 'eval') hasDynamicScope = true
       const [component, props] = path.node.arguments
       if (props?.type !== 'ObjectExpression' || !isCreateElement(path.node.callee, path) || !isAudio(component, path)) return
       const src = props.properties.findLast(prop => prop.type === 'SpreadElement'
@@ -98,7 +190,7 @@ function audioMarkerSites(code: string) {
       }
     },
   })
-  return sites
+  return hasDynamicScope ? sites.filter(site => !('sectionMarkers' in site)) : sites
 }
 
 /**
@@ -115,12 +207,29 @@ export function bindCompositionAudioMarkers(
   const sites = audioMarkerSites(code)
   if (!sites.length) return code
   const inherited = baseCode?.toLowerCase()
-  for (const { start, end, marker, jsxLiteral } of sites.sort((a, b) => b.start - a.start)) {
-    if (inherited?.includes(marker.toLowerCase())) continue
+  function boundRef(marker: string): string | undefined {
+    if (inherited?.includes(marker.toLowerCase())) return
     const ref = resolveCompositionAudioMarker(marker, attachments)
-    if (ref === marker) continue
-    const literal = JSON.stringify(ref)
-    code = code.slice(0, start) + (jsxLiteral ? `{${literal}}` : literal) + code.slice(end)
+    if (ref !== marker) return JSON.stringify(ref)
+  }
+  for (const site of sites.sort((a, b) => b.start - a.start)) {
+    const { start, end } = site
+    let replacement: string
+    if ('sectionMarkers' in site) {
+      const cases: string[] = []
+      for (const marker of site.sectionMarkers) {
+        const ref = boundRef(marker)
+        if (ref) cases.push(`case ${JSON.stringify(marker)}: return ${ref};`)
+      }
+      if (!cases.length) continue
+      // Evaluate the original source once and leave all unmatched values alone.
+      replacement = `((source) => { switch (source) { ${cases.join(' ')} default: return source; } })(${code.slice(start, end)})`
+    } else {
+      const ref = boundRef(site.marker)
+      if (!ref) continue
+      replacement = site.jsxLiteral ? `{${ref}}` : ref
+    }
+    code = code.slice(0, start) + replacement + code.slice(end)
   }
   return code
 }

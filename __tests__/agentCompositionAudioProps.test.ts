@@ -5,6 +5,7 @@ import type { AudioAttachmentContext } from '@/lib/agent-context';
 import { loadCompositionDraft } from '@/lib/composition-draft';
 import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server';
 import { projectAudioRef } from '@/lib/composition-audio';
+import { bindCompositionAudioMarkers } from '@/lib/composition-audio-markers';
 
 const files = vi.hoisted(() => new Map<string, string>());
 vi.mock('@/lib/workspace', () => ({
@@ -164,6 +165,91 @@ describe('composition audio props', () => {
     expect(saved.content).toContain('Composition ready');
     const { draft } = (await loadCompositionDraft(scope))!;
     expect(draft.code).toBe(source.replace('src="<<<audio_2>>>"', `src={"${bedUrl}"}`));
+  });
+
+  it('binds section audio at the tool entry while keeping the same rows available to other readers', async () => {
+    const { run, scope } = makeTools({ audioAttachments: [
+      { audioUrl: managedVoice, trackIndex: 8 },
+      { audioUrl: managedBed, trackIndex: 3, compositionAudioId: bedId },
+    ] });
+    const source = `const SECTIONS = [
+      { audio: "<<<audio_2>>>", gain: 0.4, from: 0, caption: "<<<audio_1>>>" },
+      { audio: \`<<<audio_1>>>\`, gain: 0.7, from: 24, caption: "Voice" },
+      { audio: "<<<audio_9>>>", gain: 0.5, from: 48, caption: "Unknown" },
+      { audio: null, gain: 0, from: 72, caption: "Silent" },
+    ];
+    function Composition() {
+      return <AbsoluteFill>
+        {SECTIONS.map((s, i) => {
+          const from = s.from;
+          return <Sequence key={i} from={from} durationInFrames={24}>
+            {s.audio && <Audio src={s.audio} volume={s.gain} />}
+            <div>{s.caption}{s.audio}</div>
+          </Sequence>;
+        })}
+      </AbsoluteFill>;
+    }`;
+    const saved = await run({ runtime: 'composition', composition: { code: source, width: 320, height: 180 } });
+    expect(saved.content).toContain('Composition ready');
+    const { draft } = (await loadCompositionDraft(scope))!;
+    const [before, after] = source.split('src={s.audio}');
+    expect(draft.code.startsWith(before)).toBe(true);
+    expect(draft.code.endsWith(after)).toBe(true);
+    expect(draft.code).toContain(projectAudioRef(voiceId));
+    expect(draft.code).toContain(projectAudioRef(bedId));
+    expect(draft.code.match(/<<<audio_9>>>/g)).toHaveLength(1);
+    const render = await resolveCompositionAudioForRender(draft, scope);
+    expect(render.code).toContain(managedVoice);
+    expect(render.code).toContain(managedBed);
+  });
+
+  it('binds only an audio source with a proven row and component, without rebinding inherited labels', () => {
+    const source = `const SECTIONS = [{audio: "<<<AUDIO_1>>>"}, {audio: "<<<audio_2>>>"}];
+      function Composition(props) {
+        const labels = SECTIONS.map(s => s.audio);
+        return SECTIONS.map(s => <Sequence>
+          <Audio src={s.audio} {...props.overrides} />
+          <Audio src={s.audio} src={props.src} />
+          {props.other.map(s => <Audio src={s.audio} />)}
+          {((Audio) => <Audio src={s.audio} />)(props.CustomAudio)}
+          <img src={s.audio} />
+          <Html5Audio {...props.overrides} src={s["audio"]} />
+          <div>{labels}{s.audio}</div>
+        </Sequence>);
+      }`;
+    const bound = bindCompositionAudioMarkers(source, attachments, 'const old = "<<<audio_1>>>";');
+    const originalSrc = 'src={s["audio"]}';
+    const [before, after] = source.split(originalSrc);
+    expect(bound.startsWith(before)).toBe(true);
+    expect(bound.endsWith(after)).toBe(true);
+    expect(bound).toContain(bedUrl);
+    expect(bound).not.toContain(speechUrl);
+    expect(bound.match(/<<<AUDIO_1>>>/g)).toHaveLength(1);
+  });
+
+  it.each([
+    ['array mutation', 'SECTIONS.push({audio: props.src});', '', ''],
+    ['array alias', 'const alias = SECTIONS;', '', ''],
+    ['row alias', '', 'const row = s;', ''],
+    ['row mutation in another reader', 'SECTIONS.map(s => { s.audio = props.src; });', '', ''],
+    ['row update', '', 's.audio++;', ''],
+    ['row deletion', '', 'delete s.audio;', ''],
+    ['destructuring write', '', '({src: s.audio} = props);', ''],
+    ['loop assignment', '', 'for (s.audio of props.urls) {}', ''],
+    ['array callback argument', '', '', ', rows'],
+    ['dynamic property', '', 's[props.field] = props.src;', ''],
+    ['method receiving the row', '', 's.audio?.();', ''],
+    ['lexical eval', '', 'eval(props.expression);', ''],
+  ])('preserves the source when the static array proof fails for %s', (_, outer, inner, params) => {
+    const source = `const SECTIONS = [{ audio: "<<<audio_1>>>" }];
+      function Composition(props) {
+        ${outer}
+        return SECTIONS.map((s, i${params}) => {
+          ${inner}
+          return <Audio src={s.audio} />;
+        });
+      }`;
+    expect(bindCompositionAudioMarkers(source, attachments)).toBe(source);
   });
 
   it('binds direct code file writes before saving or reopening the draft', async () => {
