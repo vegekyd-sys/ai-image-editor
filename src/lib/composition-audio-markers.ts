@@ -1,6 +1,6 @@
 import { parse } from '@babel/parser'
 import traverse, { type Binding, type NodePath } from '@babel/traverse'
-import type { MemberExpression, Node } from '@babel/types'
+import type { MemberExpression, Node, StringLiteral } from '@babel/types'
 import { compositionAudioMarkerPattern, resolveCompositionAudioMarker, type ResolvableAudioReference } from './audio-reference-resolver'
 
 const audioComponents = new Set(['Audio', 'Html5Audio'])
@@ -14,6 +14,10 @@ function isNamespace(node: Node, path: NodePath, globalName: string, moduleName:
   if (node.type !== 'Identifier' && node.type !== 'JSXIdentifier') return false
   const binding = path.scope.getBinding(node.name)
   if (!binding) return node.name === globalName
+  return isModuleNamespace(binding, moduleName)
+}
+
+function isModuleNamespace(binding: Binding, moduleName: string): boolean {
   const source = binding.path.parentPath
   return binding.constant && (binding.path.isImportNamespaceSpecifier() || binding.path.isImportDefaultSpecifier())
     && !!source && source.isImportDeclaration() && source.node.source.value === moduleName
@@ -174,7 +178,7 @@ function staticSectionMarkers(binding: Binding): Set<string> | undefined {
 }
 
 type AudioMarkerSite = { start: number; end: number } & (
-  { marker: string; jsxLiteral: boolean } | { sectionMarkers: Set<string> } |
+  { marker: string; jsxLiteral: boolean; projectOnly?: boolean } | { sectionMarkers: Set<string> } |
   { defaultMarker: string; defaultsName: string; selectedName: string; sourceName: string }
 )
 
@@ -188,6 +192,8 @@ function audioMarkerSites(code: string) {
     return sites
   }
   const sectionRows = new Map<Binding, Set<string>>()
+  const logicalFallbacks = new Map<Binding, StringLiteral>()
+  const audioSourceReads = new Set<Node>()
   let hasDynamicScope = false
   let referencesEval = false
   function record(node: Node, path: NodePath, jsxLiteral = false) {
@@ -196,6 +202,17 @@ function audioMarkerSites(code: string) {
     const marker = staticString(node, path)
     if (marker && compositionAudioMarkerPattern.test(marker)) {
       sites.push({ start, end, marker, jsxLiteral })
+    } else if (node.type === 'Identifier') {
+      // The dynamic compiler uses classic JSX and can see a local React binding.
+      const react = path.isJSXOpeningElement() && path.scope.getBinding('React')
+      if (react && !isModuleNamespace(react, 'react')) return
+      const init = constInitializer(node, path)
+      const expression = init?.node
+      if (!init || expression?.type !== 'LogicalExpression' || (expression.operator !== '||' && expression.operator !== '??')) return
+      const fallback = expression.right
+      if (fallback.type !== 'StringLiteral' || !compositionAudioMarkerPattern.test(fallback.value)) return
+      logicalFallbacks.set(init.binding, fallback)
+      audioSourceReads.add(node)
     } else if (node.type === 'MemberExpression' && node.object.type === 'Identifier') {
       const binding = path.scope.getBinding(node.object.name)
       const sectionMarkers = memberName(node) === 'audio' && binding && sectionRows.get(binding)
@@ -250,13 +267,19 @@ function audioMarkerSites(code: string) {
     },
   })
   if (hasDynamicScope) return sites.filter(site => 'jsxLiteral' in site)
-  return referencesEval ? sites.filter(site => !('defaultMarker' in site)) : sites
+  if (referencesEval) return sites.filter(site => !('defaultMarker' in site))
+  for (const [binding, fallback] of logicalFallbacks) {
+    // Changing the initializer is safe only when every lexical read supplies
+    // an effective audio source. The original short circuit stays in place.
+    if (fallback.start == null || fallback.end == null || !binding.referencePaths.every(ref => audioSourceReads.has(ref.node))) continue
+    sites.push({ start: fallback.start, end: fallback.end, marker: fallback.value, jsxLiteral: false, projectOnly: true })
+  }
+  return sites
 }
 
 /**
- * Rewrite only the source use. A const holding the same marker may also be
- * rendered as text or used by unrelated code. A patch may use a different
- * Audio Index, so leave labels already present in its base alone.
+ * Keep non-audio uses of a marker intact. A patch may use a different Audio
+ * Index, so leave labels already present in its base alone.
  */
 export function bindCompositionAudioMarkers(
   code: string,
@@ -292,7 +315,7 @@ export function bindCompositionAudioMarkers(
       // initialized. In that case the identity check must preserve the source.
       replacement = `((${sourceName}) => { if (${sourceName} === ${JSON.stringify(defaultMarker)}) { try { if (${selectedName} === ${defaultsName}) return ${ref}; } catch {} } return ${sourceName}; })(${code.slice(start, end)})`
     } else {
-      const ref = boundRef(site.marker)
+      const ref = boundRef(site.marker, { projectOnly: site.projectOnly })
       if (!ref) continue
       replacement = site.jsxLiteral ? `{${ref}}` : ref
     }

@@ -40,6 +40,12 @@ function Composition(props) {
   return <><Audio src={p.bgm} volume={p.bgmVolume} /><div>{CONTENT.bgm}</div></>;
 }`;
 
+const musicFallbackSource = `function Composition(props) {
+  const vol = props.vol;
+  const musicSrc = props.music || '<<<audio_1>>>';
+  return <Audio src={musicSrc} volume={vol} />;
+}`;
+
 function makeTools(options: { audioAttachments?: AudioAttachmentContext[]; rows?: typeof managedRows } = {}) {
   const from = vi.fn((table: string) => {
     const filters = new Map<string, unknown>();
@@ -341,6 +347,97 @@ describe('composition audio props', () => {
 
   it('leaves default audio untouched when the current attachment has no stable project ID', () => {
     expect(bindCompositionAudioMarkers(defaultAudioSource, attachments)).toBe(defaultAudioSource);
+  });
+
+  it.each(['||', '??'])('saves and reopens a %s fallback using its original project track after the Audio Index changes', async (operator) => {
+    const track = { audioUrl: managedBed, trackIndex: 3, compositionAudioId: bedId };
+    const voice = { audioUrl: managedVoice, trackIndex: 8, compositionAudioId: voiceId };
+    const initial = makeTools({ audioAttachments: [track, voice] });
+    const source = musicFallbackSource.replace('||', operator);
+    const saved = await initial.run({ runtime: 'composition', composition: {
+      code: source, width: 320, height: 180, props: { vol: 0.4 },
+    } });
+    expect(saved.content).toContain('Composition ready');
+    const persistedCode = source.replace("'<<<audio_1>>>'", JSON.stringify(projectAudioRef(bedId)));
+    expect(JSON.parse(files.get(saved.code_path!)!)).toMatchObject({ code: persistedCode, props: { vol: 0.4 } });
+
+    const currentBed = projectRoot + 'owner/project/seed-audio/job/bed-current.mp3';
+    const reopened = makeTools({
+      audioAttachments: [voice, { ...track, audioUrl: currentBed }],
+      rows: [managedRows[0], { ...managedRows[1], audio_url: currentBed }],
+    });
+    const patched = await reopened.run({ runtime: 'composition', code: `return {
+      type: 'patch', code_path: ${JSON.stringify(saved.code_path)}, props: { vol: 0.6 }
+    };` });
+    expect(patched.content).toContain('Patched');
+    const { draft } = (await loadCompositionDraft(reopened.scope))!;
+    expect(draft.code).toBe(persistedCode);
+    expect(draft.props).toEqual({ vol: 0.6 });
+
+    const render = await resolveCompositionAudioForRender(draft, reopened.scope);
+    expect(render.code).toBe(source.replace("'<<<audio_1>>>'", JSON.stringify(currentBed)));
+    const Audio = vi.fn((_props: { src: unknown; volume: number }) => null);
+    const Component = compileDynamicDesignComponent(render.code, { React, Audio }) as React.FC<Record<string, unknown>>;
+    renderToStaticMarkup(React.createElement(Component, render.props));
+    expect(Audio.mock.calls.at(-1)?.[0]).toEqual({ src: currentBed, volume: 0.6 });
+
+    for (const [value, expected] of [['explicit.mp3', 'explicit.mp3'], ['<<<audio_1>>>', '<<<audio_1>>>'],
+      [null, currentBed], ['', operator === '||' ? currentBed : '']] as const) {
+      const music = vi.fn(() => value);
+      const props = { ...render.props, get music() { return music(); } };
+      // Pass the getter to the component before React can read and copy it.
+      renderToStaticMarkup(React.createElement(() => Component(props)));
+      expect(music).toHaveBeenCalledTimes(1);
+      expect(Audio.mock.calls.at(-1)?.[0]).toEqual({ src: expected, volume: 0.6 });
+    }
+  });
+
+  it('counts only effective Audio sources and uses lexical identity across multiple readers', () => {
+    const source = musicFallbackSource.replace('return <Audio src={musicSrc} volume={vol} />;', `return <>
+      <Audio src={musicSrc} volume={vol} />
+      <Remotion.Html5Audio {...props.overrides} src={musicSrc} />
+      {React.createElement(Audio, { ...props.overrides, src: musicSrc })}
+      {((musicSrc) => <div>{musicSrc}</div>)('<<<audio_1>>>')}
+    </>;`);
+    const track = [{ audioUrl: managedBed, compositionAudioId: bedId }];
+    expect(bindCompositionAudioMarkers(source, track)).toBe(source.replace("'<<<audio_1>>>'", JSON.stringify(projectAudioRef(bedId))));
+  });
+
+  it.each([
+    ['an alias', 'const other = musicSrc;'],
+    ['a non-audio consumer', 'props.report(musicSrc);'],
+    ['an Audio prop other than src', '<Audio volume={musicSrc} />;'],
+    ['an overridden JSX src', '<Audio src={musicSrc} {...props.overrides} />;'],
+    ['an overridden createElement src', 'React.createElement(Audio, { src: musicSrc, src: props.other });'],
+    ['a shadowed Audio component', '{ const Audio = props.CustomAudio; <Audio src={musicSrc} />; }'],
+    ['a shadowed JSX factory', '{ const React = props.React; <Audio src={musicSrc} />; }'],
+    ['a shadowed React factory', '{ const React = props.React; React.createElement(Audio, { src: musicSrc }); }'],
+    ['an assignment', 'musicSrc = props.other;'],
+    ['lexical eval wrapped in TypeScript', 'eval!(props.expression);'],
+  ])('leaves a logical fallback untouched with %s', (_, extraUse) => {
+    const source = musicFallbackSource.replace('return <Audio', `${extraUse}\n  return <Audio`);
+    expect(bindCompositionAudioMarkers(source, [{ audioUrl: managedBed, compositionAudioId: bedId }])).toBe(source);
+  });
+
+  it('keeps legacy logical fallbacks when reopening or patching their saved source in a later turn', async () => {
+    const initial = makeTools({ audioAttachments: [{ audioUrl: `${managedBed}?token=legacy`, trackIndex: 3 }] });
+    const saved = await initial.run({ runtime: 'composition', composition: { code: musicFallbackSource, width: 320, height: 180 } });
+    expect(saved.content).toContain('Composition ready');
+    expect((await loadCompositionDraft(initial.scope))!.draft.code).toBe(musicFallbackSource);
+
+    const reopened = makeTools({ audioAttachments: [{ audioUrl: managedVoice, trackIndex: 8, compositionAudioId: voiceId }] });
+    const patch = await reopened.run({ runtime: 'composition', code: `return {
+      type: 'patch', code_path: ${JSON.stringify(saved.code_path)},
+      edits: [{ old: 'props.vol', new: 'props.gain' }]
+    };` });
+    expect(patch.content).toContain('Patched');
+    expect((await loadCompositionDraft(reopened.scope))!.draft.code).toBe(musicFallbackSource.replace('props.vol', 'props.gain'));
+
+    const path = 'project/code/legacy-music.js';
+    files.set(path, musicFallbackSource);
+    const loaded = await reopened.run({ runtime: 'composition', code_path: path, composition: { width: 320, height: 180 } });
+    expect(loaded.content).toContain('Composition ready');
+    expect((await loadCompositionDraft(reopened.scope))!.draft.code).toBe(musicFallbackSource);
   });
 
   it('preserves an early props render before the default const is initialized', () => {
