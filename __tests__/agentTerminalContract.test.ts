@@ -110,7 +110,7 @@ describe('agent terminal contract wiring', () => {
     expect(executionRunnerSource).not.toContain('return `studio:${studioRun.currentStage}`');
     expect(executionRunnerSource).toContain('inputEpoch: inputVersionAtAttemptStart');
     expect(executionRunnerSource).toContain("status: 'handed_off'");
-    expect(executionRunnerSource).toContain('next_attempt_at: new Date().toISOString()');
+    expect(executionRunnerSource).toContain('next_attempt_at: new Date(Date.now() + retryDelayMs).toISOString()');
     expect(executionRunnerSource).toContain('shouldFailoverOpenAIDirectToApi');
     expect(executionRunnerSource).toContain('shouldFailoverCodexSubscriptionToApi');
     expect(executionRunnerSource).toContain('isSafeToEnterSubscriptionApiFallback');

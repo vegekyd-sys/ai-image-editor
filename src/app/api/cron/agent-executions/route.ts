@@ -13,16 +13,19 @@ export async function GET(req: NextRequest) {
   const origin = resolveAgentExecutionWorkerOrigin(req.nextUrl.origin);
   if (!origin) return NextResponse.json({ error: 'Invalid execution origin' }, { status: 500 });
   const now = new Date();
-  const { data: runs, error } = await admin
+  const running = () => admin
     .from('agent_runs')
     .select('id')
-    .eq('status', 'running')
-    .or(agentExecutionRecoveryFilter(origin, now))
-    .order('next_attempt_at', { ascending: true, nullsFirst: false })
-    .limit(2);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    .eq('status', 'running');
+  // Preserve the existing recovery quota even when many provider retries are due.
+  const [regular, outage] = await Promise.all([
+    running().or(agentExecutionRecoveryFilter(origin, now))
+      .order('next_attempt_at', { ascending: true, nullsFirst: false }).limit(2),
+    running().or(agentExecutionRecoveryFilter(origin, now, 'provider-outage'))
+      .order('next_attempt_at', { ascending: true, nullsFirst: false }).limit(4),
+  ]);
 
-  const runIds = (runs || []).map(run => run.id as string);
+  const runIds = [...new Set([...(regular.data ?? []), ...(outage.data ?? [])].map(run => run.id as string))];
   for (const runId of runIds) {
     after(async () => {
       try {
@@ -32,5 +35,7 @@ export async function GET(req: NextRequest) {
       }
     });
   }
+  const error = regular.error || outage.error;
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ scheduled: runIds.length, runIds });
 }

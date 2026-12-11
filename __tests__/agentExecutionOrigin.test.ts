@@ -51,4 +51,15 @@ describe('Agent execution origin ownership', () => {
     expect(filter).toContain('origin.eq."https://www.makaron.app"');
     expect(agentExecutionRecoveryFilter('https://preview-a.vercel.app')).not.toContain('origin.is.null');
   });
+  it('keeps future retries and active leases out of recovery before either queue is limited', () => {
+    const origin = 'https://preview-a.vercel.app';
+    const now = new Date('2026-10-10T12:00:00Z');
+    const marker = 'metadata->lastHandoff->>providerOutageRetry';
+    expect(agentExecutionRecoveryFilter(origin, now)).toContain(`or(${marker}.is.null,next_attempt_at.is.null,lease_expires_at.not.is.null)`);
+    expect(agentExecutionRecoveryFilter(origin, now)).toContain('or(next_attempt_at.is.null,next_attempt_at.lte.2026-10-10T12:00:00.000Z)');
+    expect(agentExecutionRecoveryFilter(origin, now)).toContain('or(lease_expires_at.is.null,lease_expires_at.lte.2026-10-10T12:00:00.000Z)');
+    expect(agentExecutionRecoveryFilter(origin, now, 'provider-outage')).toBe(
+      `and(next_attempt_at.lte.2026-10-10T12:00:00.000Z,next_attempt_at.gte.2026-10-09T12:00:00.000Z,lease_expires_at.is.null,${marker}.eq.true,or(metadata->executionRequest->>origin.eq."${origin}"))`,
+    );
+  });
 });

@@ -423,6 +423,7 @@ export type AgentStreamEvent =
         streamedCodeChars?: number;
         compositionPartPaths?: string[];
         errorDetail?: string;
+        providerOutageStatus?: 500 | 503;
       };
     };
 

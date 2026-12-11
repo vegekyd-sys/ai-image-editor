@@ -48,8 +48,23 @@ export function agentExecutionOriginFilter(workerOrigin: string): string {
 }
 
 /** Automatic recovery must not wake abandoned jobs from weeks-old queues. */
-export function agentExecutionRecoveryFilter(workerOrigin: string, now = new Date()): string {
+export function agentExecutionRecoveryFilter(
+  workerOrigin: string,
+  now = new Date(),
+  queue: 'regular' | 'provider-outage' = 'regular',
+): string {
   const at = now.toISOString();
   const recent = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-  return `and(or(next_attempt_at.lte.${at},lease_expires_at.lte.${at}),or(next_attempt_at.gte.${recent},lease_expires_at.gte.${recent}),or(${agentExecutionOriginFilter(workerOrigin)}))`;
+  const outageMarker = 'metadata->lastHandoff->>providerOutageRetry';
+  const eligibility = queue === 'provider-outage'
+    ? `next_attempt_at.lte.${at},next_attempt_at.gte.${recent},lease_expires_at.is.null,${outageMarker}.eq.true`
+    : [
+        `or(next_attempt_at.lte.${at},lease_expires_at.lte.${at})`,
+        `or(next_attempt_at.gte.${recent},lease_expires_at.gte.${recent})`,
+        `or(next_attempt_at.is.null,next_attempt_at.lte.${at})`,
+        `or(lease_expires_at.is.null,lease_expires_at.lte.${at})`,
+        // Once a retry is claimed, any later lease expiry is regular recovery.
+        `or(${outageMarker}.is.null,next_attempt_at.is.null,lease_expires_at.not.is.null)`,
+      ].join(',');
+  return `and(${eligibility},or(${agentExecutionOriginFilter(workerOrigin)}))`;
 }
