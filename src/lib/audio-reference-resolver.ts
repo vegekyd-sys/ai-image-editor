@@ -11,12 +11,14 @@ export const compositionAudioMarkerPattern = /^<<<audio_(\d+)>>>$/i
 export function resolveCompositionAudioMarker(
   marker: string,
   attachments: ResolvableAudioReference[] | undefined,
+  options?: { projectOnly?: boolean },
 ): string {
   const index = compositionAudioMarkerPattern.exec(marker)?.[1]
   if (!index) return marker
   const audio = attachments?.[Number(index) - 1]
   const id = audio?.compositionAudioId
   if (id && projectAudioIdPattern.test(id)) return projectAudioRef(id)
+  if (options?.projectOnly) return marker
   const url = audio?.audioUrl
   return url && /^https?:\/\//i.test(url) ? url : marker
 }

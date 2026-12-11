@@ -45,7 +45,7 @@ function constInitializer(node: Node, path: NodePath) {
   if (binding?.kind === 'const' && binding.constant && binding.path.isVariableDeclarator()
     && binding.path.node.id.type === 'Identifier'
     && binding.path.node.end != null && node.start != null && binding.path.node.end < node.start) {
-    return { node: binding.path.node.init, path: binding.path }
+    return { node: binding.path.node.init, path: binding.path, binding }
   }
 }
 
@@ -83,6 +83,53 @@ function isPropertyRead(path: NodePath<MemberExpression>): boolean {
     && !parent.isTSNonNullExpression() && !parent.isTSSatisfiesExpression() && !parent.isTSInstantiationExpression()
 }
 
+function isStaticPropertyRead(reference: NodePath): boolean {
+  const member = reference.parentPath
+  if (!member?.isMemberExpression() || reference.key !== 'object') return false
+  const name = memberName(member.node)
+  return name != null && name !== '__proto__' && name !== 'constructor' && isPropertyRead(member)
+}
+
+function isLocalObjectRead(reference: NodePath): boolean {
+  return isStaticPropertyRead(reference) || reference.parentPath?.isBinaryExpression({ operator: '===' }) === true
+}
+
+function defaultObjectMarker(node: MemberExpression, path: NodePath) {
+  const key = memberName(node)
+  if (!key) return
+  const selected = constInitializer(node.object, path)
+  if (selected?.node?.type !== 'ConditionalExpression') return
+  const { test, consequent, alternate } = selected.node
+  // Recognize `props && props.field ? props : defaults` only for a lexical parameter.
+  if (consequent.type !== 'Identifier' || test.type !== 'LogicalExpression' || test.operator !== '&&'
+    || test.left.type !== 'Identifier' || test.left.name !== consequent.name
+    || test.right.type !== 'MemberExpression' || memberName(test.right) == null
+    || test.right.object.type !== 'Identifier' || test.right.object.name !== consequent.name) return
+  const parameter = selected.path.scope.getBinding(consequent.name)
+  if (parameter?.kind !== 'param' || !parameter.constant) return
+
+  const defaults = constInitializer(alternate, selected.path)
+  if (alternate.type !== 'Identifier' || defaults?.node?.type !== 'ObjectExpression'
+    || !defaults.path.parentPath.parentPath?.isProgram()
+    || path.scope.getBinding(alternate.name) !== defaults.binding) return
+  // Track both names for the same object. Only the selected fallback use may
+  // alias it, and both bindings must be used solely for local reads.
+  if (!defaults.binding.referencePaths.every(ref => ref.node === alternate || isLocalObjectRead(ref))
+    || !selected.binding.referencePaths.every(isLocalObjectRead)) return
+
+  let marker: string | undefined
+  for (const prop of defaults.node.properties) {
+    if (prop.type !== 'ObjectProperty' || prop.computed) return
+    const name = nameOf(prop.key)
+    if (name == null || name === '__proto__') return
+    if (name !== key) continue
+    if (marker !== undefined) return
+    marker = staticString(prop.value, defaults.path)
+    if (!marker || !compositionAudioMarkerPattern.test(marker)) return
+  }
+  if (marker) return { marker, defaultsName: alternate.name, selectedName: selected.binding.identifier.name }
+}
+
 function sectionMapRows(binding: Binding): Binding[] | undefined {
   const rows: Binding[] = []
   for (const reference of binding.referencePaths) {
@@ -97,12 +144,7 @@ function sectionMapRows(binding: Binding): Binding[] | undefined {
     const [first, ...rest] = callback.node.params
     if (first?.type !== 'Identifier' || rest.length > 1 || rest.some(param => param.type !== 'Identifier')) return
     const row = callback.scope.getOwnBinding(first.name)
-    if (!row?.constant || !row.referencePaths.every(ref => {
-      const property = ref.parentPath
-      if (!property?.isMemberExpression() || ref.key !== 'object') return false
-      const name = memberName(property.node)
-      return name != null && name !== '__proto__' && name !== 'constructor' && isPropertyRead(property)
-    })) return
+    if (!row?.constant || !row.referencePaths.every(isStaticPropertyRead)) return
     rows.push(row)
   }
   return rows
@@ -132,7 +174,8 @@ function staticSectionMarkers(binding: Binding): Set<string> | undefined {
 }
 
 type AudioMarkerSite = { start: number; end: number } & (
-  { marker: string; jsxLiteral: boolean } | { sectionMarkers: Set<string> }
+  { marker: string; jsxLiteral: boolean } | { sectionMarkers: Set<string> } |
+  { defaultMarker: string; defaultsName: string; selectedName: string; sourceName: string }
 )
 
 function audioMarkerSites(code: string) {
@@ -146,16 +189,28 @@ function audioMarkerSites(code: string) {
   }
   const sectionRows = new Map<Binding, Set<string>>()
   let hasDynamicScope = false
+  let referencesEval = false
   function record(node: Node, path: NodePath, jsxLiteral = false) {
     if (node.start == null || node.end == null) return
     const { start, end } = node
     const marker = staticString(node, path)
     if (marker && compositionAudioMarkerPattern.test(marker)) {
       sites.push({ start, end, marker, jsxLiteral })
-    } else if (node.type === 'MemberExpression' && memberName(node) === 'audio' && node.object.type === 'Identifier') {
+    } else if (node.type === 'MemberExpression' && node.object.type === 'Identifier') {
       const binding = path.scope.getBinding(node.object.name)
-      const sectionMarkers = binding && sectionRows.get(binding)
-      if (sectionMarkers) sites.push({ start, end, sectionMarkers })
+      const sectionMarkers = memberName(node) === 'audio' && binding && sectionRows.get(binding)
+      if (sectionMarkers) {
+        sites.push({ start, end, sectionMarkers })
+      } else {
+        const fallback = defaultObjectMarker(node, path)
+        if (fallback) sites.push({
+          start, end,
+          defaultMarker: fallback.marker,
+          defaultsName: fallback.defaultsName,
+          selectedName: fallback.selectedName,
+          sourceName: path.scope.generateUidIdentifier('audioSource').name,
+        })
+      }
     }
   }
   traverse(tree, {
@@ -170,6 +225,10 @@ function audioMarkerSites(code: string) {
     },
     WithStatement() {
       hasDynamicScope = true
+    },
+    ReferencedIdentifier(path) {
+      // TypeScript can wrap a direct eval call before emitting bare JavaScript.
+      if (path.node.name === 'eval') referencesEval = true
     },
     JSXOpeningElement(path) {
       if (!isAudio(path.node.name, path)) return
@@ -190,7 +249,8 @@ function audioMarkerSites(code: string) {
       }
     },
   })
-  return hasDynamicScope ? sites.filter(site => !('sectionMarkers' in site)) : sites
+  if (hasDynamicScope) return sites.filter(site => 'jsxLiteral' in site)
+  return referencesEval ? sites.filter(site => !('defaultMarker' in site)) : sites
 }
 
 /**
@@ -207,9 +267,9 @@ export function bindCompositionAudioMarkers(
   const sites = audioMarkerSites(code)
   if (!sites.length) return code
   const inherited = baseCode?.toLowerCase()
-  function boundRef(marker: string): string | undefined {
+  function boundRef(marker: string, options?: { projectOnly?: boolean }): string | undefined {
     if (inherited?.includes(marker.toLowerCase())) return
-    const ref = resolveCompositionAudioMarker(marker, attachments)
+    const ref = resolveCompositionAudioMarker(marker, attachments, options)
     if (ref !== marker) return JSON.stringify(ref)
   }
   for (const site of sites.sort((a, b) => b.start - a.start)) {
@@ -224,6 +284,13 @@ export function bindCompositionAudioMarkers(
       if (!cases.length) continue
       // Evaluate the original source once and leave all unmatched values alone.
       replacement = `((source) => { switch (source) { ${cases.join(' ')} default: return source; } })(${code.slice(start, end)})`
+    } else if ('defaultMarker' in site) {
+      const { defaultMarker, defaultsName, selectedName, sourceName } = site
+      const ref = boundRef(defaultMarker, { projectOnly: true })
+      if (!ref) continue
+      // The props branch can run before a hoisted composition's defaults are
+      // initialized. In that case the identity check must preserve the source.
+      replacement = `((${sourceName}) => { if (${sourceName} === ${JSON.stringify(defaultMarker)}) { try { if (${selectedName} === ${defaultsName}) return ${ref}; } catch {} } return ${sourceName}; })(${code.slice(start, end)})`
     } else {
       const ref = boundRef(site.marker)
       if (!ref) continue

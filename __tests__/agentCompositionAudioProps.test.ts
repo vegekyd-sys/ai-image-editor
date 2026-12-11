@@ -1,11 +1,14 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTools, type AgentContext } from '@/lib/agent-tools';
 import type { AudioAttachmentContext } from '@/lib/agent-context';
 import { loadCompositionDraft } from '@/lib/composition-draft';
 import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server';
 import { projectAudioRef } from '@/lib/composition-audio';
 import { bindCompositionAudioMarkers } from '@/lib/composition-audio-markers';
+import { compileDynamicDesignComponent } from '@/remotion/DynamicDesign';
 
 const files = vi.hoisted(() => new Map<string, string>());
 vi.mock('@/lib/workspace', () => ({
@@ -30,6 +33,12 @@ const managedRows = [
   { id: voiceId, audio_url: managedVoice, user_id: 'owner', project_id: 'project', status: 'completed' },
   { id: bedId, audio_url: managedBed, user_id: 'owner', project_id: 'project', status: 'completed' },
 ];
+
+const defaultAudioSource = `const CONTENT = { bgm: "<<<audio_1>>>", bgmVolume: 0.4, shots: ["Opening"] };
+function Composition(props) {
+  const p = props && props.shots ? props : CONTENT;
+  return <><Audio src={p.bgm} volume={p.bgmVolume} /><div>{CONTENT.bgm}</div></>;
+}`;
 
 function makeTools(options: { audioAttachments?: AudioAttachmentContext[]; rows?: typeof managedRows } = {}) {
   const from = vi.fn((table: string) => {
@@ -250,6 +259,100 @@ describe('composition audio props', () => {
         });
       }`;
     expect(bindCompositionAudioMarkers(source, attachments)).toBe(source);
+  });
+
+  it('saves a default object audio source as a project ID and leaves the selected props branch alone', async () => {
+    const { run, scope } = makeTools({ audioAttachments: [{ audioUrl: managedBed, trackIndex: 3, compositionAudioId: bedId }] });
+    const props = { title: 'No shots in saved props' };
+    const saved = await run({ runtime: 'composition', composition: { code: defaultAudioSource, width: 320, height: 180, props } });
+    expect(saved.content).toContain('Composition ready');
+    const { draft } = (await loadCompositionDraft(scope))!;
+    expect(draft.code).toContain(projectAudioRef(bedId));
+    expect(draft.code).toContain('const CONTENT = { bgm: "<<<audio_1>>>", bgmVolume: 0.4, shots: ["Opening"] };');
+    expect(draft.props).toMatchObject(props);
+    expect(draft.props).not.toHaveProperty('bgm');
+    expect(draft.props).not.toHaveProperty('shots');
+
+    const render = await resolveCompositionAudioForRender(draft, scope);
+    const Audio = vi.fn((_props: { src: string; volume: number }) => null);
+    const Component = compileDynamicDesignComponent(render.code, { React, Audio })!;
+    expect(renderToStaticMarkup(React.createElement(Component, render.props))).toContain('&lt;&lt;&lt;audio_1&gt;&gt;&gt;</div>');
+    expect(Audio.mock.calls.at(-1)?.[0]).toEqual({ src: managedBed, volume: 0.4 });
+
+    const bgm = vi.fn(() => '<<<audio_1>>>');
+    renderToStaticMarkup(React.createElement(Component, { shots: [], bgmVolume: 0.8,
+      get bgm() { return bgm(); },
+    }));
+    expect(bgm).toHaveBeenCalledTimes(1);
+    expect(Audio.mock.calls.at(-1)?.[0]).toEqual({ src: '<<<audio_1>>>', volume: 0.8 });
+  });
+
+  it('preserves a default marker from an earlier turn on a patch and when reopening source', async () => {
+    const initial = makeTools({ audioAttachments: [] });
+    const saved = await initial.run({ runtime: 'composition', composition: { code: defaultAudioSource, width: 320, height: 180 } });
+    expect(saved.content).toContain('Composition ready');
+    const { draft: base } = (await loadCompositionDraft(initial.scope))!;
+    const reopened = makeTools({ audioAttachments: [{ audioUrl: managedBed, trackIndex: 3, compositionAudioId: bedId }] });
+    const patched = await reopened.run({ runtime: 'composition', code: `return {
+      type: 'patch', code_path: ${JSON.stringify(saved.code_path)},
+      edits: [{ old: 'Opening', new: 'New opening' }]
+    };` });
+    expect(patched.content).toContain('Patched');
+    expect((await loadCompositionDraft(reopened.scope))!.draft.code).toBe(base.code.replace('Opening', 'New opening'));
+
+    const path = 'project/code/legacy-default.js';
+    files.set(path, defaultAudioSource);
+    const loaded = await reopened.run({ runtime: 'composition', code_path: path, composition: { width: 320, height: 180 } });
+    expect(loaded.content).toContain('Composition ready');
+    expect((await loadCompositionDraft(reopened.scope))!.draft.code).toBe(base.code);
+  });
+
+  it.each([
+    ['a write to the default', defaultAudioSource.replace('function Composition', 'CONTENT.bgm = other;\nfunction Composition')],
+    ['a write through the selected alias', defaultAudioSource.replace('return <>', 'p.bgm = props.bgm; return <>')],
+    ['a destructuring write', defaultAudioSource.replace('return <>', '([p.bgm] = props.values); return <>')],
+    ['a receiver call', defaultAudioSource.replace('return <>', 'p.bgm?.(); return <>')],
+    ['an escaped object', defaultAudioSource.replace('return <>', 'mutate(p); return <>')],
+    ['a dynamic member read', defaultAudioSource.replace('return <>', 'const title = p[props.key]; return <>')],
+    ['a dynamic literal property', defaultAudioSource.replace('shots: ["Opening"]', '[key]: props.bgm')],
+    ['an object spread', defaultAudioSource.replace('shots: ["Opening"]', '...overrides')],
+    ['a duplicate property', defaultAudioSource.replace('shots: ["Opening"]', 'bgm: other')],
+    ['a numeric key that duplicates a quoted one', defaultAudioSource.replace('bgm:', '"1":').replace('p.bgm}', 'p["1"]}').replace('shots: ["Opening"]', '1: other')],
+    ['a getter', defaultAudioSource.replace('bgm: "<<<audio_1>>>"', 'get bgm() { return "<<<audio_1>>>"; }')],
+    ['a dynamic fallback', defaultAudioSource.replace(': CONTENT;', ': defaultsFor(props);')],
+    ['a shadowed audio component', defaultAudioSource.replace('Composition(props)', 'Composition(props, Audio)')],
+    ['a shadowed selected alias', defaultAudioSource.replace('<Audio src={p.bgm} volume={p.bgmVolume} />', '{((p) => <Audio src={p.bgm} />)(props)}')],
+    ['a shadowed default binding at the audio site', defaultAudioSource.replace('<Audio src={p.bgm} volume={p.bgmVolume} />', '{((CONTENT) => <Audio src={p.bgm} />)(props)}')],
+    ['a same-named function with different bindings', `const CONTENT = { bgm: "<<<audio_1>>>" };
+      function Composition(props) {
+        const p = props && props.shots ? props : CONTENT;
+        function renderOther() {
+          function Composition(p) { return <Audio src={p.bgm} />; }
+          return <Composition bgm={p.bgm} />;
+        }
+        return renderOther();
+      }`],
+    ['lexical eval', defaultAudioSource.replace('return <>', 'eval(props.expression); return <>')],
+    ['lexical eval wrapped in TypeScript', defaultAudioSource.replace('return <>', 'eval!(props.expression); return <>')],
+    ['an unknown marker', defaultAudioSource.replace('audio_1', 'audio_9')],
+  ])('leaves default audio untouched with %s', (_, source) => {
+    expect(bindCompositionAudioMarkers(source, [{ audioUrl: managedBed, compositionAudioId: bedId }])).toBe(source);
+  });
+
+  it('leaves default audio untouched when the current attachment has no stable project ID', () => {
+    expect(bindCompositionAudioMarkers(defaultAudioSource, attachments)).toBe(defaultAudioSource);
+  });
+
+  it('preserves an early props render before the default const is initialized', () => {
+    const audioOnly = defaultAudioSource.replace('<div>{CONTENT.bgm}</div>', '');
+    const source = `const early = Composition({ shots: [], bgm: "<<<audio_1>>>" });
+      ${audioOnly.replace('return <>', 'return props.useEarly ? early : <>')}`;
+    const bound = bindCompositionAudioMarkers(source, [{ audioUrl: managedBed, compositionAudioId: bedId }]);
+    expect(bound).toContain(projectAudioRef(bedId));
+    const Audio = vi.fn((_props: { src: string }) => null);
+    const Component = compileDynamicDesignComponent(bound, { React, Audio })!;
+    renderToStaticMarkup(React.createElement(Component, { useEarly: true }));
+    expect(Audio.mock.calls.at(-1)?.[0].src).toBe('<<<audio_1>>>');
   });
 
   it('binds direct code file writes before saving or reopening the draft', async () => {
