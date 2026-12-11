@@ -201,7 +201,7 @@ export default function Editor({
   const authorizeEditableEdit = useCallback(() => !gateInteraction(), [gateInteraction]);
   const startEditableEditor = useCallback((id: string) => {
     if (gateInteraction()) return;
-    setEditingDesignFieldId(previous => previous === id ? null : id);
+    setDesignEditRequest({ fieldId: id });
   }, [gateInteraction]);
   const [cuiPanelWidth, setCuiPanelWidth] = useState(500);
   const cuiPanelRef = useRef<HTMLDivElement>(null);
@@ -371,7 +371,8 @@ export default function Editor({
   const designSavePromiseRef = useRef<Promise<void>>(Promise.resolve());
   // Design editable state
   const [selectedEditableFieldId, _setSelectedEditableFieldId] = useState<string | null>(null);
-  const [editingDesignFieldId, setEditingDesignFieldId] = useState<string | null>(null);
+  const [designEditRequest, setDesignEditRequest] = useState<{ fieldId: string } | null>(null);
+  const editingDesignFieldId = designEditRequest?.fieldId ?? null;
   // Mobile keyboard offset for text editor panel
   const editorKbInset = useVisualViewportInset(!isDesktop && Boolean(editingDesignFieldId));
   const [, _setVisibleEditableIds] = useState<string[]>([]);
@@ -394,7 +395,7 @@ export default function Editor({
     const snapshot = index == null ? undefined : snapshotsRef.current[index];
     selectedElementRef.current = id && snapshot?.design ? { snapshotId: snapshot.id, fieldId: id } : undefined;
     _setSelectedEditableFieldId(id);
-    if (!id) setEditingDesignFieldId(null); // deselect also closes editor
+    setDesignEditRequest(request => request?.fieldId === id ? request : null);
   }, []);
 
 
@@ -744,7 +745,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
 
   // Clear editing state when view changes (index, mode, or design disappears)
   useEffect(() => {
-    setEditingDesignFieldId(null);
+    setDesignEditRequest(null);
   }, [viewIndex, viewMode]);
 
   // Draft occupies the slot immediately after its parent snapshot
@@ -4222,10 +4223,11 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
             >
               <DesignFieldEditor
                 field={editingDesignField}
+                focusRequest={designEditRequest}
                 design={currentDesignSnap.design}
                 posterImage={currentDesignSnap.image || currentDesignSnap.imageUrl || currentDisplayImage}
                 onUpdateProp={handleDesignPropUpdate}
-                onClose={() => setEditingDesignFieldId(null)}
+                onClose={() => setDesignEditRequest(null)}
                 isDesktop={isDesktop}
               />
             </DesignEditorFrame>
@@ -4376,10 +4378,11 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                     >
                       <DesignFieldEditor
                         field={editingDesignField}
+                        focusRequest={designEditRequest}
                         design={currentDesignSnap.design}
                         posterImage={currentDesignSnap.image || currentDesignSnap.imageUrl || currentDisplayImage}
                         onUpdateProp={handleDesignPropUpdate}
-                        onClose={() => setEditingDesignFieldId(null)}
+                        onClose={() => setDesignEditRequest(null)}
                         isDesktop={false}
                       />
                     </DesignEditorFrame>

@@ -37,7 +37,7 @@ const en = {
   "design.loadingEditables": "Loading editables…",
   "design.background": "Background",
   "design.autoLayerPrompt": (index: number) => `Split the main elements and background of @${index} into independently movable layers.`,
-  "design.editingElement": (label: string) => `Editing: ${label}`,
+  "design.selectedElement": (label: string) => `Selected: ${label}`,
   "design.clearSelection": "Clear selection",
   "design.saveBeforeEditFailed": "Changes have not been saved. Please try again shortly.",
   "design.ownerOnly": "Only the original project account can edit.",

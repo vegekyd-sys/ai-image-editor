@@ -36,7 +36,7 @@ const zh = {
   "design.loadingEditables": "正在加载编辑项…",
   "design.background": "背景",
   "design.autoLayerPrompt": (index: number) => `请将 @${index} 的主要元素和背景分成可独立移动的图层。`,
-  "design.editingElement": (label: string) => `正在编辑：${label}`,
+  "design.selectedElement": (label: string) => `已选中：${label}`,
   "design.clearSelection": "取消选中",
   "design.saveBeforeEditFailed": "修改尚未保存，请稍后重试。",
   "design.ownerOnly": "只有项目原账号可以编辑。",

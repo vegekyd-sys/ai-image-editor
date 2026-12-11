@@ -40,7 +40,7 @@ const zhHant = {
   "design.background": "背景",
   "design.autoLayerPrompt": (index: number) => `請將 @${index} 的主要元素和背景分成可獨立移動的圖層。`,
 
-  "design.editingElement": (label: string) => `正在編輯：${label}`,
+  "design.selectedElement": (label: string) => `已選取：${label}`,
   "design.clearSelection": "取消選取",
   "design.saveBeforeEditFailed": "修改尚未儲存，請稍後重試。",
 

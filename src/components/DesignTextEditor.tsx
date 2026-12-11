@@ -7,6 +7,7 @@ import FloatingPanel from '@/components/FloatingPanel';
 
 interface DesignTextEditorProps {
   field: EditableField;
+  focusRequest: object | null;
   value: string;
   onChangeValue: (value: string) => void;
   onClose: () => void;
@@ -16,6 +17,7 @@ interface DesignTextEditorProps {
 
 export default function DesignTextEditor({
   field,
+  focusRequest,
   value,
   onChangeValue,
   onClose,
@@ -28,20 +30,19 @@ export default function DesignTextEditor({
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    // Immediate focus + delayed retry (Remotion Player may steal focus after click)
-    const doFocus = () => {
-      el.focus();
-      const len = el.value.length;
-      el.setSelectionRange(len, len);
-      el.style.height = 'auto';
-      el.style.height = el.scrollHeight + 'px';
-    };
-    doFocus();
-    const t = setTimeout(doFocus, 50);
-    return () => clearTimeout(t);
-  }, []);
+    el.focus();
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
+    // A Player click can claim focus after opening the editor.
+    const retry = window.setTimeout(() => {
+      const active = document.activeElement;
+      if (active === document.body || active?.closest('.__remotion-player')) el.focus();
+    }, 50);
+    return () => window.clearTimeout(retry);
+  }, [focusRequest]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onClose(); }
     if (e.key === 'Escape') onClose();
   }, [onClose]);
@@ -72,10 +73,13 @@ export default function DesignTextEditor({
             onKeyDown={handleKeyDown}
             className="flex-1 min-w-0 bg-transparent text-white text-[15px] outline-none placeholder-white/20 resize-none"
             style={{ caretColor: '#d946ef', lineHeight: '1.5', minHeight: '1.5em', maxHeight: 'calc(1.5em * 4 + 2px)' }}
+            aria-label={t('design.editTextPlaceholder', field.label)}
             placeholder={t('design.editTextPlaceholder', field.label)}
             rows={1}
           />
           <button
+            type="button"
+            aria-label={t('editor.done')}
             onClick={onClose}
             className="flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-full cursor-pointer active:scale-90 transition-all mb-0.5"
             style={{ background: '#c026d3', color: '#fff' }}

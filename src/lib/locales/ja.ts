@@ -38,7 +38,7 @@ const ja = {
   "design.loadingEditables": "編集項目を読み込み中…",
   "design.background": "背景",
   "design.autoLayerPrompt": (index: number) => `@${index} の主な要素と背景を、個別に動かせるレイヤーに分けてください。`,
-  "design.editingElement": (label: string) => `編集中：${label}`,
+  "design.selectedElement": (label: string) => `選択中：${label}`,
   "design.clearSelection": "選択を解除",
   "design.saveBeforeEditFailed": "変更を保存できていません。少し待ってから再試行してください。",
   "design.ownerOnly": "このプロジェクトを作成したアカウントのみ編集できます。",
