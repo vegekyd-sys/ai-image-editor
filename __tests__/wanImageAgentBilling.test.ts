@@ -286,9 +286,9 @@ describe('Image capability Agent integration cases', () => {
     const { tool, ctx, getTokenRate, editImage } = setup();
     ctx.preferredModel = undefined;
     ctx.snapshotImages = ['source-V'];
-    getTokenRate.mockResolvedValue({ model_id: 'google/gemini-nano-banana-2.1', markup: 2 });
-    await tool.execute({ editPrompt: '用参考图里的 V 生成一张超宽横幅，比例严格 8:1。', aspectRatio: '8:1', media_index: 1 });
-    expect(getTokenRate).toHaveBeenCalledWith('google/gemini-nano-banana-2.1');
+    getTokenRate.mockResolvedValue({ model_id: 'gemini-nano-banana-3', markup: 2 });
+    await tool.execute({ editPrompt: '用参考图里的 V 生成一张超宽横幅，比例严格 8:1。', aspectRatio: '8:1', media_index: 1 }, { toolCallId: 'auto-nano-panorama' });
+    expect(getTokenRate).toHaveBeenCalledWith('gemini-nano-banana-3');
     expect(editImage).toHaveBeenCalledWith(expect.objectContaining({ aspectRatio: '8:1', preferredModel: undefined }), expect.objectContaining({ currentImage: 'source-V' }));
     expect(editImage).toHaveBeenCalledTimes(1);
   });
@@ -303,15 +303,17 @@ describe('Image capability Agent integration cases', () => {
     expect(editImage.mock.calls[1][0]).toMatchObject({ isNsfw: true });
   });
   it('R13/R14/R17: incompatible Flare preference quotes Nano and continues generation', async () => {
-    const { tool, ctx, editImage, getTokenRate, requireCredits, deductCredits } = setup();
+    const { tool, ctx, editImage, getTokenRate, requireCredits, deductByTokens } = setup();
     ctx.preferredModel = 'gpt-image-2.6-flare';
-    getTokenRate.mockResolvedValue({ model_id: 'google/gemini-nano-banana-2.1', markup: 2 });
-    const result = await tool.execute({ editPrompt: 'Banner.', model: 'gemini-2.1', aspectRatio: '8:1', imageResolution: '4K' });
+    getTokenRate.mockResolvedValue({ model_id: 'gemini-nano-banana-3', markup: 2 });
+    editImage.mockResolvedValue({ success: true, image: 'data:image/png;base64,YQ==', usedModel: 'gemini-3', provider: 'google',
+      usage: { modelId: 'gemini-nano-banana-3', inputTokens: 100, outputTokens: 3780, providerCostUsd: 0.114 } });
+    const result = await tool.execute({ editPrompt: 'Banner.', model: 'gemini-2.1', aspectRatio: '8:1', imageResolution: '4K' }, { toolCallId: 'flare-to-nano' });
     expect(result.success).toBe(true);
     expect(editImage).toHaveBeenCalledTimes(1);
-    expect(getTokenRate).toHaveBeenCalledWith('google/gemini-nano-banana-2.1');
-    expect(requireCredits).toHaveBeenCalledWith('test-user', 16);
-    expect(deductCredits).toHaveBeenCalledTimes(1);
+    expect(getTokenRate).toHaveBeenCalledWith('gemini-nano-banana-3');
+    expect(requireCredits).toHaveBeenCalledWith('test-user', 26);
+    expect(deductByTokens).toHaveBeenCalledTimes(1);
   });
   it('R15: media index zero remains text-to-image, uploaded and timeline references are counted', async () => {
     const { tool, ctx, editImage, getTokenRate } = setup();

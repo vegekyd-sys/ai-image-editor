@@ -49,10 +49,10 @@ describe('Vast retirement image routing', () => {
     await expect(generateImage({ prompt: 'Edit', model: 'qwen' })).resolves.toMatchObject({ model: 'qwen-spicy', provider: 'mulerouter' });
   });
 
-  it('does not try Spicy after a definite 2.1 rejection in Auto', async () => {
+  it('does not try Spicy after a definite rejection from explicitly selected 2.1', async () => {
     const nano = vi.fn().mockRejectedValue(new NanoBanana21RequestError('blocked', true));
     vi.mocked(getBackend).mockReturnValue({ id: 'gemini-2.1', canHandle: () => true, generate: nano });
-    const result = await editImage({ editPrompt: 'Creative edit', skill: 'creative', aspectRatio: '8:1' }, { currentImage: 'https://example.com/a.jpg' });
+    const result = await editImage({ editPrompt: 'Creative edit', skill: 'creative', aspectRatio: '8:1', preferredModel: 'gemini-2.1' }, { currentImage: 'https://example.com/a.jpg' });
     expect(result.success).toBe(false);
     expect(nano).toHaveBeenCalledTimes(1);
     expect(getBackend).toHaveBeenCalledExactlyOnceWith('gemini-2.1');

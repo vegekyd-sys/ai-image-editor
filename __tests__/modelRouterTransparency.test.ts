@@ -111,7 +111,7 @@ describe('ordinary image defaults and paid fallback boundaries', () => {
     mockedGetBackend.mockReset();
     const nano = vi.fn().mockRejectedValue(new NanoBanana21RequestError('blocked', true));
     mockedGetBackend.mockReturnValue({id:'gemini-2.1',canHandle:()=>true,generate:nano});
-    await expect(generateImage({prompt:'Scene',aspectRatio:'8:1'})).rejects.toThrow('blocked');
+    await expect(generateImage({prompt:'Scene',model:'gemini-2.1',aspectRatio:'8:1'})).rejects.toThrow('blocked');
     expect(mockedGetBackend).toHaveBeenCalledExactlyOnceWith('gemini-2.1');
     expect(nano).toHaveBeenCalledTimes(1);
   });
