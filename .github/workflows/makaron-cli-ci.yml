@@ -38,9 +38,12 @@ jobs:
       - run: pnpm run lint
       - run: pnpm test
       - run: pnpm run build
-      - run: pnpm run test:cli
       - run: pnpm run lint:agent-docs
       - run: pnpm run lint:customer-docs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: pnpm run test:cli
 
   live-smoke:
     runs-on: ubuntu-latest
