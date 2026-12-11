@@ -27,7 +27,12 @@ vi.mock('next/dynamic', async () => {
   return { default: (load: () => unknown) => {
     const source = load.toString();
     if (source.includes('DesignFieldEditor')) return DesignFieldEditor;
-    if (source.includes('DesignEditPanel')) return (props: any) => { mocks.panel = props; return <div data-testid="editable-panel" />; };
+    if (source.includes('DesignEditPanel')) {
+      return function MockDesignEditPanel(props: any) {
+        mocks.panel = props;
+        return <div data-testid="editable-panel" />;
+      };
+    }
     return () => null;
   } };
 });
