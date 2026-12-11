@@ -23,6 +23,7 @@ export interface PresentedTipCategory {
 
 function presentPreview(tip: Tip): TipPreview {
   if (!tip.editPrompt) return { kind: 'preparing' };
+  if (tip.previewDisplayImage) return { kind: 'image', source: tip.previewDisplayImage };
   if (tip.previewStatus === 'done' && tip.previewImage) return { kind: 'image', source: tip.previewImage };
   switch (tip.previewStatus) {
     case 'pending': return { kind: 'queued' };
