@@ -73,6 +73,8 @@ export interface CreateRemotionExportJobInput {
   publishSnapshotId?: string
   name?: string
   studioRunId?: string
+  /** Synchronous admission for a new job. The worker uses the admitted design. */
+  beforeEnqueue?: (fingerprint: string) => void
 }
 
 export interface RemotionExportResult {
@@ -462,6 +464,7 @@ async function loadDesignFromSnapshot(
   userId: string,
   projectId: string,
   snapshotId: string,
+  fresh = false,
 ): Promise<{ design: DesignPayload; designPath: string }> {
   const { data: snapshot, error } = await supabase
     .from('snapshots')
@@ -473,22 +476,28 @@ async function loadDesignFromSnapshot(
   if (!snapshot) throw new Error('Snapshot not found')
   if (!snapshot.design_path) throw new Error('Snapshot has no Remotion composition design_path')
 
-  const file = await workspace.readFile(snapshot.design_path, supabase, userId)
-  if (!file?.content) throw new Error(`Design file not found: ${snapshot.design_path}`)
-  return { design: parseDesignPayload(file.content), designPath: snapshot.design_path }
+  const design = await loadDesignFromPath(supabase, userId, snapshot.design_path, fresh)
+  return { design, designPath: snapshot.design_path }
 }
 
 async function loadDesignFromPath(
   supabase: SupabaseClient,
   userId: string,
   designPath: string,
+  fresh = false,
 ): Promise<DesignPayload> {
-  const file = await workspace.readFile(designPath, supabase, userId)
+  const file = await workspace.readFile(designPath, supabase, userId, { fresh })
   if (!file?.content) throw new Error(`Design file not found: ${designPath}`)
   return parseDesignPayload(file.content)
 }
 
 export async function createRemotionExportJob(input: CreateRemotionExportJobInput): Promise<RemotionExportJob> {
+  const prepared = await prepareRemotionExportJob(input)
+  return prepared.enqueue()
+}
+
+/** Resolve an authorized design once for both durable operation identity and enqueue. */
+export async function prepareRemotionExportJob(input: CreateRemotionExportJobInput, { pinDesign = false } = {}) {
   const admin = getSupabaseAdmin()
   await assertProjectOwner(admin, input.userId, input.projectId)
 
@@ -498,18 +507,33 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
 
   const outputType = input.outputType || 'video'
   const renderProfile = input.renderProfile || DEFAULT_REMOTION_RENDER_PROFILE
-  let fingerprintSource = input.design
+  let fingerprintSource = input.design && (pinDesign ? structuredClone(input.design) : input.design)
   let resolvedDesignPath = input.designPath
   if (!fingerprintSource && input.snapshotId) {
-    const loaded = await loadDesignFromSnapshot(admin, input.userId, input.projectId, input.snapshotId)
+    const loaded = await loadDesignFromSnapshot(admin, input.userId, input.projectId, input.snapshotId, pinDesign)
     fingerprintSource = loaded.design
     resolvedDesignPath = resolvedDesignPath || loaded.designPath
   } else if (!fingerprintSource && input.designPath) {
-    fingerprintSource = await loadDesignFromPath(admin, input.userId, input.designPath)
+    fingerprintSource = await loadDesignFromPath(admin, input.userId, input.designPath, pinDesign)
   }
   if (!fingerprintSource) throw new Error('Could not load Remotion composition for export')
   const fingerprint = fingerprintDesign(fingerprintSource, outputType, renderProfile)
+  const prepared = { fingerprint, fingerprintSource, resolvedDesignPath, outputType, renderProfile, pinDesign }
+  return { fingerprint, enqueue: () => enqueueRemotionExportJob(admin, input, prepared) }
+}
 
+async function enqueueRemotionExportJob(
+  admin: SupabaseClient,
+  input: CreateRemotionExportJobInput,
+  { fingerprint, fingerprintSource, resolvedDesignPath, outputType, renderProfile, pinDesign }: {
+    fingerprint: string
+    fingerprintSource: DesignPayload
+    resolvedDesignPath?: string
+    outputType: RemotionExportOutputType
+    renderProfile: RemotionRenderProfile
+    pinDesign: boolean
+  },
+): Promise<RemotionExportJob> {
   const { data: reusableRows, error: reusableError } = await admin
     .from('remotion_export_jobs')
     .select('*')
@@ -567,9 +591,11 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
     return job
   }
 
+  input.beforeEnqueue?.(fingerprint)
+
   const metadata: Record<string, unknown> = {}
   if (input.name) metadata.name = input.name
-  if (input.design) metadata.design = input.design
+  if (input.design || pinDesign) metadata.design = fingerprintSource
   metadata.fingerprint = fingerprint
   if (input.publishSnapshotId) {
     metadata.publishSnapshotId = input.publishSnapshotId
