@@ -6,6 +6,23 @@ export interface ResolvableAudioReference {
   compositionAudioId?: string
 }
 
+export const compositionAudioMarkerPattern = /^<<<audio_(\d+)>>>$/i
+
+export function resolveCompositionAudioMarker(
+  marker: string,
+  attachments: ResolvableAudioReference[] | undefined,
+  options?: { projectOnly?: boolean },
+): string {
+  const index = compositionAudioMarkerPattern.exec(marker)?.[1]
+  if (!index) return marker
+  const audio = attachments?.[Number(index) - 1]
+  const id = audio?.compositionAudioId
+  if (id && projectAudioIdPattern.test(id)) return projectAudioRef(id)
+  if (options?.projectOnly) return marker
+  const url = audio?.audioUrl
+  return url && /^https?:\/\//i.test(url) ? url : marker
+}
+
 export function resolveAudioRefs(
   audioAttachments: ResolvableAudioReference[] | undefined,
   refs: string[] | undefined,
@@ -42,15 +59,7 @@ export function resolveCompositionAudioProps(
   attachments: ResolvableAudioReference[] | undefined,
 ): unknown {
   if (!attachments?.length) return props
-  if (typeof props === 'string') {
-    const index = /^<<<audio_(\d+)>>>$/i.exec(props)?.[1]
-    if (!index) return props
-    const audio = attachments[Number(index) - 1]
-    const id = audio?.compositionAudioId
-    if (id && projectAudioIdPattern.test(id)) return projectAudioRef(id)
-    const url = audio?.audioUrl
-    return url && /^https?:\/\//i.test(url) ? url : props
-  }
+  if (typeof props === 'string') return resolveCompositionAudioMarker(props, attachments)
   if (Array.isArray(props)) return props.map(value => resolveCompositionAudioProps(value, attachments))
   if (props && typeof props === 'object') {
     return Object.fromEntries(
