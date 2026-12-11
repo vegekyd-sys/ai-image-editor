@@ -14,6 +14,7 @@ import * as workspace from './workspace'
 import { toPublicStorageUrl } from '@/lib/supabase/storage'
 import { sourceRangeDuration, sourceRangeFromVideoMeta, sourceRangeIdentity } from '@/lib/media-source-range'
 import type { VideoSourceRange } from '@/types'
+import type { VercelMediaSandboxOptions } from './media-sandbox-vercel'
 
 const { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } = fsPromises
 const { existsSync } = fs
@@ -417,6 +418,94 @@ export function normalizeOutputs(raw: unknown, outputDir: string): MediaSandboxO
     })
 }
 
+function defaultOutputWorkspacePath(projectId: string, filePath: string, prefix = String(Date.now())): string {
+  const ext = path.extname(filePath)
+  return `${projectId}/media/${prefix}-${slugify(path.basename(filePath, ext))}${ext}`
+}
+
+async function probeOutput(output: MediaSandboxOutput, file: string | Buffer) {
+  if (!output.contentType?.startsWith('video/')) return
+  try {
+    const probe = await probeVideoFile(file)
+    output.probe = probe
+    output.duration = output.duration ?? probe.duration
+    output.width = output.width ?? probe.width
+    output.height = output.height ?? probe.height
+  } catch (error) {
+    console.warn('[media-sandbox] ffprobe output failed:', error)
+  }
+}
+
+function makeWorkspaceOutputRecovery(
+  options: RunNodeMediaCodeOptions,
+  outputDir: string,
+): VercelMediaSandboxOptions['recoverOutputs'] {
+  const { supabase, userId, projectId } = options
+  if (!supabase || !userId || !projectId) return undefined
+
+  return async (result, files) => {
+    const outputs = normalizeOutputs(result, outputDir)
+    const descriptor = result as Record<string, unknown> | null | undefined
+    if (outputs.length === 1 && !Array.isArray(descriptor?.outputs) && typeof descriptor?.workspacePath === 'string') {
+      outputs[0].workspacePath = descriptor.workspacePath
+    }
+    if (!outputs.length) outputs.push(...files.paths.map(file => ({ path: file })))
+
+    const allowedPaths = new Set(files.paths)
+    const pathsToOutputs = new Map<string, MediaSandboxOutput[]>()
+    const destinations = new Map<string, { source: string; contentType: string }>()
+    for (const output of outputs) {
+      const source = output.path && path.resolve(output.path)
+      if (!source || !allowedPaths.has(source)) throw new Error('Result references a file outside the Sandbox output manifest')
+      const workspacePath = output.workspacePath || defaultOutputWorkspacePath(projectId, source, `${Date.now()}-${crypto.randomUUID()}`)
+      if (!/^[a-z0-9_-]+$/i.test(projectId)
+        || (!workspacePath.startsWith(`${projectId}/`) && !workspacePath.startsWith(`projects/${projectId}/`))
+        || /[\\%?#\x00-\x1f\x7f]/.test(workspacePath)
+        || workspacePath.split('/').some(segment => !segment || segment === '.' || segment === '..')) {
+        throw new Error('Output workspace path is outside the current project or invalid')
+      }
+      const contentType = output.contentType || guessContentType(source)
+      const destination = destinations.get(workspacePath)
+      if (destination && (destination.source !== source || destination.contentType !== contentType)) {
+        throw new Error(`Conflicting outputs for workspace path ${workspacePath}`)
+      }
+
+      destinations.set(workspacePath, { source, contentType })
+      output.path = undefined
+      output.storageUrl = undefined
+      output.workspacePath = workspacePath
+      output.contentType = contentType
+      const matches = pathsToOutputs.get(source) ?? []
+      matches.push(output)
+      pathsToOutputs.set(source, matches)
+    }
+
+    // Use the remaining in-memory file first. Keep output order as declared by the program.
+    const sources = new Set([files.failedPath, ...pathsToOutputs.keys()])
+    const uploaded = new Map<string, string>()
+    for (const source of sources) {
+      const matches = pathsToOutputs.get(source)
+      if (!matches) continue
+      const body = await files.read(source)
+      for (const output of matches) {
+        const workspacePath = output.workspacePath!
+        let storageUrl = uploaded.get(workspacePath)
+        if (!storageUrl) {
+          const saved = await workspace.writeFile(workspacePath, body, supabase, userId, output.contentType, undefined, { skipLocalMirror: true })
+          if (!saved.success || !saved.storageUrl) {
+            throw new Error(`Could not save ${workspacePath} (${saved.error || 'missing storage URL'})`)
+          }
+          storageUrl = toPublicStorageUrl(saved.storageUrl)
+          uploaded.set(workspacePath, storageUrl)
+        }
+        output.storageUrl = storageUrl
+        await probeOutput(output, body)
+      }
+    }
+    return outputs
+  }
+}
+
 function normalizeModuleId(id: string): string {
   return id.startsWith('node:') ? id.slice(5) : id
 }
@@ -739,6 +828,7 @@ export async function runNodeMediaCode(options: RunNodeMediaCodeOptions): Promis
     const timeoutMs = options.timeoutMs || 180_000
     let result: unknown
     let usedIsolatedExecutor = false
+    let recoveredOutputs: MediaSandboxOutput[] | undefined
 
     const {
       runNodeMediaCodeInVercelSandbox,
@@ -761,8 +851,10 @@ export async function runNodeMediaCode(options: RunNodeMediaCodeOptions): Promis
           projectId: options.projectId,
           userId: options.userId,
           timeoutMs,
+          recoverOutputs: makeWorkspaceOutputRecovery(options, outputDir),
         })
         result = isolated.result
+        recoveredOutputs = isolated.recoveredOutputs
         usedIsolatedExecutor = true
         console.log(`[media-sandbox] Agent code completed in isolated Sandbox ${isolated.sandboxId}`)
       } catch (error) {
@@ -871,7 +963,7 @@ export async function runNodeMediaCode(options: RunNodeMediaCodeOptions): Promis
       }
     }
 
-    let outputs = normalizeOutputs(result, outputDir)
+    let outputs = recoveredOutputs ?? normalizeOutputs(result, outputDir)
     if (outputs.length === 0) {
       const files = await listFilesRecursive(outputDir)
       outputs = files.map(file => ({ path: file, contentType: guessContentType(file) }))
@@ -899,24 +991,14 @@ export async function runNodeMediaCode(options: RunNodeMediaCodeOptions): Promis
       if (!output.storageUrl && output.path && existsSync(output.path)) {
         const body = await readFile(output.path)
         const ct = output.contentType || guessContentType(output.path)
-        const workspacePath = output.workspacePath || `${options.projectId}/media/${Date.now()}-${slugify(path.basename(output.path, path.extname(output.path)))}${path.extname(output.path)}`
+        const workspacePath = output.workspacePath || defaultOutputWorkspacePath(options.projectId, output.path)
         const saved = await saveToWorkspace(workspacePath, body, ct)
         output.workspacePath = workspacePath
         output.storageUrl = 'storageUrl' in saved && saved.storageUrl ? toPublicStorageUrl(saved.storageUrl) : undefined
         output.contentType = ct
       }
 
-      if (output.path && output.contentType?.startsWith('video/')) {
-        try {
-          const probe = await probeVideoFile(output.path)
-          output.probe = probe
-          output.duration = output.duration ?? probe.duration
-          output.width = output.width ?? probe.width
-          output.height = output.height ?? probe.height
-        } catch (e) {
-          console.warn('[media-sandbox] ffprobe output failed:', e)
-        }
-      }
+      if (output.path) await probeOutput(output, output.path)
     }
 
     const primaryOutput = outputs.find(o => o.contentType?.startsWith('video/')) || outputs[0]
