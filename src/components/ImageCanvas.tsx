@@ -31,6 +31,7 @@ import { isFastVideoRenderModel, normalizeVideoModelId } from '@/lib/video-model
 import { isRemotionExportTaskId } from '@/lib/remotion-export-flags';
 import {
   buildVideoProxyUrl,
+  isPublishedRemotionLambdaVideo,
   requiresAuthenticatedVideoProxy,
   resolveNativeVideoPlaybackUrl,
 } from '@/lib/video-playback-url';
@@ -75,6 +76,7 @@ interface ImageCanvasProps {
   videoProcessing?: boolean; // true when rendering but no videoUrl yet
   videoFailed?: boolean;
   videoTaskId?: string | null;
+  videoPath?: string;
   videoModel?: string | null;
   videoPosterImage?: string; // last snapshot image to show while processing
   isDesktop?: boolean;
@@ -146,7 +148,7 @@ export default function ImageCanvas({
   designSnapshotId, layerEntry = false, designLoadFailed = false, onLayerReady,
   timeline, currentIndex, onIndexChange, isEditing,
   isDraft, isDraftLoading, draftTimelineIndex, onDismissDraft, previousImage, onAnimate,
-  isVideoEntry, videoUrl, videoProcessing, videoFailed, videoTaskId, videoModel, videoPosterImage, isDesktop,
+  isVideoEntry, videoUrl, videoProcessing, videoFailed, videoTaskId, videoPath, videoModel, videoPosterImage, isDesktop,
   annotationMode, annotationTool, annotationEntries, onAddAnnotationEntry,
   onUpdateAnnotationEntry, onDeleteAnnotationEntry,
   annotationColor, annotationLineWidth, onStartTextEdit, textEditing,
@@ -1297,11 +1299,13 @@ export default function ImageCanvas({
     updateRemotionUI,
   ]);
 
-  // Public provider CDNs play directly. Keep the proxy only for authenticated
-  // Google downloads and as a compatibility fallback after a direct load error.
+  // Public Lambda outputs can play without CORS. Keep their bytes out of the
+  // playback proxy even if the source fails, and skip the optional poster read.
+  const publishedLambdaVideo = isPublishedRemotionLambdaVideo(videoUrl, videoTaskId, videoPath);
   const requiresServerProxy = videoUrl ? requiresAuthenticatedVideoProxy(videoUrl) : false;
+  const canFallbackToVideoProxy = !publishedLambdaVideo && !requiresServerProxy;
   const effectiveVideoUrl = videoUrl
-    ? (videoSourcePhase === 'proxy' && !requiresServerProxy
+    ? (videoSourcePhase === 'proxy' && canFallbackToVideoProxy
         ? buildVideoProxyUrl(videoUrl)
         : resolveNativeVideoPlaybackUrl(videoUrl))
     : videoUrl;
@@ -1398,8 +1402,8 @@ export default function ImageCanvas({
             <video
               key={rangedVideoUrl}
               ref={videoRef}
+              crossOrigin={publishedLambdaVideo ? undefined : 'anonymous'}
               src={rangedVideoUrl}
-              crossOrigin="anonymous"
               playsInline
               muted
               poster={videoPosterImage && videoPosterImage !== VIDEO_PLACEHOLDER_IMAGE ? videoPosterImage : undefined}
@@ -1429,7 +1433,7 @@ export default function ImageCanvas({
               onWaiting={() => setVideoLoading(true)}
               onCanPlay={() => setVideoLoading(false)}
               onError={() => {
-                if (videoUrl && !requiresServerProxy && videoSourcePhase === 'direct') {
+                if (videoUrl && canFallbackToVideoProxy && videoSourcePhase === 'direct') {
                   setVideoSourcePhase('proxy');
                   setVideoLoading(true);
                   return;
@@ -1449,7 +1453,7 @@ export default function ImageCanvas({
               onLoadedData={() => {
                 setVideoFrameLoadedUrl(videoUrl ?? null);
                 const v = videoRef.current;
-                if (onVideoPosterCapture && v && v.videoWidth && capturedVideoPosterUrlRef.current !== videoUrl) {
+                if (!publishedLambdaVideo && onVideoPosterCapture && v && v.videoWidth && capturedVideoPosterUrlRef.current !== videoUrl) {
                   // Capture the decoded first frame without seeking away and back.
                   try {
                     const canvas = document.createElement('canvas');

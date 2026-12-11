@@ -3942,6 +3942,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                 videoTaskId={isViewingVideoV2
                   ? (currentSnap?.videoMeta?.taskId ?? null)
                   : (currentVideo?.taskId ?? null)}
+                videoPath={isViewingVideoV2 ? currentSnap?.videoMeta?.videoPath : undefined}
                 videoModel={isViewingVideoV2
                   ? (currentSnap?.videoMeta?.model ?? null)
                   : (currentVideo?.videoModel ?? null)}
