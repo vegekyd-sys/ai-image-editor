@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { PricingUnavailableError } from './media-pricing'
 import { isTransientStorageError } from '@/lib/idempotent-storage-retry'
+import { isGpt63AstraBillingId } from './gpt63-astra-rate'
 
 export interface TokenRate {
   model_id: string
@@ -72,6 +73,7 @@ export async function getTokenRate(modelId: string): Promise<TokenRate | null> {
   // Exact match
   const exact = all.find(r => r.model_id === modelId)
   if (exact) return exact
+  if (isGpt63AstraBillingId(modelId)) return null
   if (modelId === 'deepseek/deepseek-flash' || modelId === 'x-ai/grok-4.7') return null
   if (/^(?:google\/)?gemini-nano-banana-(?:2\.1|3)(?::text)?$/.test(modelId)) return null
   // New image variants require their own active row, never the legacy Image 2 prefix.

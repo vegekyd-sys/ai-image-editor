@@ -1,6 +1,7 @@
 import { isOpenAIDirectAvailable } from './openai-direct-state';
 export const AGENT_MODEL_IDS = [
   'gpt-6-luna',
+  'gpt-6.3-astra',
   'gpt-6-sol',
   'gpt-6.1-sol',
   'gpt-5.6-terra',
@@ -23,6 +24,7 @@ export const CODEX_SUBSCRIPTION_AGENT_MODEL_PREFERENCES = [
   'gpt-5.6-terra-codex-subscription',
   'gpt-5.6-sol-codex-subscription',
   'gpt-5.6-luna-codex-subscription',
+  'gpt-6.3-astra-codex-subscription',
 ] as const;
 export type CodexSubscriptionAgentModelPreference =
   | (typeof CODEX_SUBSCRIPTION_AGENT_MODEL_PREFERENCES)[number]
@@ -55,6 +57,7 @@ const GPT56_AGENT_MODEL_IDS = [
   'gpt-6.1-sol',
   'gpt-6.2-sol',
   'gpt-6.2-astra',
+  'gpt-6.3-astra',
   'gpt-6.1-terra',
   'gpt-5.6-terra',
   'gpt-5.6-sol',
@@ -76,6 +79,11 @@ export const GPT56_PROVIDER_MODEL_IDS: Record<
     openrouter: 'openai/gpt-6.2-sol',
     openai: 'gpt-6.2-sol',
     'codex-subscription': 'gpt-6.2-sol',
+  },
+  'gpt-6.3-astra': {
+    openrouter: 'openai/gpt-6.3-astra',
+    openai: 'gpt-6.3-astra',
+    'codex-subscription': 'gpt-6.3-astra',
   },
   'gpt-6.2-astra': {
     openrouter: 'openai/gpt-6.2-astra',
@@ -313,6 +321,15 @@ export const AGENT_MODEL_SPECS: Record<AgentModelId, AgentModelSpec> = {
     provider: 'openrouter',
     providerModelId: 'openai/gpt-6.2-sol',
     billingModelId: 'openai/gpt-6.2-sol',
+    cacheStrategy: 'automatic',
+    supportsImageInput: true,
+    defaultReasoningEffort: 'high',
+  },
+  'gpt-6.3-astra': {
+    id: 'gpt-6.3-astra',
+    provider: 'openrouter',
+    providerModelId: 'openai/gpt-6.3-astra',
+    billingModelId: 'openai/gpt-6.3-astra',
     cacheStrategy: 'automatic',
     supportsImageInput: true,
     defaultReasoningEffort: 'high',

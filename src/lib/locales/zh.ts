@@ -976,6 +976,8 @@ const zh = {
   'model.gpt6Sol.name': 'GPT-6 Sol',
   'model.gpt62Sol.name': 'GPT-6.2 Sol',
   'model.gpt62Sol.desc': '适合复杂创作、编程和多步任务。',
+  'model.gpt63Astra.name': 'GPT-6.3 Astra',
+  'model.gpt63Astra.desc': '适合复杂推理、视觉设计和多步骤工具调用。',
   'model.gpt62Astra.name': 'GPT-6.2 Astra',
   'model.gpt62Astra.desc': '适合需要深入推理的复杂任务。',
   'model.gpt61Terra.name': 'GPT-6.1 Terra',

@@ -55,6 +55,7 @@ import {
 import { prepareAgentImageTransport } from './agent-image-transport';
 import { extractWebSearchSources } from './web-citations';
 import { getTokenRate } from './billing/token-rates';
+import { gpt63AstraRequestCostUsd, isGpt63AstraBillingId } from './billing/gpt63-astra-rate';
 import { deepSeekFlashProviderCost, deepSeekFlashTariffMultiplier } from './billing/deepseek-flash-rate';
 import { PricingUnavailableError } from './billing/media-pricing';
 import * as workspace from './workspace';
@@ -590,6 +591,15 @@ export async function* runMakaronAgent(
       throw new PricingUnavailableError('DeepSeek Flash pricing is not configured');
     }
     if (deepSeekRate) deepSeekFlashTariffMultiplier(new Date());
+    const astraProvider = isGpt63AstraBillingId(runtime.spec.billingModelId)
+      && (runtime.spec.provider === 'openai' || runtime.spec.provider === 'openrouter')
+      ? runtime.spec.provider
+      : undefined;
+    const astraRate = astraProvider ? await getTokenRate(runtime.spec.billingModelId) : null;
+    if (astraProvider && !astraRate) {
+      throw new PricingUnavailableError('GPT-6.3 Astra pricing is not configured');
+    }
+    let astraCostUsd = 0;
     let deepSeekCostUsd = 0;
     let modelRequestStartedAt = new Date();
     let billedCacheReadTokens = 0;
@@ -648,6 +658,11 @@ export async function* runMakaronAgent(
       billedStepMetadata.push({ providerMetadata: event.providerMetadata });
       const reportedSearches = event.providerMetadata?.openrouter?.usage?.webSearchRequests;
       if (typeof reportedSearches === 'number') reportedWebSearchCalls += reportedSearches;
+      if (astraRate && astraProvider) {
+        astraCostUsd += sumOpenRouterProviderCost(runtime, [event]) ?? gpt63AstraRequestCostUsd(astraRate, {
+          noCacheInput: noCache, cacheRead, cacheWrite, output: usage.outputTokens ?? 0,
+        }, astraProvider);
+      }
       if (deepSeekRate) {
         deepSeekCostUsd += deepSeekFlashProviderCost(deepSeekRate, {
           noCacheInput: noCache, cacheRead, cacheWrite, output: usage.outputTokens ?? 0,
@@ -663,9 +678,11 @@ export async function* runMakaronAgent(
       const hitRate = totalInput > 0
         ? ((billedCacheReadTokens / totalInput) * 100).toFixed(1)
         : '0';
-      const providerCostUsd = deepSeekRate
-        ? deepSeekCostUsd
-        : sumOpenRouterProviderCost(runtime, billedStepMetadata);
+      const providerCostUsd = astraRate
+        ? astraCostUsd
+        : deepSeekRate
+          ? deepSeekCostUsd
+          : sumOpenRouterProviderCost(runtime, billedStepMetadata);
       const cacheWriteLog = cacheWriteTelemetryComplete
         ? String(billedCacheWriteTokens)
         : 'unreported';

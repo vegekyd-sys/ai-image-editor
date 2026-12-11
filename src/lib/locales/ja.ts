@@ -1206,6 +1206,8 @@ const ja = {
   'model.gpt6Sol.name': 'GPT-6 Sol',
   'model.gpt62Sol.name': 'GPT-6.2 Sol',
   'model.gpt62Sol.desc': '複雑な制作やコーディング、複数ステップの作業に適しています。',
+  'model.gpt63Astra.name': 'GPT-6.3 Astra',
+  'model.gpt63Astra.desc': '複雑な推論、ビジュアルデザイン、複数ステップのツール利用に適しています。',
   'model.gpt62Astra.name': 'GPT-6.2 Astra',
   'model.gpt62Astra.desc': '深い推論が必要な複雑な作業に適しています。',
   'model.gpt61Terra.name': 'GPT-6.1 Terra',

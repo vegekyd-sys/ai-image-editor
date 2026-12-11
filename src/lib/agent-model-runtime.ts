@@ -166,7 +166,7 @@ function usesOpenRouterResponses(spec: AgentModelSpec): boolean {
 }
 
 function getSupportedAgentReasoningEfforts(modelId: string): readonly AgentReasoningEffort[] {
-  if (modelId === 'gpt-6.2-sol' || modelId === 'gpt-6.2-astra') return ['low', 'medium', 'high', 'xhigh', 'max'];
+  if (modelId === 'gpt-6.2-sol' || modelId === 'gpt-6.2-astra' || modelId === 'gpt-6.3-astra') return ['low', 'medium', 'high', 'xhigh', 'max'];
   if (modelId === 'gpt-6.1-terra') return ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
   if (modelId === 'gpt-6.1-sol' || modelId === 'grok-4.7') return ['low', 'medium', 'high', 'xhigh'];
   return ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];

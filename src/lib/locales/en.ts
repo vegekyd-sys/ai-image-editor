@@ -977,6 +977,8 @@ const en = {
   'model.gpt6Sol.name': 'GPT-6 Sol',
   'model.gpt62Sol.name': 'GPT-6.2 Sol',
   'model.gpt62Sol.desc': 'For complex creative work, coding, and multi-step tasks.',
+  'model.gpt63Astra.name': 'GPT-6.3 Astra',
+  'model.gpt63Astra.desc': 'For complex reasoning, visual design, and multi-step tool use.',
   'model.gpt62Astra.name': 'GPT-6.2 Astra',
   'model.gpt62Astra.desc': 'For demanding tasks that need deeper reasoning.',
   'model.gpt61Terra.name': 'GPT-6.1 Terra',

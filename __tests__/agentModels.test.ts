@@ -27,6 +27,7 @@ describe('agent model catalog', () => {
   it('keeps the published CLI model catalog compatible with older releases', () => {
     expect(AGENT_MODEL_IDS).toEqual([
       'gpt-6-luna',
+      'gpt-6.3-astra',
       'gpt-6-sol',
       'gpt-6.1-sol',
       'gpt-5.6-terra',
@@ -156,7 +157,7 @@ describe('agent model catalog', () => {
     }
   });
 
-  it.each(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra'] as const)(
+  it.each(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra', 'gpt-6.1-terra'] as const)(
     'passes %s through older API and subscription contracts',
     (id) => {
       expect(normalizeRequestedAgentModelPreference(id)).toBe(id);

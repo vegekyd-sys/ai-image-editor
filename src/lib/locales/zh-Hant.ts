@@ -1187,6 +1187,8 @@ const zhHant = {
   'model.gpt6Luna.desc': '快速、低成本的日常創作預設模型。',
   'model.gpt62Sol.name': 'GPT-6.2 Sol',
   'model.gpt62Sol.desc': '適合複雜創作、程式設計和多步驟任務。',
+  'model.gpt63Astra.name': 'GPT-6.3 Astra',
+  'model.gpt63Astra.desc': '適合複雜推理、視覺設計和多步驟工具呼叫。',
   'model.gpt62Astra.name': 'GPT-6.2 Astra',
   'model.gpt62Astra.desc': '適合需要深入推理的複雜任務。',
   'model.gpt61Terra.name': 'GPT-6.1 Terra',
