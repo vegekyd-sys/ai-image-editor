@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { authenticateRequest } from '@/lib/api-auth'
+import { InvalidRemotionSpringOptionsError } from '@/lib/remotion-spring-options'
 import {
   DEFAULT_REMOTION_RENDER_PROFILE,
   createRemotionExportJob,
@@ -99,6 +100,9 @@ export async function POST(req: NextRequest) {
       next_poll_after_ms: 3000,
     })
   } catch (err) {
+    if (err instanceof InvalidRemotionSpringOptionsError) {
+      return NextResponse.json({ error: err.message }, { status: 422 })
+    }
     const msg = err instanceof Error ? err.message : String(err)
     const status = msg === 'Forbidden' ? 403 : msg === 'Project not found' ? 404 : 500
     if (status === 500) {
