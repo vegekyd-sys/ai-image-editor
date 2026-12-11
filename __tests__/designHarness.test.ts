@@ -3,6 +3,30 @@ import { validateDesign, validateDesignReport } from '@/lib/design-harness';
 import { isDirectRemotionCompositionSource } from '@/lib/remotion-code-normalization';
 
 describe('design harness compile preflight', () => {
+  it('rejects a clip alias that overwrites a real video source in a later spread', () => {
+    const code = `
+      const cuts = [{ src: 'c1', trimBefore: 1 }, { src: 'c2', trimBefore: 2 }];
+      function Composition(props) {
+        const clips = [{ src: props.first, ...cuts[0] }, { src: props.second, ...cuts[1] }];
+        return <AbsoluteFill>{clips.map(clip => <Video src={clip.src} trimBefore={clip.trimBefore} />)}</AbsoluteFill>;
+      }
+    `;
+    const props = { first: 'https://example.test/first.mp4', second: 'https://example.test/second.mp4' };
+    expect(validateDesign({ code, props })).toMatch(/unbound sources \(c1, c2\)/);
+    const corrected = code.replace('src: props.first, ...cuts[0]', '...cuts[0], src: props.first')
+      .replace('src: props.second, ...cuts[1]', '...cuts[1], src: props.second');
+    expect(validateDesign({ code: corrected, props })).toBeNull();
+  });
+
+  it('allows aliases resolved through props before they reach Video', () => {
+    expect(validateDesign({ code: `
+      function Composition(props) {
+        const clips = [{ src: 'c1' }];
+        return <AbsoluteFill>{clips.map(clip => <Video src={props[clip.src]} />)}</AbsoluteFill>;
+      }
+    `, props: { c1: 'https://example.test/clip.mp4' } })).toBeNull();
+  });
+
   it('accepts DynamicDesign function-body code', () => {
     expect(validateDesign({
       code: 'function Composition(props) { return <AbsoluteFill><div data-editable="status">{props.status}</div></AbsoluteFill>; }',
