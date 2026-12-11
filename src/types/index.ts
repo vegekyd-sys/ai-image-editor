@@ -139,6 +139,7 @@ export interface Snapshot {
   tips: Tip[];            // tips associated with this image version
   messageId: string;      // assistant message ID for chat scroll targeting
   imageUrl?: string;      // Supabase Storage URL (persisted)
+  previewDisplayImage?: string; // transient Tips frame for immediate display after committing
   description?: string;   // agent's analysis of this image (auto-generated, persisted)
   metadata?: PhotoMetadata; // EXIF metadata (location, time)
   type?: 'original' | 'edit' | 'reference' | 'video';

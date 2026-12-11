@@ -48,4 +48,22 @@ describe('decoded image presentation', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(125); });
     expect(view.container.querySelector('img')?.getAttribute('src')).toBe('/latest-one.jpg');
   });
+
+  it('shows the selected card image during the wait for its full-size canvas image', async () => {
+    const source = '/chat-selected-full.jpg';
+    const fallbackSource = '/chat-selected-thumbnail.jpg';
+    const props = { source, fallbackSource, navigating: false, longContent: false };
+    pending(source);
+    const view = render(<CanvasPreviewBridge {...props} contentReady={false} />);
+    const thumbnail = () => view.container.querySelector(`img[src="${fallbackSource}"]`);
+    expect(thumbnail()).toBeTruthy();
+    expect(view.container.querySelector(`img[src="${source}"]`)).toHaveProperty('style.opacity', '0');
+    resolvers.get(source)!();
+    await paint();
+    view.rerender(<CanvasPreviewBridge {...props} contentReady />);
+    expect(thumbnail()).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(125); });
+    expect(thumbnail()).toBeNull();
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(source);
+  });
 });

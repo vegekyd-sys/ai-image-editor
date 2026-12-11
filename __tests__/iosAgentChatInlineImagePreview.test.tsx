@@ -5,7 +5,8 @@ import AgentChatView from '@/components/AgentChatView';
 import { LocaleProvider } from '@/lib/i18n';
 import { Message, Snapshot } from '@/types';
 
-vi.mock('@/lib/supabase/storage', () => ({
+vi.mock('@/lib/supabase/storage', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/supabase/storage')>(),
   getThumbnailUrl: (url: string, width: number) => `${url}?w=${width}`,
 }));
 
@@ -105,6 +106,7 @@ describe('AgentChatView inline image preview', () => {
       expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
       'https://example.com/generated.jpg',
       'snap-image',
+      undefined,
     );
     expect(screen.queryByTestId('cui-inline-image-preview')).toBeNull();
   });
@@ -159,5 +161,5 @@ it('shows every generated candidate and selects its exact snapshot rather than t
   expect(document.querySelectorAll('[data-testid="generated-image-gallery"] img')).toHaveLength(4);
   expect(document.querySelectorAll('[data-testid="generated-image-gallery"] button')[2].getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(document.querySelectorAll('[data-testid="generated-image-gallery"] button')[2]);
-  expect(onImageTap).toHaveBeenCalledWith('mj-message', expect.anything(), snapshots[2].imageUrl, 'candidate-2');
+  expect(onImageTap).toHaveBeenCalledWith('mj-message', expect.anything(), snapshots[2].imageUrl, 'candidate-2', undefined);
 });
