@@ -9,6 +9,7 @@ import { readDesignLayerState, changeDesignLayer, DESIGN_LAYER_STATE_PROP } from
 import PillCarousel, { EditablePanelSkeleton } from '@/components/PillCarousel';
 import { editableDisplayLabel } from '@/lib/editor/editable-label';
 import { getThumbnailUrl } from '@/lib/supabase/storage';
+import { createSvgLayerThumbnail } from '@/lib/editor/svg-layer-thumbnail';
 
 function EditableThumbnail({ value, icon }: { value: string; icon: string }) {
   const [failed, setFailed] = useState<string | null>(null);
@@ -22,6 +23,7 @@ interface DesignEditPanelProps {
   editables?: EditableField[];
   props?: Record<string, unknown>;
   renderedOrder?: string[];
+  svgCanvas?: HTMLDivElement;
   onUpdateProp: (key: string, value: unknown) => void;
   onHistorySeek?: (cursor: number) => void;
   selectedFieldId: string | null;
@@ -35,6 +37,7 @@ export default function DesignEditPanel({
   editables = [],
   props = {},
   renderedOrder = [],
+  svgCanvas,
   selectedFieldId,
   onUpdateProp,
   onHistorySeek,
@@ -51,6 +54,27 @@ export default function DesignEditPanel({
   const fields = [...editables].sort((a, b) => layerState.order.indexOf(b.id) - layerState.order.indexOf(a.id)).filter(field => !layerState.deleted.includes(field.id));
   const activeOrder = layerState.order.filter(id => !layerState.deleted.includes(id));
   const selectedIndex = selectedFieldId ? activeOrder.indexOf(selectedFieldId) : -1;
+  const [svgThumbnails, setSvgThumbnails] = useState<Record<string, string>>({});
+  const svgImageIds = svgCanvas
+    ? JSON.stringify(fields.filter(field => field.type === 'image' && !props[field.propKey]).map(field => field.id).sort())
+    : '[]';
+  const svgText = svgCanvas ? JSON.stringify(editables.filter(field => field.type === 'text').map(field => props[field.propKey])) : '';
+  useEffect(() => {
+    if (!svgCanvas || svgImageIds === '[]') return;
+    let disposed = false;
+    const frame = requestAnimationFrame(() => {
+      void (async () => {
+        const thumbnails: Record<string, string> = {};
+        for (const id of JSON.parse(svgImageIds) as string[]) {
+          if (disposed) return;
+          const value = await createSvgLayerThumbnail(svgCanvas, id).catch(() => undefined);
+          if (value) thumbnails[id] = value;
+        }
+        if (!disposed) setSvgThumbnails(thumbnails);
+      })();
+    });
+    return () => { disposed = true; cancelAnimationFrame(frame); };
+  }, [svgCanvas, svgImageIds, svgText]);
   const changeLayer = (id: string, action: 'forward' | 'backward' | 'delete') => {
     onUpdateProp(DESIGN_LAYER_STATE_PROP, changeDesignLayer(layerState, id, action));
     if (action === 'delete') onSelectField(null);
@@ -172,7 +196,7 @@ export default function DesignEditPanel({
                 className={`h-full flex-shrink-0 flex items-center justify-center ${isDesktop ? 'w-[64px]' : 'w-[72px]'}`}
                 style={{ background: 'rgba(255,255,255,0.045)' }}
               >
-                {field.type === 'image' ? <EditableThumbnail value={value} icon={icon} /> : <span className="text-white/30 text-[20px]">{icon}</span>}
+                {field.type === 'image' ? <EditableThumbnail value={value || svgThumbnails[field.id] || ''} icon={icon} /> : <span className="text-white/30 text-[20px]">{icon}</span>}
               </div>
               <div className={`flex-1 min-w-0 flex flex-col justify-center ${isDesktop ? 'px-2 py-1.5' : 'px-2.5 py-2'}`}>
                 <div className={`text-white font-semibold leading-tight truncate ${isDesktop ? 'text-[12px]' : 'text-[13px]'}`}>

@@ -1,6 +1,7 @@
 import type { Snapshot } from '@/types';
 import type { LocaleContextValue } from '@/lib/i18n';
 import { isNativePhotoLibrarySaveAvailable, saveBlobToNativePhotoLibrary, saveUrlToNativePhotoLibrary } from '@/lib/native-media';
+import { isSvgCanvasDesign } from './svg-canvas-design';
 import { snapFromTimeline } from './timeline-utils';
 import { requiresAuthenticatedVideoProxy, resolveNativeVideoPlaybackUrl } from '@/lib/video-playback-url';
 import { getOptimizedUrl, normalizeDomain } from '@/lib/supabase/storage';
@@ -130,10 +131,13 @@ async function loadDownloadAsset(params: DownloadAssetParams, warmup?: MediaWarm
   let source = snap?.imageUrl || timeline[viewIndex];
   if (snap?.design) {
     const { captureDesignPoster } = await import('@/components/RemotionRenderer');
+    const requiresCurrentFrame = isSvgCanvasDesign(snap.design);
     try {
-      source = await captureDesignPoster(snap.design, params.projectId) || source;
+      const currentFrame = await captureDesignPoster(snap.design, params.projectId);
+      if (currentFrame) source = currentFrame;
+      else if (requiresCurrentFrame) throw new Error('SVG canvas export unavailable');
     } catch (error) {
-      if (!source) throw error;
+      if (requiresCurrentFrame || !source) throw error;
     }
   }
   if (!source) throw new Error('Image unavailable');

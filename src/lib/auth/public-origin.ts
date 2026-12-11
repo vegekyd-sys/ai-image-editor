@@ -1,6 +1,4 @@
-import type { NextRequest } from 'next/server';
-
-export function getPublicOrigin(request: NextRequest) {
+export function getPublicOrigin(request: Request) {
   const url = new URL(request.url);
   const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
   const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();

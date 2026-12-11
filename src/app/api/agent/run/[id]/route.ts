@@ -284,7 +284,7 @@ export async function GET(
         first_message_id: metadata.firstMessageId,
         events: streamEventsResult.data ?? [],
         ...(run.status === 'running' ? { next_poll_after_ms: 250 } : {}),
-        ...(terminalMessage ? { error: { code: 'agent_error', message: terminalMessage } } : {}),
+        ...(terminalMessage ? { error: { code: terminal?.code || 'agent_error', message: terminalMessage } } : {}),
       });
     }
 
@@ -889,7 +889,7 @@ export async function GET(
       eventCount: eventCount ?? 0,
       result, // legacy
       ...(usage ? { usage } : {}),
-      ...(errorMsg ? { error: { code: 'agent_error', message: errorMsg } } : {}),
+      ...(errorMsg ? { error: { code: terminal?.code || 'agent_error', message: errorMsg } } : {}),
       ...(events ? { events } : {}),
     });
   } catch (err) {

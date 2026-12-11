@@ -1,4 +1,5 @@
 // @vitest-environment node
+import sharp from 'sharp';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({ generate: vi.fn(), backend: vi.fn(), upload: vi.fn(), requireCredits: vi.fn(), debit: vi.fn(), tokenDebit: vi.fn(), admin: vi.fn() }));
@@ -68,7 +69,6 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     [{ model: 'unknown-model' }, 'gpt-image-2.6-flare', 6],
     [{ background: 'transparent', aspectRatio: '8:1' }, 'gemini-2.1', 7],
     [{ isNsfw: true, aspectRatio: '8:1', imageResolution: '8K', background: 'transparent' }, 'qwen-spicy', 3],
-    [{ imageResolution: '8K' }, 'gpt-image-2.6-flare', 6],
   ] as const)('keeps preflight and actual execution aligned for %j', async (args, model, quote) => {
     const { response, payload } = await callImage(args);
     expect(payload.result.isError).not.toBe(true);
@@ -114,6 +114,96 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     expect(payload.result.content[0].text).toContain(imageQuality === 'high' ? 'Provider: bfl; provider model: flux-3.1-image/quality' : 'Provider: bfl; provider model: flux-3.1-image/fast');
     expect(payload.result.content[1]).toMatchObject({ type: 'image', mimeType: 'image/jpeg', data: 'YQ==' });
     expect(state.upload).not.toHaveBeenCalled();
+  });
+
+  it('delivers the native Auto 8K original by link and settles Google usage once', async () => {
+    state.admin.mockReturnValue({ storage: { from: () => ({}) } });
+    state.upload.mockResolvedValue('https://example.org/native-8k');
+    const image = 'data:image/jpeg;base64,YQ==';
+    state.generate.mockResolvedValueOnce({ image, taskId: 'nano-8k', provider: 'google',
+      usage: { modelId: 'gemini-nano-banana-3', inputTokens: 32, outputTokens: 11401, providerCostUsd: 0.3407 } });
+    const { response, payload } = await callImage({ imageResolution: '8K', imageRequestId: 'e31ed197-bdd5-4faf-b34a-0beb2968e4a7' });
+    expect(payload.result.isError).not.toBe(true);
+    expect(state.requireCredits).toHaveBeenCalledExactlyOnceWith('test-user', 72);
+    expect(state.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: 'gemini-3', imageResolution: '8K',
+      nanoBanana3Journal: expect.objectContaining({ claim: expect.any(Function), save: expect.any(Function) }) }));
+    expect(payload.result.content[1]).toMatchObject({ type: 'resource_link', mimeType: 'image/jpeg', uri: 'https://example.org/native-8k' });
+    expect(state.upload).toHaveBeenCalledWith(expect.anything(), 'test-user', 'mcp-nano-banana-3', 'nano-8k.png', image);
+    expect(state.upload.mock.invocationCallOrder[0]).toBeLessThan(state.tokenDebit.mock.invocationCallOrder[0]);
+    expect(state.tokenDebit).toHaveBeenCalledTimes(1);
+    expect(state.tokenDebit.mock.calls[0].at(-1)).toBe(0.3407);
+    expect(response.headers.get('X-Credits-Charged')).toBe('7');
+  });
+
+  it('returns ordered PNG layer assets and charges the batch once', async () => {
+    state.admin.mockReturnValue({ storage: { from: () => ({}) } });
+    state.upload.mockImplementation(async (_db, _user, _folder, name) => `https://example.org/${name}`);
+    const png = async (background: string) => 'data:image/png;base64,' + (await sharp({
+      create: { width: 32, height: 48, channels: 4, background },
+    }).png().toBuffer()).toString('base64');
+    const background = await png('#ffffff');
+    const subject = await png('#ff000088');
+    state.generate.mockResolvedValueOnce({
+      image: background, images: [background, subject], taskId: 'nano-png', provider: 'google',
+      usage: { modelId: 'gemini-nano-banana-3', inputTokens: 32, outputTokens: 1200, providerCostUsd: 0.032 },
+    });
+
+    const { payload } = await callImage({ model: 'gemini-3', image: background,
+      nanoBananaTask: 'layers', imageRequestId: '72e821f0-d151-47b3-8f49-d22270e67950' });
+    expect(payload.result.structuredContent).toMatchObject({
+      kind: 'image_layers', format: 'png', canvas: { width: 32, height: 48 },
+      assets: [
+        { id: 'layer_0', url: 'https://example.org/nano-png-layer-1.png' },
+        { id: 'layer_1', url: 'https://example.org/nano-png-layer-2.png' },
+      ],
+      layers: [
+        { id: 'layer_0', role: 'background', z: 0, x: 0, y: 0, width: 32, height: 48 },
+        { id: 'layer_1', role: 'foreground', z: 1, x: 0, y: 0, width: 32, height: 48 },
+      ],
+    });
+    expect(state.generate).toHaveBeenCalledTimes(1);
+    expect(state.tokenDebit).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the SVG original, named parent groups and actual editable fields', async () => {
+    state.admin.mockReturnValue({ storage: { from: () => ({}) } });
+    state.upload.mockResolvedValue('https://example.org/card.svg');
+    const bytes = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120">
+      <g id="layer-card"><rect width="140" height="100"/>
+      <g id="layer-logo"><circle cx="80" cy="32" r="10"/></g>
+      <text x="10" y="65">MINT</text></g></svg>`);
+    state.generate.mockResolvedValueOnce({
+      image: `data:image/svg+xml;base64,${bytes.toString('base64')}`, taskId: 'nano-svg', provider: 'google',
+      usage: { modelId: 'gemini-nano-banana-3', inputTokens: 32, outputTokens: 1200, providerCostUsd: 0.032 },
+    });
+    const { payload } = await callImage({ model: 'gemini-3', outputFormat: 'svg',
+      independentSvgParts: [{ id: 'layer-logo', label: 'Logo' }],
+      imageRequestId: '72e821f0-d151-47b3-8f49-d22270e67950' });
+
+    expect(payload.result.structuredContent).toMatchObject({
+      kind: 'image_layers', format: 'svg', canvas: { width: 160, height: 120 },
+      assets: [{ id: 'svg', url: 'https://example.org/card.svg', mimeType: 'image/svg+xml' }],
+      svg: { compatibleCanvas: true, groups: [
+        { id: 'layer-card', parentId: null }, { id: 'layer-logo', parentId: 'layer-card' },
+      ], editables: [
+        { label: 'card', type: 'image' }, { label: 'MINT', type: 'text', text: 'MINT' }, { label: 'Logo', type: 'image' },
+      ], missingParts: [] },
+    });
+    expect(state.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: expect.stringContaining('layer-logo — Logo') }));
+    expect(state.tokenDebit).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects publishing to a project the authenticated caller does not own', async () => {
+    const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null });
+    const query = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle };
+    state.admin.mockReturnValue({ from: () => query });
+    const { payload } = await callImage({ model: 'gemini-3', outputFormat: 'svg',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      imageRequestId: '72e821f0-d151-47b3-8f49-d22270e67950' });
+    expect(payload.result.isError).toBe(true);
+    expect(query.eq).toHaveBeenCalledWith('user_id', 'test-user');
+    expect(state.generate).not.toHaveBeenCalled();
+    expect(state.requireCredits).not.toHaveBeenCalled();
   });
 
   it('does not submit or settle when preflight reports insufficient balance', async () => {

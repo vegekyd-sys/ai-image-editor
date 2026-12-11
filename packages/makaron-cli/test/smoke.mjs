@@ -299,6 +299,23 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     assert.equal(req.headers.authorization, 'Bearer mk_test_smoke');
+    if (body?.params?.name === 'makaron_edit_image' && body.params.arguments.model === 'gemini-3') {
+      const { outputFormat, imageRequestId, projectId } = body.params.arguments;
+      const format = outputFormat === 'svg' ? 'svg' : 'png';
+      const assets = (format === 'png' ? ['layer_0', 'layer_1'] : ['svg']).map(id => ({
+        id, name: `${id}.${format}`, url: `https://example.com/${id}.${format}`, mimeType: format === 'svg' ? 'image/svg+xml' : 'image/png',
+      }));
+      sendJson(200, { jsonrpc: '2.0', id: body.id, result: {
+        structuredContent: {
+          kind: 'image_layers', format, requestId: imageRequestId, assets, canvas: { width: 80, height: 80 },
+          ...(format === 'png' ? { layers: [{ id: 'layer_0', z: 0 }, { id: 'layer_1', z: 1 }] } :
+            { svg: { groups: [{ id: 'layer-logo', parentId: 'layer-card' }] } }),
+          ...(projectId ? { project: { id: projectId, status: 'published', url: `https://candidate.example/projects/${projectId}?snapshot=one` } } : {}),
+        },
+        content: assets.map(asset => ({ type: 'resource_link', name: asset.name, uri: asset.url, mimeType: asset.mimeType })),
+      } });
+      return;
+    }
     if (body?.params?.name === 'makaron_edit_image' && ['gif','svg'].includes(body.params.arguments.outputFormat)) {
       const format = body.params.arguments.outputFormat;
       const mimeType = format === 'svg' ? 'image/svg+xml' : 'image/gif';
@@ -736,6 +753,27 @@ try {
     const invalid = requests.length;
     await expectFailure(['layerize', '--image', 'https://example.com/source.png', '--max-outputs', '101']);
     assert.equal(requests.length, invalid);
+  }
+  {
+    const project = '11111111-1111-4111-8111-111111111111';
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    const before = requests.length;
+    const png = JSON.parse((await expectSuccess(['edit', '--image', 'https://example.com/input.png',
+      '--nano-task', 'layers', '--image-request-id', requestId, '--json'])).stdout);
+    assert.deepEqual(png.layers.map(layer => [layer.id, layer.z]), [['layer_0', 0], ['layer_1', 1]]);
+    assert.deepEqual(png.files, []);
+    assert.equal(png.requestId, requestId);
+    const svg = JSON.parse((await expectSuccess(['edit', '--image', 'https://example.com/input.png',
+      '--image-model', 'gemini-3', '--output-format', 'svg', '--svg-part', 'layer-logo=Logo', '--project', project, '--json', 'Keep the title editable'])).stdout);
+    assert.equal(svg.project.id, project);
+    assert.equal(svg.svg.groups[0].parentId, 'layer-card');
+    assert.deepEqual(svg.files, []);
+    const calls = requests.slice(before).filter(r => r.pathname === '/api/mcp');
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1].body.params.arguments.independentSvgParts, [{ id: 'layer-logo', label: 'Logo' }]);
+    assert.equal(calls[1].body.params.arguments.projectId, project);
+    await expectFailure(['edit', '--image', 'https://example.com/input.png', '--nano-task', 'layers', '--output-format', 'svg']);
+    assert.equal(requests.slice(before).filter(r => r.pathname === '/api/mcp').length, 2);
   }
   {
     const result = await expectSuccess(['--version']);
@@ -2034,6 +2072,17 @@ try {
     assert.equal(data.status, 'failed');
     assert.equal(data.output[0].status, 'failed');
     assert.equal(data.output[0].completion_actions[0].label, '改安全点重试');
+  }
+
+  {
+    const before = requests.length;
+    const result = await expectFailure(['responses', 'get', 'run_missing', '--wait', '--json']);
+    const data = JSON.parse(result.stdout);
+    assert.equal(data.id, 'run_missing');
+    assert.equal(data.status, 'unknown');
+    assert.equal(data.error.code, 'run_lookup_failed');
+    assert.match(result.stderr, /Check the same run ID/);
+    assert.deepEqual(requests.slice(before).map(request => request.method), ['GET']);
   }
 
   // Failure status must survive while the entire JSON trace drains to a pipe.

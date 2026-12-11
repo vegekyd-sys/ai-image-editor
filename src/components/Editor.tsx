@@ -14,7 +14,7 @@ import { getEditorCanvasKey } from '@/lib/editor/canvas-key';
 import TipsBar from '@/components/TipsBar';
 import { presentTips } from '@/lib/editor/tips-presentation';
 import { tipsActivityReducer } from '@/lib/editor/tips-activity';
-import { isLayerSnapshot } from '@/lib/editor/layer-preview';
+import { isLayerSnapshot, isSvgLayerSnapshot } from '@/lib/editor/layer-preview';
 import { EditablePanelSkeleton } from '@/components/PillCarousel';
 import { editableDisplayLabel } from '@/lib/editor/editable-label';
 import AgentStatusBar from '@/components/AgentStatusBar';
@@ -201,7 +201,7 @@ export default function Editor({
   const authorizeEditableEdit = useCallback(() => !gateInteraction(), [gateInteraction]);
   const startEditableEditor = useCallback((id: string) => {
     if (gateInteraction()) return;
-    setEditingDesignFieldId(previous => previous === id ? null : id);
+    setDesignEditRequest({ fieldId: id });
   }, [gateInteraction]);
   const [cuiPanelWidth, setCuiPanelWidth] = useState(500);
   const cuiPanelRef = useRef<HTMLDivElement>(null);
@@ -371,7 +371,8 @@ export default function Editor({
   const designSavePromiseRef = useRef<Promise<void>>(Promise.resolve());
   // Design editable state
   const [selectedEditableFieldId, _setSelectedEditableFieldId] = useState<string | null>(null);
-  const [editingDesignFieldId, setEditingDesignFieldId] = useState<string | null>(null);
+  const [designEditRequest, setDesignEditRequest] = useState<{ fieldId: string } | null>(null);
+  const editingDesignFieldId = designEditRequest?.fieldId ?? null;
   // Mobile keyboard offset for text editor panel
   const editorKbInset = useVisualViewportInset(!isDesktop && Boolean(editingDesignFieldId));
   const [, _setVisibleEditableIds] = useState<string[]>([]);
@@ -394,7 +395,7 @@ export default function Editor({
     const snapshot = index == null ? undefined : snapshotsRef.current[index];
     selectedElementRef.current = id && snapshot?.design ? { snapshotId: snapshot.id, fieldId: id } : undefined;
     _setSelectedEditableFieldId(id);
-    if (!id) setEditingDesignFieldId(null); // deselect also closes editor
+    setDesignEditRequest(request => request?.fieldId === id ? request : null);
   }, []);
 
 
@@ -708,8 +709,10 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   // Design editable: current snapshot has a design with editables
   const currentDesignSnap = snapshots[currentSnapIndex];
   const isViewingDesign = contentType === 'design';
+  const activeSvgLayers = !isAtDraftSlot && isSvgLayerSnapshot(currentDesignSnap);
   const layerEntry = !isAtDraftSlot && !isViewingVideo && isLayerSnapshot(currentDesignSnap);
   const [readyLayerSnapshot, setReadyLayerSnapshot] = useState<string | null>(null);
+  const [svgLayerCanvas, setSvgLayerCanvas] = useState<{ snapshotId: string; container: HTMLDivElement } | null>(null);
   const isDesignLoading = !isAtDraftSlot && !isViewingVideo && Boolean(currentDesignSnap?.designPath && !currentDesignSnap.design && !currentDesignSnap.designLoadFailed);
   const allDesignEditables = useMemo(() => currentDesignSnap?.design?.editables ?? [], [currentDesignSnap?.design?.editables]);
   const currentDesignProps = useMemo(() => (currentDesignSnap?.design?.props || {}) as Record<string, unknown>, [currentDesignSnap?.design?.props]);
@@ -742,7 +745,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
 
   // Clear editing state when view changes (index, mode, or design disappears)
   useEffect(() => {
-    setEditingDesignFieldId(null);
+    setDesignEditRequest(null);
   }, [viewIndex, viewMode]);
 
   // Draft occupies the slot immediately after its parent snapshot
@@ -936,7 +939,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   // Used by both Chat button (openCUI) and pull-down gesture commit.
   const startHeroToCUI = useCallback((fromRect: { l: number; t: number; w: number; h: number }, fromRadius: string) => {
     const src = currentDisplayImageRef.current;
-    if (!src) { setViewMode('cui'); return; }
+    if (!src || activeSvgLayers) { setHeroAnim(null); setViewMode('cui'); return; }
 
     // pushState if not already done (pull-down pushes at gesture start)
     if (!hasCuiHistoryState.current) {
@@ -964,7 +967,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
     }));
     setTimeout(() => setHeroAnim(null), HERO_DURATION + 120);
     setViewMode('cui');
-  }, [timeline, viewIndex]);
+  }, [activeSvgLayers]);
 
   // Chat button → open CUI with hero animation
   const openCUI = useCallback(() => {
@@ -996,6 +999,8 @@ const isTipsFetchingRef = useRef(isTipsFetching);
 
   // Handle PiP tap: hero animation (PiP → canvas), then trigger GUI return
   const handlePipTap = useCallback((pipRect: DOMRect) => {
+    // The generation poster does not contain subsequent SVG edits.
+    if (activeSvgLayers) return;
     const cr = lastCanvasRect.current;
     const src = currentDisplayImageRef.current;
     if (cr && src) {
@@ -1014,7 +1019,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
       ));
       setTimeout(() => setHeroAnim(null), HERO_DURATION + 120);
     }
-  }, [timeline, viewIndex]);
+  }, [activeSvgLayers]);
 
   // ── Pull-down gesture callbacks ──────────────────────────────────
   const handlePullDown = useCallback((dx: number, dy: number, progress: number) => {
@@ -3208,7 +3213,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       }
     } else {
       const cr = lastCanvasRect.current;
-      if (imgRect && cr && src) {
+      if (imgRect && cr && src && !isSvgLayerSnapshot(snap)) {
         // Compute actual image position within canvas (object-contain)
         const imgEl = canvasAreaRef.current?.querySelector('img');
         const vidEl = canvasAreaRef.current?.querySelector('video');
@@ -3873,6 +3878,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                 layerEntry={layerEntry}
                 designLoadFailed={!!currentSnap?.designLoadFailed && !currentSnap.design}
                 onLayerReady={setReadyLayerSnapshot}
+                onSvgLayerCanvas={setSvgLayerCanvas}
                 key={getEditorCanvasKey({ viewIndex, image: timeline[viewIndex], videoId: isViewingVideoV2 ? currentSnap?.id : isViewingVideo ? currentVideo?.id || 'legacy-video' : undefined, videoUrl: currentVideo?.videoUrl, snapshotVideoUrl: currentSnap?.videoMeta?.videoUrl, annotationMode })}
                 timeline={timeline}
                 currentIndex={viewIndex}
@@ -4217,10 +4223,11 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
             >
               <DesignFieldEditor
                 field={editingDesignField}
+                focusRequest={designEditRequest}
                 design={currentDesignSnap.design}
                 posterImage={currentDesignSnap.image || currentDesignSnap.imageUrl || currentDisplayImage}
                 onUpdateProp={handleDesignPropUpdate}
-                onClose={() => setEditingDesignFieldId(null)}
+                onClose={() => setDesignEditRequest(null)}
                 isDesktop={isDesktop}
               />
             </DesignEditorFrame>
@@ -4371,10 +4378,11 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                     >
                       <DesignFieldEditor
                         field={editingDesignField}
+                        focusRequest={designEditRequest}
                         design={currentDesignSnap.design}
                         posterImage={currentDesignSnap.image || currentDesignSnap.imageUrl || currentDisplayImage}
                         onUpdateProp={handleDesignPropUpdate}
-                        onClose={() => setEditingDesignFieldId(null)}
+                        onClose={() => setDesignEditRequest(null)}
                         isDesktop={false}
                       />
                     </DesignEditorFrame>
@@ -4384,6 +4392,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                     key={currentDesignSnap?.id}
                     loading={isDesignLoading || ownershipPending || (layerEntry && readyLayerSnapshot !== currentDesignSnap?.id)}
                     editables={allDesignEditables}
+                    svgCanvas={svgLayerCanvas?.snapshotId === currentDesignSnap?.id ? svgLayerCanvas?.container : undefined}
                     renderedOrder={renderedEditableOrder?.snapshotId === currentDesignSnap?.id ? renderedEditableOrder?.ids : undefined}
                     onHistorySeek={handleDesignHistorySeek}
                     props={currentDesignProps}

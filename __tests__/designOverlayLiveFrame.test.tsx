@@ -6,7 +6,7 @@ vi.mock('react-moveable', () => ({ default: React.forwardRef(function MockMoveab
   runtime.moveable = props; React.useImperativeHandle(ref, () => ({ updateRect: runtime.updateRect, stopDrag() {}, getTargets: () => [props.target], dragStart: runtime.dragStart, request: (...args: any[]) => runtime.requester?.(...args), getManager: () => ({ state: { snapRenderInfo: runtime.snapRender } }) })); return null;
 }) }));
 vi.mock('@/lib/editor/scene-registry', async original => ({ ...await original<any>(), buildLegacySceneRegistry: () => ({ activeInstances: () => runtime.target ? [{ id: 'shape', element: runtime.target }, ...(runtime.peer ? [{ id: 'ink', element: runtime.peer }] : [])] : [] }) }));
-vi.mock('@/lib/editor/editable-image-alpha', () => ({ editableMediaImage: () => null, warmEditableAlpha() {}, pickPaintedEditable: () => 'shape', isPaintedEditableHit: () => true, pendingEditableAlphaAtPoint: () => null }));
+vi.mock('@/lib/editor/editable-image-alpha', () => ({ editableMediaImage: () => null, warmEditableAlpha() {}, warmEditableSvgRasters() {}, editablePaintedBox: () => undefined, pickPaintedEditable: () => 'shape', isPaintedEditableHit: () => true, pendingEditableAlphaAtPoint: () => null }));
 vi.mock('@/lib/editor/use-editable-hover', () => ({ useEditableHover: () => null }));
 vi.mock('@/components/EditableSelectionTint', () => ({ default: () => null }));
 vi.mock('@/lib/i18n', () => ({ useLocale: () => ({ t: (key: string) => key }) }));

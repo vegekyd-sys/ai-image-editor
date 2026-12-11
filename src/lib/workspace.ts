@@ -16,8 +16,8 @@
 
 import { createWriteStream, existsSync } from 'fs';
 import { mediaContentTypeOrBinary } from './media-content-type';
-import { createHash } from 'crypto';
-import { mkdir, open, readFile as readLocalFile, stat, writeFile as writeLocalFile } from 'fs/promises';
+import { createHash, randomUUID } from 'crypto';
+import { mkdir, open, readFile as readLocalFile, rename, rm, stat, writeFile as writeLocalFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import { Readable } from 'node:stream';
@@ -367,8 +367,20 @@ async function localFileMatches(localPath: string, expectedSize?: number): Promi
 async function writeLocalMirror(userId: string, filePath: string, body: string | Buffer): Promise<string> {
   const localPath = getLocalWorkspacePath(userId, filePath);
   await mkdir(path.dirname(localPath), { recursive: true });
-  await writeLocalFile(localPath, body);
+  await replaceLocalMirror(localPath, staged => writeLocalFile(staged, body));
   return localPath;
+}
+
+async function replaceLocalMirror(localPath: string, write: (staged: string) => Promise<void>) {
+  // Concurrent project opens and edits must only expose complete files.
+  const staged = `${localPath}.${randomUUID()}.tmp`;
+  try {
+    await write(staged);
+    await rename(staged, localPath);
+  } catch (error) {
+    await rm(staged, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 function workspaceMirrorPath(userId: string, file: WorkspaceFile): string {
@@ -396,7 +408,8 @@ async function hydrateLocalMirror(file: WorkspaceFile, userId: string): Promise<
   }
 
   await mkdir(path.dirname(localPath), { recursive: true });
-  await pipeline(Readable.fromWeb(response.body as any), createWriteStream(localPath));
+  const body = response.body;
+  await replaceLocalMirror(localPath, staged => pipeline(Readable.fromWeb(body as any), createWriteStream(staged)));
   return { ...file, localPath, localAvailable: true, hydrated: true };
 }
 

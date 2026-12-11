@@ -1852,7 +1852,7 @@ export default function AgentChatView({
             </button>}
           </div>}
           {selectedElement && <div data-testid="chat-selected-element" className="flex items-center gap-2 px-3 pt-2.5 text-xs text-pink-200">
-            <span className="min-w-0 truncate rounded-full bg-pink-300/10 px-3 py-1">{t('design.editingElement', selectedElement.label)}</span>
+            <span className="min-w-0 truncate rounded-full bg-pink-300/10 px-3 py-1">{t('design.selectedElement', selectedElement.label)}</span>
             <button type="button" onClick={onClearSelectedElement} aria-label={t('design.clearSelection')} className="px-2 py-1">×</button>
           </div>}
           {/* Row 1: Textarea */}

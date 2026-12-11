@@ -1,5 +1,7 @@
 import { stableOperationKey } from './agent-execution';
 import type { AgentContext } from './agent-tools';
+import { normalizeImageModelId } from './image-model-capabilities';
+import { NANO_BANANA_3_ID } from './nano-banana-3-options';
 import { refreshMaterializeStatus } from './agent-materialize-status';
 
 export const DURABLE_IDEMPOTENT_TOOLS = new Set([
@@ -18,6 +20,7 @@ export const DURABLE_INPUT_GUARDED_TOOLS = new Set([
   ...DURABLE_IDEMPOTENT_TOOLS,
   'studio_run',
   'publish_draft',
+  'separate_svg_layer',
   'write_file',
   'write_code_file',
   'run_code',
@@ -93,18 +96,43 @@ export function wrapDurableIdempotentTools(
     if (!DURABLE_IDEMPOTENT_TOOLS.has(toolName) || typeof definition?.execute !== 'function') continue;
     const execute = definition.execute.bind(definition);
     definition.execute = async (input: unknown, executionOptions?: unknown) => {
-      const operationKey = stableOperationKey(toolName, input, ctx.execution!.inputEpoch);
+      const { runId, attemptId, attemptNo, inputEpoch } = ctx.execution!;
+      const image = input as { model?: string; outputFormat?: string; nanoBananaTask?: string } | null;
+      const model = ctx.preferredModel || image?.model;
+      const nanoSvg = toolName === 'generate_image' && image?.outputFormat === 'svg'
+        && (normalizeImageModelId(model) === NANO_BANANA_3_ID || (!model && image.nanoBananaTask === 'layers'));
+      const workUnitKey = nanoSvg ? `nano-banana-svg:${inputEpoch}` : 'agent';
+      const submissionUnverified = {
+        success: false, terminal: true, errorCode: 'nano_banana_svg_submission_unverified',
+        message: 'An earlier attempt sent this SVG request or could not verify submission. The resumed run did not send it again.',
+        userMessage: {
+          zh: '先前的 SVG 请求已提交或结果尚待确认，恢复任务时已拦截重复提交。',
+          'zh-Hant': '先前的 SVG 請求已提交或結果尚待確認，恢復任務時已攔截重複提交。',
+          en: 'An earlier SVG submission was already made or remains unverified. A second submission was blocked during recovery.',
+          ja: '以前の SVG リクエストは送信済み、または送信状況を確認できないため、復旧時の重複送信をブロックしました。',
+        },
+      };
+      if (nanoSvg && attemptNo > 1) {
+        // The model can reword a request after handoff, so the full-input
+        // operation hash alone cannot prove that a provider call is new.
+        const { data: prior, error: priorError } = await ctx.supabase.from('agent_operations')
+          .select('id').eq('run_id', runId).eq('user_id', ctx.userId).eq('work_unit_key', workUnitKey)
+          .or('status.eq.running,and(status.eq.failed,external_task_id.not.is.null)')
+          .neq('attempt_id', attemptId).limit(1);
+        if (priorError || prior?.length) return submissionUnverified;
+      }
+      const operationKey = stableOperationKey(toolName, input, inputEpoch);
       const { data, error } = await ctx.supabase.rpc('claim_agent_operation', {
-        p_run_id: ctx.execution!.runId,
-        p_attempt_id: ctx.execution!.attemptId,
+        p_run_id: runId,
+        p_attempt_id: attemptId,
         p_user_id: ctx.userId,
-        p_work_unit_key: 'agent',
+        p_work_unit_key: workUnitKey,
         p_operation_key: operationKey,
         p_tool_name: toolName,
       });
       if (error) {
         console.warn(`[agent-execution] operation ledger unavailable for ${toolName}: ${error.message}`);
-        return execute(input, executionOptions);
+        return nanoSvg ? submissionUnverified : execute(input, executionOptions);
       }
       const claim = Array.isArray(data) ? data[0] : data;
       if (!claim?.claimed) {

@@ -1,3 +1,4 @@
+import { isSvgCanvasDesign } from './svg-canvas-design';
 import type { DesignPayload } from '@/types';
 import { compileEditableManifestWithProvenance } from './editable-provenance-compiler';
 
@@ -6,7 +7,7 @@ export function normalizeLoadedDesignManifest(
 ): DesignPayload | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const design = value as DesignPayload;
-  if (typeof design.code !== 'string') return design;
+  if (typeof design.code !== 'string' || isSvgCanvasDesign(design)) return design;
 
   const props = { ...(design.props ?? {}) };
   const manifest = compileEditableManifestWithProvenance({

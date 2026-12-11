@@ -40,7 +40,7 @@ export async function generateImage(req: GenerateImageRequest): Promise<Generate
     request.signal?.throwIfAborted();
     const result = await backend.generate(request);
     if (!result?.image) throw new Error(`${model} returned no image. Provider outcome may be unknown; no automatic retry or model fallback.`);
-    return { image: result.image, images: result.images, taskId: result.taskId, model, fallbackUsed: false, adjustments: [...adjustments, ...(result.adjustments ?? [])], usage: result.usage, provider: result.provider ?? result.usage?.provider };
+    return { image: result.image, images: result.images, svgPreview: result.svgPreview, taskId: result.taskId, model, fallbackUsed: false, adjustments: [...adjustments, ...(result.adjustments ?? [])], usage: result.usage, provider: result.provider ?? result.usage?.provider };
   } catch (error) {
     // A caller assessment of harmless character content is independent of the
     // refusal code. No keyword guessing, prompt rewriting, NSFW state mutation,

@@ -31,14 +31,19 @@ vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: () => ({
   },
 }) }));
 
-it('reports an upstream image payment rejection as a failed polled run after draining model usage', async () => {
-  const message = '本次图片服务返回 402。';
+it.each([
+  ['image_provider_payment_required', '本次图片服务返回 402。'],
+  ['nano_banana_svg_not_delivered', '本次没有返回可编辑的分层画布。'],
+])('reports %s as a failed polled run after draining model usage', async (code, message) => {
+  state.stream.mockClear();
+  state.run.status = 'running';
+  state.run.metadata = {};
   state.stream.mockReturnValue({
     fullStream: [
       { type: 'text-delta', text: '正在替换文字。' },
       { type: 'tool-result', toolName: 'generate_image', toolCallId: 'call', output: {
-        success: false, terminal: true, errorCode: 'image_provider_payment_required',
-        message: 'provider 402', userMessage: { zh: message },
+        success: false, terminal: true, errorCode: code,
+        message, userMessage: { zh: message },
       } },
       { type: 'finish-step', usage: { inputTokens: 10, outputTokens: 3 } },
       { type: 'finish', finishReason: 'tool-calls' },
@@ -54,7 +59,7 @@ it('reports an upstream image payment rejection as a failed polled run after dra
   expect(liveText).toContain('正在替换文字。');
   expect(liveText.split(message)).toHaveLength(2);
   const terminal = events.find(event => event.type === 'error');
-  expect(terminal).toMatchObject({ code: 'image_provider_payment_required', recoverable: false, message });
+  expect(terminal).toMatchObject({ code, recoverable: false, message });
   expect(events.some(event => event.type === 'usage')).toBe(true);
   expect(events.some(event => event.type === 'done')).toBe(false);
   expect(state.stream).toHaveBeenCalledOnce();
@@ -65,5 +70,5 @@ it('reports an upstream image payment rejection as a failed polled run after dra
     params: Promise.resolve({ id: 'run' }),
   });
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ status: 'failed', agent_status: 'failed', error: { message } });
+  expect(await response.json()).toMatchObject({ status: 'failed', agent_status: 'failed', error: { code, message } });
 });

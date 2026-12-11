@@ -13,6 +13,8 @@ import { fixedImageBillingSku, imageAdmissionCredits } from '@/lib/billing/image
 import { imagePricingInput } from '@/lib/billing/image-pricing-policy';
 import { normalizeImageModelId } from '@/lib/image-model-capabilities';
 import { flux31BoundingBoxesSchema } from '@/lib/flux31-layout';
+import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from '@/lib/nano-banana-3-options';
+import { describeIndependentSvgParts, independentSvgPartsSchema } from '@/lib/nano-banana-3-layer-options';
 import { Flux31ImageError, flux31Endpoint } from '@/lib/models/flux31-image';
 
 const { getToolPrice, getTokenRate } = vi.hoisted(() => ({ getToolPrice: vi.fn(), getTokenRate: vi.fn() }));
@@ -40,10 +42,10 @@ function setup(provider = 'azure') {
   const ctx = { supabase: {} as unknown, preferredModel: 'wan2.7-image' as ModelId | undefined, userId: 'test-user', projectId: 'test-project', currentImage: '', referenceImages: [] as string[], snapshotImages: [] as string[], generatedImages: [] as string[], lastUsedModel: undefined, isNsfw: false };
   const context = vm.createContext({
     tool: (definition: unknown) => definition, z, RETAKE_MODELS, DEFAULT_RETAKE_MODEL, IMAGE_MODEL_IDS, isFalGptImage, resolveImageModel, resolveModelChain, imageAdmissionCredits, imagePricingInput, fixedImageBillingSku, normalizeImageModelId,
-    flux31BoundingBoxesSchema, Flux31ImageError, flux31Endpoint,
+    flux31BoundingBoxesSchema, Flux31ImageError, flux31Endpoint, NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS,
     createImageSubmissionJournal: () => ({ claim: async () => {}, save: async () => {} }),
     createKlingImage4Journal: () => ({ beforeKlingImage4Submit: async () => {}, onKlingImage4Receipt: async () => {} }),
-    generateImageToolPrompt: '', normalizeGenerateImageMediaIndex, formatImageCapabilitiesForAgent, ImageCapabilityError, planImageGeneration,
+    generateImageToolPrompt: '', describeIndependentSvgParts, independentSvgPartsSchema, normalizeGenerateImageMediaIndex, formatImageCapabilitiesForAgent, ImageCapabilityError, planImageGeneration,
     validateImageIndex: (images: string[], index: number) => images[index - 1] ? { idx: index - 1 } : { error: 'Invalid media index' }, getToolPrice, isBillingEnabled,
     editImage, requireCredits, deductCredits, refreshSnapshotUrls: vi.fn(), console, crypto: webcrypto,
     require: (name: string) => {
@@ -54,6 +56,26 @@ function setup(provider = 'azure') {
   const create = vm.runInContext(`${code}\ncreateGenerateImageTool`, context);
   return { tool: create({ ctx, runtime: { spec: { provider } } }), ctx, editImage, requireCredits, deductCredits, deductByTokens, getToolPrice, isBillingEnabled, getTokenRate };
 }
+
+describe('App Agent Nano Banana 3 SVG requests', () => {
+  it.each(['gemini-3', undefined])('uses SVG when the Agent adds the bitmap task (%s)', async (model) => {
+    const { tool, ctx, editImage, isBillingEnabled } = setup();
+    isBillingEnabled.mockResolvedValue(false);
+    ctx.preferredModel = undefined;
+    ctx.snapshotImages = ['data:image/jpeg;base64,YQ=='];
+    editImage.mockResolvedValue({ success: false, message: 'Mock provider response' });
+
+    const result = await tool.execute({
+      editPrompt: 'Split the source as an editable SVG.', media_index: 1, model,
+      outputFormat: 'svg', nanoBananaTask: 'layers',
+    }, { toolCallId: 'svg-case' });
+
+    expect(result).toMatchObject({ terminal: true, message: 'Mock provider response' });
+    expect(editImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      preferredModel: 'gemini-3', outputFormat: 'svg', nanoBananaTask: undefined,
+    }), { currentImage: ctx.snapshotImages[0], referenceImages: undefined });
+  });
+});
 
 describe('App Agent Wan execution and billing', () => {
   it('passes automatic format selection through without overriding the chosen model', async () => {
