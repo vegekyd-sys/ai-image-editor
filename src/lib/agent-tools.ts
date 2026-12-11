@@ -4100,6 +4100,7 @@ For raw video snapshots: use timestamp for one moment, or timestamps/frames for 
 For understanding complete video content, use analyze_video first. If it fails or lacks temporal evidence, use one representative raw-video contact sheet as the deterministic visual fallback.
 Omit media_index to use the current (last edited) composition.
 For Studio Run review, prefer one call with frames or timestamps for hook/body/end. It renders the frames concurrently and returns one labeled contact sheet plus the individual workspace paths.
+For new or changed animated subtitles, include the first and last active composition frames of the shortest cue using each fade formula before publishing or queueing an MP4. Use frame for a single sample and frames for a contact sheet.
 Returns the rendered image so you can see it with your vision.`,
       inputSchema: z.object({
         media_index: z.number().optional().describe('1-based snapshot index (<<<media_1>>> = 1). Target a Remotion composition or raw video. Omit to use current composition.'),
