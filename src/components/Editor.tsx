@@ -298,7 +298,7 @@ export default function Editor({
   const [detailAnimation, setDetailAnimation] = useState<ProjectAnimation | null>(null);
   const [previewingTipIndex, setPreviewingTipIndex] = useState<number | null>(null);
   const [draftParentIndex, setDraftParentIndex] = useState<number | null>(null);
-  const [draftFullLoaded, setDraftFullLoaded] = useState(false);
+  const [loadedDraftUrl, setLoadedDraftUrl] = useState<string | null>(null);
   // Draft type: makes the implicit mutual exclusion between tips draft and design draft explicit.
   // 'tips' = tip preview selected, 'design' = Agent render draft, null = no draft active.
   const [activeDraftType, setActiveDraftType] = useState<'tips' | 'design' | null>(null);
@@ -584,10 +584,14 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   const draftFullUrl = useMemo(() => {
     if (draftParentIndex === null || previewingTipIndex === null) return null;
     const parentTips = snapshots[draftParentIndex]?.tips ?? [];
-    const tip = parentTips[previewingTipIndex];
-    const parent = snapshots[draftParentIndex];
-    return tip?.previewImage || parent?.imageUrl || parent?.image || null;
+    return parentTips[previewingTipIndex]?.previewImage || null;
   }, [draftParentIndex, previewingTipIndex, snapshots]);
+
+  const draftDisplayImage = draftParentIndex === null || previewingTipIndex === null
+    ? undefined
+    : snapshots[draftParentIndex]?.tips[previewingTipIndex]?.previewDisplayImage;
+
+  const draftFullLoaded = !!draftFullUrl && loadedDraftUrl === draftFullUrl;
 
   const draftImage = useMemo(() => {
     if (activeDraftType === 'design') {
@@ -595,25 +599,24 @@ const isTipsFetchingRef = useRef(isTipsFetching);
       return draftDesignPoster || '';
     }
     if (activeDraftType === 'tips') {
-      // Tips draft: use tip preview image
-      if (!draftFullUrl) return null;
+      if (!draftFullUrl) return draftDisplayImage || null;
       // base64 or non-URL: use directly (no loading needed)
       if (!draftFullUrl.startsWith('http')) return draftFullUrl;
       // Full image loaded: high-quality WebP (no visible downscale)
       if (draftFullLoaded) return getOptimizedUrl(draftFullUrl);
       // Not loaded yet: small proportional thumbnail (contain = keeps original aspect ratio)
-      return getThumbnailUrl(draftFullUrl, 144, 60, 144, 'contain');
+      return draftDisplayImage || getThumbnailUrl(draftFullUrl, 144, 60, 144, 'contain');
     }
     return null;
-  }, [activeDraftType, draftDesignPoster, draftFullUrl, draftFullLoaded]);
+  }, [activeDraftType, draftDesignPoster, draftDisplayImage, draftFullUrl, draftFullLoaded]);
 
   // Preload full draft image and flip flag when done
   useEffect(() => {
-    if (!draftFullUrl || !draftFullUrl.startsWith('http')) return;
-    setDraftFullLoaded(false);
+    if (!draftFullUrl?.startsWith('http')) return;
     const img = new Image();
+    img.onload = () => setLoadedDraftUrl(draftFullUrl);
     img.src = getOptimizedUrl(draftFullUrl);
-    img.onload = () => setDraftFullLoaded(true);
+    return () => { img.onload = null; };
   }, [draftFullUrl]);
 
   // Capture poster for design draft (async — shown as timeline thumbnail)
@@ -1174,6 +1177,8 @@ const isTipsFetchingRef = useRef(isTipsFetching);
     return msg;
   }, [onSaveMessage]);
 
+  const activeTipPreviews = useRef(new Set<string>());
+
   // Generate preview image for a single tip (fire-and-forget)
   // Uses editPrompt as key to find the tip (safe with concurrent streams)
   const generatePreviewForTip = useCallback(async (
@@ -1183,8 +1188,10 @@ const isTipsFetchingRef = useRef(isTipsFetching);
     aspectRatio?: string,
     category?: string,
   ) => {
-    // imageInput can be URL (preferred, tiny payload) or base64 — server handles both
-    const imageForApi = imageInput;
+    const key = snapshotId + '\0' + editPrompt;
+    const existing = snapshotsRef.current.find(s => s.id === snapshotId)?.tips.find(t => t.editPrompt === editPrompt);
+    if (activeTipPreviews.current.has(key) || existing?.previewImage) return;
+    activeTipPreviews.current.add(key);
 
     // Mark as generating
     setSnapshots((prev) => prev.map((s) => {
@@ -1200,8 +1207,8 @@ const isTipsFetchingRef = useRef(isTipsFetching);
       const background = sourceSnapshot?.metadata?.hasAlpha ? 'transparent' : undefined;
       const res = await fetch('/api/preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: imageForApi, editPrompt, aspectRatio, category, background, isNsfw: isNsfwRef.current || undefined }),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },
+        body: JSON.stringify({ image: imageInput, editPrompt, aspectRatio, category, background, projectId: projectId || undefined, isNsfw: isNsfwRef.current || undefined }),
         signal: previewAbortRef.current.signal,
       });
 
@@ -1209,18 +1216,46 @@ const isTipsFetchingRef = useRef(isTipsFetching);
         try { const d = await res.json(); setCreditBalance(d.balance ?? 0); } catch { /* */ }
         setCreditExhausted(true);
         setCreditPopupOpen(true);
-        return;
       }
       if (!res.ok) throw new Error('Preview failed');
-      const { image, contentBlocked } = await res.json();
+      let image: string | undefined;
+      let contentBlocked = false;
+      if (res.headers.get('content-type')?.includes('application/x-ndjson') && res.body) {
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += value;
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) {
+            const frame = JSON.parse(line) as { image?: string; displayImage?: string; contentBlocked?: boolean };
+            if (frame.displayImage) {
+              setSnapshots(prev => prev.map(s => s.id === snapshotId ? {
+                ...s,
+                tips: s.tips.map(t => t.editPrompt === editPrompt ? { ...t, previewDisplayImage: frame.displayImage } : t),
+              } : s));
+            }
+            if (frame.image) {
+              image = frame.image;
+              contentBlocked = frame.contentBlocked === true;
+            }
+          }
+        }
+      } else {
+        ({ image, contentBlocked } = await res.json());
+      }
+      if (!image) throw new Error('Preview original missing');
       if (contentBlocked) isNsfwRef.current = true;
 
-      cacheImage(`tip:${snapshotId}:${editPrompt}`, image);
+      const original = image;
+      cacheImage(`tip:${snapshotId}:${editPrompt}`, original);
       setSnapshots((prev) => {
         const updated = prev.map((s) => {
           if (s.id !== snapshotId) return s;
           const tips = s.tips.map(t =>
-            t.editPrompt === editPrompt ? { ...t, previewImage: image, previewStatus: 'done' as const } : t
+            t.editPrompt === editPrompt ? { ...t, previewImage: original, previewStatus: 'done' as const } : t
           );
           return { ...s, tips };
         });
@@ -1232,17 +1267,29 @@ const isTipsFetchingRef = useRef(isTipsFetching);
         }
         return updated;
       });
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
+    } catch {
+      const draftParent = draftParentIndexRef.current;
+      const draftTip = previewingTipIndexRef.current;
+      if (draftParent !== null && draftTip !== null) {
+        const parent = snapshotsRef.current[draftParent];
+        if (parent?.id === snapshotId && parent.tips[draftTip]?.editPrompt === editPrompt) {
+          setViewIndex(index => index === draftParent + 1 ? draftParent : index);
+          setActiveDraftType(null);
+          setDraftParentIndex(null);
+          setPreviewingTipIndex(null);
+        }
+      }
       setSnapshots((prev) => prev.map((s) => {
         if (s.id !== snapshotId) return s;
         const tips = s.tips.map(t =>
-          t.editPrompt === editPrompt ? { ...t, previewStatus: 'error' as const } : t
+          t.editPrompt === editPrompt ? { ...t, previewDisplayImage: undefined, previewStatus: 'error' as const } : t
         );
         return { ...s, tips };
       }));
+    } finally {
+      activeTipPreviews.current.delete(key);
     }
-  }, [onUpdateTips]);
+  }, [onUpdateTips, projectId]);
 
   // Shared helper: handle a tip SSE event (partial or complete) for a given snapshot
   const handleTipEvent = useCallback((
@@ -1265,8 +1312,9 @@ const isTipsFetchingRef = useRef(isTipsFetching);
         if (s.id !== snapshotId) return s;
         const idx = s.tips.findIndex(t => t.label === tip.label);
         if (idx >= 0) {
+          if (s.tips[idx].editPrompt === tip.editPrompt) return s;
           const newTips = [...s.tips];
-          newTips[idx] = { ...newTips[idx], editPrompt: tip.editPrompt, previewStatus: doPreview ? 'pending' : 'none', aspectRatio: tip.aspectRatio };
+          newTips[idx] = { ...tip, previewStatus: doPreview ? 'pending' : 'none', aspectRatio: tip.aspectRatio };
           return { ...s, tips: newTips };
         }
         return { ...s, tips: [...s.tips, { ...tip, previewStatus: doPreview ? 'pending' : 'none' }] };
@@ -1284,7 +1332,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
       setSnapshots((prev) => {
         const snap = prev.find(s => s.id === snapshotId);
         if (snap?.tips.length) {
-          const tipsForDb = snap.tips.filter(t => !!t.editPrompt).map(({ previewImage, previewStatus, ...rest }) => rest) as Tip[];
+          const tipsForDb = snap.tips.filter(t => !!t.editPrompt);
           if (tipsForDb.length) {
             onUpdateTips?.(snapshotId, tipsForDb);
             if (projectId) updateCachedTips(projectId, snapshotId, tipsForDb);
@@ -1293,7 +1341,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
         return prev;
       });
     }
-  }, [generatePreviewForTip, onUpdateTips]);
+  }, [generatePreviewForTip, onUpdateTips, projectId]);
 
   // Fetch tips through three parallel category calls.
   // previewMode: 'full' = all tips get preview; 'none' = no auto-previews
@@ -1680,6 +1728,10 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   // Agent request: route user message through Makaron Agent
   const handleAgentRequest = useCallback(async (text: string, attachedImages?: string[], overrideImage?: string, options?: { silent?: boolean; displayText?: string; displayImages?: string[]; uploadedVideoCount?: number; turnMediaCount?: number; turnMediaSnapshotIds?: string[]; skillLaunchContext?: SkillLaunchContext }) => {
     const selectionForRequest = selectedElementRef.current;
+    const draftParent = draftParentIndexRef.current;
+    const draftTip = previewingTipIndexRef.current;
+    if (!overrideImage && draftParent !== null && draftTip !== null && viewIndexRef.current === draftParent + 1 &&
+      !snapshotsRef.current[draftParent]?.tips[draftTip]?.previewImage) return;
     try { await flushDesignSaveRef.current(); }
     catch { setAgentStatus(t('design.saveBeforeEditFailed')); return; }
     const userVisibleText = options?.displayText ?? stripAgentInternalContextForDisplay(text);
@@ -2189,9 +2241,6 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
     const tip = parentTips[previewingTipIndex];
     if (!tip?.previewImage) return;
 
-    // Cancel remaining preview generations
-    previewAbortRef.current.abort();
-
     // Add chat messages for context
     addMessage('user', tip.label);
     const assistantMsg = addMessage('assistant', '', tip.previewImage);
@@ -2281,7 +2330,8 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       : (snapFromTimeline(viewIndex, draftParentIndex) ?? draftParentIndex ?? 0);
 
     // A suggestion without a usable preview needs generation before it can become a draft.
-    if (!tip.previewImage && tip.previewStatus !== 'pending' && tip.previewStatus !== 'generating') {
+    if (!tip.previewImage && !tip.previewDisplayImage) {
+      if (tip.previewStatus === 'pending' || tip.previewStatus === 'generating') return;
       const snap = snapshots[currentSnapIdx];
       if (snap && tip.editPrompt) {
         previewDoneBaselineRef.current = snap.tips.filter(t => t.previewStatus === 'done').length;
@@ -2295,9 +2345,6 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       }
       return; // don't create draft until image is ready
     }
-
-    // If tip is still generating, ignore click
-    if (tip.previewStatus === 'pending' || tip.previewStatus === 'generating') return;
 
     // Clear any active design draft (tips draft and design draft are mutually exclusive)
     if (activeDraftType === 'design') {
@@ -2881,16 +2928,14 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
       return;
     }
 
-    const total = snap.tips.length;
-    if (total === 0) return;
-    const generating = snap.tips.filter(t => t.previewStatus === 'generating').length;
-    const done = snap.tips.filter(t => t.previewStatus === 'done').length;
-    const settled = snap.tips.filter(t => t.previewStatus === 'done' || t.previewStatus === 'error').length;
+    if (snap.tips.length === 0) return;
+    const generating = snap.tips.filter(t => !t.previewDisplayImage && (t.previewStatus === 'generating' || t.previewStatus === 'pending')).length;
+    const done = snap.tips.filter(t => t.previewStatus === 'done' || t.previewDisplayImage).length;
     if (generating > 0) {
       const x = Math.max(0, done - previewDoneBaselineRef.current);
       const y = x + generating;
       setAgentStatus(t('status.generatingPreviews', x, y));
-    } else if (settled === total && !isAgentActive) {
+    } else {
       setAgentStatus(prev => isPreviewGenerationStatus(prev) ? t('editor.greeting') : prev);
     }
   }, [snapshots, tipsSourceIndex, isAgentActive, isTipsFetching]);
@@ -3710,6 +3755,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
     selectedElement: selectedEditableFieldId && currentDesignEditables.find(f => f.id === selectedEditableFieldId) ? { label: editableDisplayLabel(currentDesignEditables.find(f => f.id === selectedEditableFieldId)!, t('design.background')) } : undefined,
     onClearSelectedElement: () => setSelectedEditableFieldId(null),
     onSendMessage: handleCuiSend,
+    waitingForDraftOriginal: isViewingDraft && activeDraftType === 'tips' && !draftFullUrl,
     onAbort: handleAgentAbort,
     onInputBarHeight: (h: number) => { cuiInputBarH.current = h; },
     onImageTap: handleImageTap,
@@ -3888,7 +3934,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                 draftDesign={draftDesign}
                 isEditing={isEditing}
                 isDraft={isViewingDraft}
-                isDraftLoading={isViewingDraft && (activeDraftType === 'design' ? !draftDesignPoster : activeDraftType === 'tips' ? (!draftFullLoaded && !!draftFullUrl?.startsWith('http')) : false)}
+                isDraftLoading={isViewingDraft && (activeDraftType === 'design' ? !draftDesignPoster : activeDraftType === 'tips' ? (!draftDisplayImage && !draftFullLoaded && !!draftFullUrl?.startsWith('http')) : false)}
                 draftTimelineIndex={draftParentIndex !== null ? draftParentIndex + 1 : undefined}
                 onDismissDraft={dismissDraft}
                 previousImage={previousImage}

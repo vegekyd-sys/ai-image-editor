@@ -102,7 +102,6 @@ const zhHant = {
   "image.generatedImages": "生成圖片",
   "image.generatedImage": "生成圖片",
   "chat.imagePrompt": "Prompt",
-  "chat.promptNotRecorded": "此圖片未記錄 Prompt",
   "image.candidate": "候選圖",
   "image.chooseCandidate": "選擇一張，在畫布中查看、儲存或繼續編輯。",
   "model.midjourney.name": "Midjourney V8.2",

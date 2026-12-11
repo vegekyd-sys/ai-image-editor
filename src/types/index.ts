@@ -66,7 +66,8 @@ export interface Tip {
   category: 'enhance' | 'creative' | 'wild' | 'captions'; // tip category
   tipKey?: string;     // unique key within snapshot (category-N), used for dedup instead of label
   aspectRatio?: string; // target aspect ratio for recomposition (e.g. "4:5", "1:1", "16:9")
-  previewImage?: string;    // base64 data URL of generated preview
+  previewImage?: string;    // original result URL or legacy data URL
+  previewDisplayImage?: string; // transient WebP for cards and draft display
   previewStatus?: 'pending' | 'generating' | 'done' | 'error' | 'none';
 }
 

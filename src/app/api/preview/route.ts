@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
+import { parseImageDataUrl, uploadImage } from '@/lib/supabase/storage';
 import { NextRequest } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { generateImage } from '@/lib/model-router';
@@ -15,6 +18,24 @@ import { FREE_MEDIA_ENABLED } from '@/lib/free-media-policy';
 
 export const maxDuration = 120;
 
+const ORIGINAL_UPLOAD_TIMEOUT_MS = 20_000;
+const PROJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function previewDisplayImage(image: string): Promise<string | undefined> {
+  const parsed = parseImageDataUrl(image);
+  if (!parsed || !['image/png', 'image/jpeg', 'image/webp'].includes(parsed.mimeType)) return;
+  try {
+    const webp = await sharp(Buffer.from(parsed.base64Data, 'base64'), { limitInputPixels: 40_000_000 })
+      .resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 88, effort: 2, alphaQuality: 100 })
+      .toBuffer();
+    const encoded = webp.toString('base64');
+    if (encoded.length < parsed.base64Data.length) return 'data:image/webp;base64,' + encoded;
+  } catch {
+    // The original can still be delivered if a display conversion fails.
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const supabase = await createClient();
@@ -27,7 +48,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { image, editPrompt, aspectRatio, background, category, isNsfw } = await req.json();
+    const { image, editPrompt, aspectRatio, background, category, isNsfw, projectId } = await req.json();
 
     if (!image || !editPrompt) {
       return new Response(
@@ -41,6 +62,16 @@ export async function POST(req: NextRequest) {
         { status: 400, headers: { 'Content-Type': 'application/json' } }
       );
     }
+    if (projectId !== undefined) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) {
+        return Response.json({ error: 'Invalid project ID' }, { status: 400 });
+      }
+      const { data: project, error } = await supabase.from('projects')
+        .select('id').eq('id', projectId).eq('user_id', user.id).maybeSingle();
+      if (error) return Response.json({ error: 'Project could not be verified' }, { status: 503 });
+      if (!project) return Response.json({ error: 'Project not found' }, { status: 404 });
+    }
+
     const transparent = background === 'transparent';
     const spicyFirst = isNsfw === true || (!transparent && category === 'enhance');
     const tipsModel = normalizeImageModelId(TIPS_PREVIEW_IMAGE_MODEL);
@@ -155,10 +186,41 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return new Response(
-      JSON.stringify({ image: result.image, contentBlocked: result.contentBlocked || previewBlocked || undefined, background: routePlan?.request.background, adjustments: routePlan?.adjustments }),
-      { headers: { 'Content-Type': 'application/json' } }
-    );
+    const original = result.image;
+    const metadata = {
+      contentBlocked: result.contentBlocked || previewBlocked || undefined,
+      background: routePlan?.request.background,
+      adjustments: routePlan?.adjustments,
+    };
+    if (!projectId || !req.headers.get('accept')?.includes('application/x-ndjson')) {
+      return Response.json({ image: original, ...metadata });
+    }
+
+    // Deliver the display image as soon as it's encoded. The full-size upload
+    // runs in parallel and supplies the original used for saving and editing.
+    const originalUpload = createClient(AbortSignal.timeout(ORIGINAL_UPLOAD_TIMEOUT_MS))
+      .then(storage => uploadImage(storage, user.id, projectId, `tip-${randomUUID()}`, original))
+      .catch(() => null);
+    const encoder = new TextEncoder();
+    let cancelled = false;
+    return new Response(new ReadableStream({
+      async start(controller) {
+        const send = (record: object) => {
+          if (!cancelled) controller.enqueue(encoder.encode(JSON.stringify(record) + '\n'));
+        };
+        const displayImage = await previewDisplayImage(original);
+        if (displayImage) send({ displayImage });
+        send({ image: await originalUpload || original, ...metadata });
+        if (!cancelled) controller.close();
+      },
+      cancel() { cancelled = true; },
+    }), {
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Cache-Control': 'no-store',
+        'X-Accel-Buffering': 'no',
+      },
+    });
   } catch (error) {
     if (error instanceof NanoBanana3RequestError) {
       return Response.json({ error: error.message, code: 'preview_generation_failed', taskId: error.taskId }, { status: 503 });

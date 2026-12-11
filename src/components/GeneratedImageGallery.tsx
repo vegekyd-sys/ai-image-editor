@@ -31,14 +31,14 @@ export default function GeneratedImageGallery({ cards, currentSnapshotIndex, isP
                   style={{ border: '1px solid rgba(255,255,255,0.08)' }} />
                 <span className="absolute bottom-2 left-2 bg-black/60 backdrop-blur text-white text-sm font-medium px-2 py-0.5 rounded-md">@{index + 1}</span>
               </button>
-              {!shared && (prompt
-                ? <ImagePromptCard prompt={prompt.prompt} inputImages={prompt.inputImages} editModel={prompt.model} isBrief={prompt.isBrief} />
-                : <p className="mt-2 text-[11px] text-white/30">{t('chat.promptNotRecorded')}</p>)}
+              {!shared && prompt?.prompt?.trim() && (
+                <ImagePromptCard prompt={prompt.prompt} inputImages={prompt.inputImages} editModel={prompt.model} isBrief={prompt.isBrief} />
+              )}
             </div>
           );
         })}
       </div>
-      {shared && <ImagePromptCard prompt={shared.prompt} inputImages={shared.inputImages} editModel={shared.model} isBrief={shared.isBrief} />}
+      {shared?.prompt?.trim() && <ImagePromptCard prompt={shared.prompt} inputImages={shared.inputImages} editModel={shared.model} isBrief={shared.isBrief} />}
     </div>
   );
 }

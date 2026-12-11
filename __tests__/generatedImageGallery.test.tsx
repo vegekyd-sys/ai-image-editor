@@ -50,6 +50,22 @@ describe('model-independent generated image gallery', () => {
     expect(cards[0].prompt).toBeUndefined();
     expect(cards[1].prompt?.prompt).toBe('last prompt');
   });
+  it('renders only the image when its recorded prompt is missing or blank', () => {
+    const cards = getGeneratedImageCards(message, [
+      snapshot('missing'), snapshot('blank', '  '), snapshot('recorded', 'actual prompt'),
+    ]);
+    const { container } = render(<GeneratedImageGallery cards={cards} onSelect={vi.fn()} />);
+
+    for (const id of ['missing', 'blank']) {
+      const card = container.querySelector<HTMLElement>(`[data-snapshot-id="${id}"]`)!;
+      expect(card.children).toHaveLength(1);
+      expect(within(card).getByRole('img')).toBeTruthy();
+    }
+
+    const recorded = container.querySelector<HTMLElement>('[data-snapshot-id="recorded"]')!;
+    fireEvent.click(within(recorded).getByRole('button', { name: /发给 GPT/ }));
+    expect(within(recorded).getByText('actual prompt')).toBeTruthy();
+  });
   it('enables the accepted vertical presentation by default and supports classic comparison', () => {
     expect(isImageGalleryEnabled()).toBe(true);
     expect(isImageGalleryEnabled(null)).toBe(true);

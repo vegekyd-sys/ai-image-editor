@@ -70,7 +70,6 @@ const ja = {
   "image.generatedImages": "生成画像",
   "image.generatedImage": "生成画像",
   "chat.imagePrompt": "プロンプト",
-  "chat.promptNotRecorded": "この画像のプロンプトは記録されていません",
   "image.candidate": "候補画像",
   "image.chooseCandidate": "画像を選び、キャンバスで確認・保存・編集できます。",
   "model.midjourney.name": "Midjourney V8.2",

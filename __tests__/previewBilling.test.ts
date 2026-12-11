@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import sharp from 'sharp'
 
 const mocks = vi.hoisted(() => ({
   generateImage: vi.fn(),
@@ -11,10 +12,22 @@ const mocks = vi.hoisted(() => ({
   getToolPrice: vi.fn(),
   getTokenRate: vi.fn(),
   isBillingEnabled: vi.fn(),
+  findProject: vi.fn(),
+  uploadImage: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'user-1' } } } }) } }),
+  createClient: async () => {
+    const lookup = { select: () => lookup, eq: () => lookup, maybeSingle: mocks.findProject }
+    return {
+      auth: { getSession: async () => ({ data: { session: { user: { id: 'user-1' } } } }) },
+      from: () => lookup,
+    }
+  },
+}))
+vi.mock('@/lib/supabase/storage', async original => ({
+  ...await original<typeof import('@/lib/supabase/storage')>(),
+  uploadImage: mocks.uploadImage,
 }))
 vi.mock('@/lib/model-router', () => ({ generateImage: mocks.generateImage }))
 vi.mock('@/lib/gemini', () => ({ generateTipsPreviewImageOpenRouter: mocks.generateLite, get TIPS_PREVIEW_IMAGE_MODEL() { return mocks.tipsModel } }))
@@ -34,9 +47,13 @@ import { NanoBanana21RequestError } from '@/lib/models/nano-banana-21'
 function request(extra: Record<string, unknown> = {}) {
   return new NextRequest('http://localhost/api/preview', {
     method: 'POST',
+    headers: extra.projectId ? { accept: 'application/x-ndjson' } : undefined,
     body: JSON.stringify({ image: 'data:image/png;base64,YQ==', editPrompt: 'Edit the image', ...extra }),
   })
 }
+
+const projectId = '8d5af9f0-9154-4682-8193-83afe4fd61cb'
+const originalUrl = 'https://storage.example/original.png'
 
 describe('Tips preview billing', () => {
   beforeEach(() => {
@@ -54,6 +71,8 @@ describe('Tips preview billing', () => {
     mocks.deductCredits.mockResolvedValue({ charged: 8, remaining: 92 })
     mocks.deductByTokens.mockResolvedValue({ charged: 2, remaining: 98 })
     mocks.isBillingEnabled.mockResolvedValue(true)
+    mocks.findProject.mockResolvedValue({ data: { id: projectId }, error: null })
+    mocks.uploadImage.mockResolvedValue(originalUrl)
   })
 
   it.each([
@@ -83,6 +102,60 @@ describe('Tips preview billing', () => {
     expect(mocks.getTokenRate).toHaveBeenCalledWith('gemini-nano-banana-3')
     expect(mocks.requireCredits).toHaveBeenCalledWith('user-1', 11)
     expect(mocks.deductByTokens).toHaveBeenCalledExactlyOnceWith('user-1', 'preview', 'gemini-nano-banana-3', 10, 20, undefined, undefined, undefined, 0.04)
+  })
+
+  it('returns a lightweight preview and uploads the exact original image bytes', async () => {
+    const width = 128
+    const height = 64
+    const pixels = Buffer.alloc(width * height * 4)
+    for (let i = 0; i < pixels.length; i += 4) {
+      const tint = (i * 16807 + (i >>> 3)) % 50
+      pixels.set([80 + tint, 120 + tint, 160 + tint, 127], i)
+    }
+    const original = await sharp(pixels, { raw: { width, height, channels: 4 } }).png({ compressionLevel: 0 }).toBuffer()
+    const image = 'data:image/png;base64,' + original.toString('base64')
+    mocks.generateImage.mockResolvedValue({ image, model: 'qwen-spicy' })
+
+    let finishUpload!: (url: string) => void
+    mocks.uploadImage.mockImplementationOnce(() => new Promise<string>(resolve => { finishUpload = resolve }))
+
+    const response = await POST(request({ projectId, category: 'enhance' }))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('application/x-ndjson')
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+    const first = JSON.parse((await reader.read()).value!)
+    expect(first.image).toBeUndefined()
+    expect(first.displayImage).toMatch(/^data:image\/webp;base64,/)
+    expect(JSON.stringify(first).length).toBeLessThan(image.length / 4)
+    const display = sharp(Buffer.from(first.displayImage.split(',')[1], 'base64'))
+    expect(mocks.uploadImage).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'user-1', projectId, expect.stringMatching(/^tip-/), image)
+    finishUpload(originalUrl)
+    expect(JSON.parse((await reader.read()).value!).image).toBe(originalUrl)
+    expect((await reader.read()).done).toBe(true)
+    expect(await display.metadata()).toMatchObject({ width, height, hasAlpha: true })
+    expect((await display.extractChannel('alpha').raw().toBuffer()).every(alpha => alpha === 127)).toBe(true)
+  })
+
+  it('returns the inline original if storage is unavailable without repeating generation or billing', async () => {
+    const image = 'data:image/png;base64,YQ=='
+    mocks.generateImage.mockResolvedValue({ image, model: 'qwen-spicy' })
+    mocks.uploadImage.mockResolvedValue(null)
+
+    const response = await POST(request({ projectId, category: 'enhance' }))
+    expect(response.status).toBe(200)
+    const result = JSON.parse((await response.text()).trim())
+    expect(result.image).toBe(image)
+    expect(result.displayImage).toBeUndefined()
+    expect(mocks.generateImage).toHaveBeenCalledOnce()
+    expect(mocks.deductCredits).toHaveBeenCalledOnce()
+  })
+
+  it('rejects an unowned project before invoking the model', async () => {
+    mocks.findProject.mockResolvedValue({ data: null, error: null })
+    const response = await POST(request({ projectId, category: 'enhance' }))
+    expect(response.status).toBe(404)
+    expect(mocks.generateImage).not.toHaveBeenCalled()
+    expect(mocks.uploadImage).not.toHaveBeenCalled()
   })
 
   it('returns the uncertain Banana 3 task ID without switching providers', async () => {

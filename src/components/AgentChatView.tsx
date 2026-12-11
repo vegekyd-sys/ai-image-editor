@@ -577,6 +577,7 @@ interface AgentChatViewProps {
   currentImage?: string;
   onSendMessage: (text: string, attachedImages?: string[], attachedVideos?: { url: string; duration: number; width: number; height: number; poster: string }[]) => void;
   onAbort?: () => void;
+  waitingForDraftOriginal?: boolean;
   selectedElement?: { label: string };
   onClearSelectedElement?: () => void;
   onBack: () => void;
@@ -639,6 +640,7 @@ export default function AgentChatView({
   currentImage,
   onSendMessage,
   onAbort,
+  waitingForDraftOriginal = false,
   selectedElement,
   onClearSelectedElement,
   onBack,
@@ -1155,6 +1157,7 @@ export default function AgentChatView({
   }, [input]);
 
   const handleSubmit = useCallback(() => {
+    if (waitingForDraftOriginal) return;
     const text = input.trim();
     const hasContent = text || attachments.some(a => a.status === 'ready');
     const hasProcessing = attachments.some(a => a.status === 'processing');
@@ -1183,7 +1186,7 @@ export default function AgentChatView({
     attachmentFilesRef.current.clear();
     setAttachmentHint(false);
     if (selectedSkill) onSkillChange?.(null);
-  }, [input, attachments, isAgentActive, onSendMessage, selectedSkill, onSkillChange, retakeContext, onClearRetake, t]);
+  }, [input, attachments, isAgentActive, onSendMessage, waitingForDraftOriginal, selectedSkill, onSkillChange, retakeContext, onClearRetake, t]);
 
   const handleAnimationEnd = useCallback(() => {
     if (isExiting) onBack();
@@ -2028,8 +2031,8 @@ export default function AgentChatView({
                 data-testid="chat-send"
                 aria-label="Send message"
                 onClick={handleSubmit}
-                disabled={processingCount > 0 ? false : (!input.trim() && attachments.length === 0)}
-                aria-disabled={processingCount > 0 || undefined}
+                disabled={waitingForDraftOriginal || (processingCount === 0 && !input.trim() && attachments.length === 0)}
+                aria-disabled={waitingForDraftOriginal || processingCount > 0 || undefined}
                 className="mkr-liquid-icon-button w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-full transition-all active:scale-90"
                 style={{
                   background: (input.trim() || (attachments.length > 0 && allReady)) ? 'linear-gradient(145deg, rgba(192,38,211,0.92), rgba(145,18,178,0.74))' : 'linear-gradient(145deg, rgba(255,255,255,0.08), rgba(10,10,14,0.34))',

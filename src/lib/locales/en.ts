@@ -70,7 +70,6 @@ const en = {
   "image.generatedImages": "Generated images",
   "image.generatedImage": "Generated image",
   "chat.imagePrompt": "Prompt",
-  "chat.promptNotRecorded": "No prompt recorded for this image",
   "image.candidate": "Candidate",
   "image.chooseCandidate": "Choose an image to view, save or edit on the canvas.",
   "model.midjourney.name": "Midjourney V8.2",

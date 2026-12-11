@@ -29,9 +29,15 @@ interface LoadedProject {
 
 const MAX_UPLOAD_ATTEMPTS = 3
 
+function persistedTip({ previewStatus, previewDisplayImage, ...tip }: Tip) {
+  return tip
+}
+
 export function useProject(projectId: string, userId: string) {
   const supabaseRef = useRef<SupabaseClient | null>(null)
-  const uploadAttemptsRef = useRef<Map<string, number>>(new Map())
+  const storedTipUploads = useRef(new Map<string, string | null>())
+  const pendingTipSaves = useRef(new Map<string, Tip[]>())
+  const activeTipSaves = useRef(new Set<string>())
 
   function getSupabase() {
     if (!supabaseRef.current) {
@@ -299,7 +305,7 @@ export function useProject(projectId: string, userId: string) {
           id: snapshot.id,
           project_id: projectId,
           image_url: imageUrl || '',
-          tips: snapshot.tips,
+          tips: snapshot.tips.map(persistedTip),
           message_id: messageId,
           sort_order: sortOrder,
           ...(snapshot.description ? { description: snapshot.description } : {}),
@@ -377,57 +383,54 @@ export function useProject(projectId: string, userId: string) {
   }, [projectId])
 
   const updateTips = useCallback((snapshotId: string, tips: Tip[]) => {
-    Promise.resolve().then(async () => {
+    pendingTipSaves.current.set(snapshotId, tips)
+    if (activeTipSaves.current.has(snapshotId)) return
+    activeTipSaves.current.add(snapshotId)
+
+    void Promise.resolve().then(async () => {
       try {
-        const supabase = getSupabase()
+        // Serialize writes for each snapshot so an earlier text-only update
+        // cannot overwrite the newer preview URLs.
+        let pending = pendingTipSaves.current.get(snapshotId)
+        while (pending) {
+          pendingTipSaves.current.delete(snapshotId)
+          try {
+            const supabase = getSupabase()
+            const tipsForDb = await Promise.all(pending.map(async (tip) => {
+              const { previewImage, ...metadata } = persistedTip(tip)
+              if (!previewImage?.startsWith('data:')) return { ...metadata, previewImage }
 
-        // Upload base64 preview images to Storage, replace with URLs
+              // Older responses and storage failures can still return inline originals.
+              const hash = Array.from(tip.editPrompt)
+                .reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0)
+                .toString(36).replace('-', 'n')
+              const filename = `preview-${snapshotId}-${hash}.jpg`
+              const stored = storedTipUploads.current.get(filename)
+              if (stored !== undefined) return stored ? { ...metadata, previewImage: stored } : metadata
 
-        const tipsForDb = await Promise.all(tips.map(async ({ previewStatus, ...rest }) => {
+              for (let attempt = 0; attempt < MAX_UPLOAD_ATTEMPTS; attempt++) {
+                if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 500 * attempt))
+                const imageUrl = await uploadImage(supabase, userId, projectId, filename, previewImage)
+                if (imageUrl) {
+                  storedTipUploads.current.set(filename, imageUrl)
+                  return { ...metadata, previewImage: imageUrl }
+                }
+              }
+              storedTipUploads.current.set(filename, null)
+              return metadata
+            }))
 
-          // Already a Storage URL — keep it
-          if (rest.previewImage && rest.previewImage.startsWith('http')) {
-            return rest
+            const { error } = await supabase.from('snapshots')
+              .update({ tips: tipsForDb })
+              .eq('id', snapshotId)
+            if (error) console.warn('updateTips error:', error)
+          } catch (err) {
+            console.warn('updateTips error:', err)
           }
-
-          // Base64 preview — upload to Storage
-          if (rest.previewImage && rest.previewImage.startsWith('data:')) {
-            const hash = Array.from(rest.editPrompt)
-              .reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0)
-              .toString(36).replace('-', 'n')
-            const filename = `preview-${snapshotId}-${hash}.jpg`
-
-            // Skip if already failed too many times
-            const attempts = uploadAttemptsRef.current.get(filename) ?? 0
-            if (attempts >= MAX_UPLOAD_ATTEMPTS) {
-
-              const { previewImage, ...noPreview } = rest
-              return noPreview
-            }
-
-            uploadAttemptsRef.current.set(filename, attempts + 1)
-            const imageUrl = await uploadImage(supabase, userId, projectId, filename, rest.previewImage)
-            if (imageUrl) {
-              uploadAttemptsRef.current.delete(filename) // reset on success
-              return { ...rest, previewImage: imageUrl }
-            }
-            // Upload failed — strip base64 (too large for jsonb)
-
-            const { previewImage: _stripped, ...noPreview } = rest
-            return noPreview
-          }
-
-          // No preview — save metadata only
-          return rest
-        }))
-
-        const { error } = await supabase
-          .from('snapshots')
-          .update({ tips: tipsForDb })
-          .eq('id', snapshotId)
-        if (error) console.warn('updateTips error:', error)
-      } catch (err) {
-        console.warn('updateTips error:', err)
+          pending = pendingTipSaves.current.get(snapshotId)
+        }
+      } finally {
+        activeTipSaves.current.delete(snapshotId)
       }
     })
   }, [projectId, userId])

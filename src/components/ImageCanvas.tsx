@@ -222,10 +222,9 @@ export default function ImageCanvas({
 
   const baseImage = timeline[currentIndex];
   // When viewing __VIDEO__ sentinel with no videoUrl, fallback to last real snapshot
-  const fallbackImage = baseImage === VIDEO_SENTINEL && !videoUrl
+  const displayImage = baseImage === VIDEO_SENTINEL && !videoUrl
     ? timeline.slice(0, -1).filter(t => t !== VIDEO_SENTINEL).pop() ?? baseImage
     : baseImage;
-  const displayImage = isComparing && previousImage ? previousImage : fallbackImage;
 
   // Double tap
   const lastTapTime = useRef(0);
@@ -233,6 +232,14 @@ export default function ImageCanvas({
   // Annotation: image rect for overlay positioning
   const imgElRef = useRef<HTMLImageElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const beforeImageRef = useRef<HTMLImageElement | null>(null);
+  const [beforeFrame, setBeforeFrame] = useState<{
+    source: string;
+    transparency: ImageTransparency;
+    rect: ReturnType<typeof containRect>;
+    longContent: boolean;
+  } | null>(null);
+  const showingBefore = isComparing && beforeFrame !== null && beforeFrame.source === previousImage;
   const [imageRect, setImageRect] = useState({ l: 0, t: 0, w: 0, h: 0 });
   const [naturalDims, setNaturalDims] = useState({ w: 0, h: 0 });
 
@@ -344,13 +351,47 @@ export default function ImageCanvas({
     finalizeLoadedImage(event.currentTarget);
   }, [finalizeLoadedImage]);
 
+  const measureBeforeImage = useCallback((image: HTMLImageElement) => {
+    const container = containerRef.current;
+    if (!container || !image.naturalWidth) return;
+    const ratio = image.naturalWidth / image.naturalHeight;
+    const longContent = 1 / ratio > 2;
+    const width = container.clientWidth;
+    const rect = longContent
+      ? { l: 0, t: 0, w: width, h: width / ratio }
+      : containRect(width, container.clientHeight, ratio);
+    return { rect, longContent };
+  }, []);
+
+  // Decode the DOM node that will be shown. Keep After painted while it loads.
+  const handleBeforeImageRef = useCallback((image: HTMLImageElement | null) => {
+    beforeImageRef.current = image;
+    if (!image || !previousImage) return;
+    void image.decode().then(() => {
+      if (image !== beforeImageRef.current) return;
+      const geometry = measureBeforeImage(image);
+      if (!geometry) return;
+      setBeforeFrame({
+        source: previousImage,
+        transparency: detectImageTransparency(image, previousImage),
+        ...geometry,
+      });
+    }).catch(() => {});
+  }, [measureBeforeImage, previousImage]);
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const ro = new ResizeObserver(updateImageRect);
+    const ro = new ResizeObserver(() => {
+      updateImageRect();
+      const image = beforeImageRef.current;
+      if (!image) return;
+      const geometry = measureBeforeImage(image);
+      if (geometry) setBeforeFrame(frame => frame ? { ...frame, ...geometry } : frame);
+    });
     ro.observe(container);
     return () => ro.disconnect();
-  }, [updateImageRect]);
+  }, [measureBeforeImage, updateImageRect]);
 
   const editableGestureClaimed = useRef(false);
   const touchAxis = useRef<'x' | 'y' | null>(null);
@@ -409,6 +450,7 @@ export default function ImageCanvas({
       longPressTimer.current = setTimeout(() => {
         setIsComparing(true);
         swiping.current = false;
+        isPanning.current = false;
       }, 200);
     }
   }, [timeline.length, scale, previousImage, clearLongPress, isVideoEntry, annotationMode, currentIndex, currentDesign, selectedEditableId, claimEditableGesture]);
@@ -1332,6 +1374,14 @@ export default function ImageCanvas({
     return `@${editNum}`;
   };
 
+  const zoomStyle = !isVideoEntry && scale > 1 ? {
+    transform: `scale(${scale}) translate(${translate.x}px, ${translate.y}px)`,
+    transformOrigin: 'center center',
+  } : undefined;
+  const beforeScrollTop = showingBefore && beforeFrame.longContent
+    ? (longScrollRef.current?.scrollTop ?? 0)
+    : 0;
+
   return (
     <div
       ref={containerRef}
@@ -1346,6 +1396,12 @@ export default function ImageCanvas({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={() => {
+        clearLongPress();
+        swiping.current = false;
+        isPanning.current = false;
+        setIsComparing(false);
+      }}
       onMouseDown={handleMouseDown}
       onMouseUp={handleMouseUp}
       onMouseMove={handleMouseMove}
@@ -1361,8 +1417,8 @@ export default function ImageCanvas({
         </div>
       )}
 
-      {!rendererFailed && !usesNativeVideo && !showsVideoStatus && displayImage && displayImage !== VIDEO_SENTINEL && !isComparing && (
-        <CanvasPreviewBridge source={displayImage} contentReady={layerEntry && currentDesign && !rendererFailed ? layerPhase === 'revealing' || layersEditable : canvasReady} revealLayers={layerEntry && (layerPhase === 'revealing' || layerPhase === 'ready')} navigating={animDir !== null} longContent={isLongContent} preserveLiveContent={Boolean(currentDesign) && lastReadyWasDesign.current} />
+      {!rendererFailed && !usesNativeVideo && !showsVideoStatus && displayImage && displayImage !== VIDEO_SENTINEL && (
+        <CanvasPreviewBridge source={displayImage} suspended={showingBefore} contentReady={layerEntry && currentDesign && !rendererFailed ? layerPhase === 'revealing' || layersEditable : canvasReady} revealLayers={layerEntry && (layerPhase === 'revealing' || layerPhase === 'ready')} navigating={animDir !== null} longContent={isLongContent} preserveLiveContent={Boolean(currentDesign) && lastReadyWasDesign.current} />
       )}
 
       {layerEntry && layerPhase === 'loading' && !layerLoadFailed && !rendererFailed && <LayerLoadingHint />}
@@ -1374,10 +1430,7 @@ export default function ImageCanvas({
       {/* Zoom wrapper */}
       <div
         className="w-full h-full"
-        style={!isVideoEntry && scale > 1 ? {
-          transform: `scale(${scale}) translate(${translate.x}px, ${translate.y}px)`,
-          transformOrigin: 'center center',
-        } : undefined}
+        style={{ ...zoomStyle, visibility: showingBefore ? 'hidden' : undefined }}
       >
         {/* Grey placeholder while loading (skip for drafts — they show a low-res thumbnail instead) */}
         {!isVideoEntry && !currentDesign && !!displayImage && !imageLoaded && !isDraftLoading && (
@@ -1661,7 +1714,7 @@ export default function ImageCanvas({
             </div>
             {videoProcessing && <style>{`@keyframes renderSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>}
           </div>
-        ) : currentDesign && !isComparing ? (
+        ) : currentDesign ? (
           /* Animated design (or draft preview) — Remotion Player with custom controls (same as video) */
           (() => {
             const isLongDesign = currentDesign.height / currentDesign.width > 2;
@@ -1886,8 +1939,32 @@ export default function ImageCanvas({
         )}
       </div>
 
-      {/* Before badge (long press compare) — not for video */}
-      {isComparing && !isVideoEntry && (
+      {previousImage && !isVideoEntry && !currentDesign?.animation && (canvasReady || isComparing) && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 overflow-hidden pointer-events-none"
+          style={{ ...zoomStyle, visibility: showingBefore ? 'visible' : 'hidden' }}
+        >
+          {showingBefore && beforeFrame.transparency === 'transparent' && (
+            <TransparencyBackdrop rect={{ ...beforeFrame.rect, t: beforeFrame.rect.t - beforeScrollTop }} compact={!isDesktop} />
+          )}
+          <img
+            key={previousImage}
+            ref={handleBeforeImageRef}
+            crossOrigin={getTransparencyCrossOrigin(previousImage)}
+            src={previousImage}
+            alt=""
+            draggable={false}
+            decoding="async"
+            fetchPriority="low"
+            className={beforeFrame?.longContent ? 'absolute left-0 w-full h-auto' : 'absolute inset-0 w-full h-full object-contain'}
+            style={beforeFrame?.longContent ? { top: -beforeScrollTop } : undefined}
+          />
+        </div>
+      )}
+
+      {/* Before badge (long press compare) */}
+      {showingBefore && (
         <div className="absolute top-16 left-1/2 -translate-x-1/2 z-10">
           <span className="text-white text-xs font-medium bg-blue-600/80 backdrop-blur-sm rounded-full px-3 py-1.5">
             Before

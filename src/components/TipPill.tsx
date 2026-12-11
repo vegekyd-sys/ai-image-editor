@@ -135,7 +135,7 @@ export function TipPill({ card, isDesktop, isEditing, selected, onChoose, onComm
       <div className="shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none"
         style={{ width: onCommit ? size.actionWidth : 0 }}>
         {onCommit && (
-          <button type="button" onClick={onCommit} disabled={isEditing}
+          <button type="button" onClick={onCommit} disabled={isEditing || !tip.previewImage} aria-busy={!tip.previewImage || undefined}
             className={`mkr-liquid-pill mkr-liquid-side-action ${size.thumbnail} flex h-full cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-r-2xl border border-l-0 border-fuchsia-500 text-fuchsia-200 active:scale-95 disabled:opacity-50`}
             style={{ background: 'linear-gradient(135deg, rgba(217,70,239,0.18), rgba(192,38,211,0.32))' }}>
             <ArrowRight size={18} aria-hidden="true" />
