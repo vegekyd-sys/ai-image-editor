@@ -158,7 +158,9 @@ export async function assertWorkspaceAudioAvailable(
     if (!isProjectAudio(url)) continue
     const path = new URL(url).pathname
     const prefix = prefixes.find(prefix => path.startsWith(prefix))
-    if (prefix && /^[\w-][\w.-]*$/.test(path.slice(prefix.length))) checks.set(url, label)
+    if (!prefix) continue
+    const segments = path.slice(prefix.length).split('/')
+    if (segments.every(segment => /^[\w-][\w.-]*$/.test(segment))) checks.set(url, label)
   }
 
   // All reads share a deadline, including those waiting for a free slot.
