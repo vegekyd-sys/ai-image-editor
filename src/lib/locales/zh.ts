@@ -69,7 +69,6 @@ const zh = {
   "image.generatedImages": "生成图片",
   "image.generatedImage": "生成图片",
   "chat.imagePrompt": "Prompt",
-  "chat.promptNotRecorded": "此图片未记录 Prompt",
   "image.candidate": "候选图",
   "image.chooseCandidate": "选择一张，在画布中查看、保存或继续编辑。",
   "model.midjourney.name": "Midjourney V8.2",
