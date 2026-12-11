@@ -2,6 +2,7 @@ import { type DesignPayload, type Snapshot } from '@/types';
 import { getOptimizedUrl, getThumbnailUrl } from '@/lib/supabase/storage';
 import { snapFromTimeline } from './timeline-utils';
 import { isFixedCanvasDesign } from './design-layer-state';
+import { getDecodedImageSize } from '@/lib/image/presentation';
 
 export function shouldAutoFetchSnapshotTips(snapshot: Snapshot | undefined, readOnly = false): boolean {
   return !!snapshot && !readOnly && snapshot.tips.length === 0 && snapshot.type !== 'video'
@@ -42,6 +43,16 @@ export function getSnapshotTimelineImage(
   // Current snapshot and neighbors: high-quality WebP. Distant snapshots: thumbnail.
   if (Math.abs(snapshotIndex - viewIndex) <= 1) return getOptimizedUrl(url);
   return getThumbnailUrl(url, 800, 75);
+}
+
+export function getChatImagePreview(snapshot: Snapshot | undefined, source: string, isPanel?: boolean): string {
+  if (snapshot?.design || snapshot?.designPath) return getSnapshotTimelineImage(snapshot, 0, 0);
+  if (snapshot?.previewDisplayImage) return snapshot.previewDisplayImage;
+  const image = snapshot?.image || source;
+  if (!image.startsWith('http')) return image;
+  const canvasSource = getOptimizedUrl(image);
+  if (getDecodedImageSize(canvasSource)) return canvasSource;
+  return getThumbnailUrl(source || image, isPanel ? 680 : 1024, 75, 2000, 'contain');
 }
 
 export function buildImageTimeline({

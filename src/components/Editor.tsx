@@ -231,6 +231,7 @@ export default function Editor({
     prepare: prepareTipsSnapshot } = useTipsPreparation(Boolean(pendingImages?.length));
   const autoFetchTriggered = useRef<Set<string>>(new Set());
   const [viewIndex, setViewIndex] = useState(0);
+  const [chatImagePreview, setChatImagePreview] = useState<{ snapshotId: string; image: string; source: string }>();
   const [viewMode, setViewMode] = useState<'gui' | 'cui'>(() => getInitialEditorViewMode({
     isDesktop,
     hasGuiContent: (initialSnapshots?.length ?? 0) > 0
@@ -686,6 +687,10 @@ const isTipsFetchingRef = useRef(isTipsFetching);
   const currentSnap = snapshots[currentSnapIndex];
   useEffect(() => { setVideoSeekRequest(undefined); }, [selectedVideoId, currentSnapIndex]);
   const isAtDraftSlot = isDraft && viewIndex === draftParentIndex! + 1;
+  const selectedChatImage = chatImagePreview?.snapshotId === currentSnap?.id && chatImagePreview?.image === currentSnap?.image
+    ? chatImagePreview?.source : undefined;
+  const canvasFallback = isAtDraftSlot || currentSnap?.design || currentSnap?.designPath
+    ? undefined : selectedChatImage || currentSnap?.previewDisplayImage;
 
   // ── Content type resolution via renderer registry ──
   const rendererContext: RendererContext = useMemo(() => ({
@@ -2251,6 +2256,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
     const newSnapshot: Snapshot = {
       id: snapId,
       image: tip.previewImage,
+      previewDisplayImage: tip.previewDisplayImage,
       tips: [],
       messageId: assistantMsg.id,
       description: tipDesc,
@@ -3240,12 +3246,14 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
   }, [projectId, snapshots, saveRequest, returningToSave, downloadParams]);
 
   // CUI: tap inline image → find snapshot → switch to GUI at that index
-  const handleImageTap = useCallback((messageId: string, imgRect?: DOMRect, imgSrc?: string, snapshotId?: string) => {
+  const handleImageTap = useCallback((messageId: string, imgRect?: DOMRect, imgSrc?: string, snapshotId?: string, displayedSource?: string) => {
     const snapIdx = snapshots.findIndex(s => snapshotId ? s.id === snapshotId : s.messageId === messageId);
     if (snapIdx < 0) return;
     const snap = snapshots[snapIdx];
     const source = imgSrc || snap?.image || snap?.imageUrl || '';
-    const src = getSceneImagePreviewUrl(source, 'canvas') ?? source;
+    const display = snap.design || snap.designPath || snap.type === 'video' ? undefined : displayedSource;
+    setChatImagePreview(display ? { snapshotId: snap.id, image: snap.image, source: display } : undefined);
+    const src = display || getSceneImagePreviewUrl(source, 'canvas') || source;
     setViewIndex(timelineFromSnap(snapIdx, draftParentIndex));
 
     if (isDesktop) {
@@ -3928,6 +3936,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                 key={getEditorCanvasKey({ viewIndex, image: timeline[viewIndex], videoId: isViewingVideoV2 ? currentSnap?.id : isViewingVideo ? currentVideo?.id || 'legacy-video' : undefined, videoUrl: currentVideo?.videoUrl, snapshotVideoUrl: currentSnap?.videoMeta?.videoUrl, annotationMode })}
                 timeline={timeline}
                 currentIndex={viewIndex}
+                fallbackImage={canvasFallback}
                 onIndexChange={handleIndexChange}
                 referenceCount={referenceCount}
                 animatedDesigns={designsMap}

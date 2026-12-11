@@ -63,6 +63,7 @@ interface ImageCanvasProps {
   onSvgLayerCanvas?: (source: { snapshotId: string; container: HTMLDivElement } | null) => void;
   timeline: string[];
   currentIndex: number;
+  fallbackImage?: string;
   onIndexChange: (index: number) => void;
   isEditing: boolean;
   isDraft?: boolean;
@@ -146,7 +147,7 @@ interface ImageCanvasProps {
 export default function ImageCanvas({
   projectId,
   designSnapshotId, layerEntry = false, designLoadFailed = false, onLayerReady, onSvgLayerCanvas,
-  timeline, currentIndex, onIndexChange, isEditing,
+  timeline, currentIndex, fallbackImage, onIndexChange, isEditing,
   isDraft, isDraftLoading, draftTimelineIndex, onDismissDraft, previousImage, onAnimate,
   isVideoEntry, videoUrl, videoProcessing, videoFailed, videoTaskId, videoModel, videoPosterImage, isDesktop,
   annotationMode, annotationTool, annotationEntries, onAddAnnotationEntry,
@@ -1418,7 +1419,7 @@ export default function ImageCanvas({
       )}
 
       {!rendererFailed && !usesNativeVideo && !showsVideoStatus && displayImage && displayImage !== VIDEO_SENTINEL && (
-        <CanvasPreviewBridge source={displayImage} suspended={showingBefore} contentReady={layerEntry && currentDesign && !rendererFailed ? layerPhase === 'revealing' || layersEditable : canvasReady} revealLayers={layerEntry && (layerPhase === 'revealing' || layerPhase === 'ready')} navigating={animDir !== null} longContent={isLongContent} preserveLiveContent={Boolean(currentDesign) && lastReadyWasDesign.current} />
+        <CanvasPreviewBridge source={displayImage} fallbackSource={fallbackImage} suspended={showingBefore} contentReady={layerEntry && currentDesign && !rendererFailed ? layerPhase === 'revealing' || layersEditable : canvasReady} revealLayers={layerEntry && (layerPhase === 'revealing' || layerPhase === 'ready')} navigating={animDir !== null} longContent={isLongContent} preserveLiveContent={Boolean(currentDesign) && lastReadyWasDesign.current} />
       )}
 
       {layerEntry && layerPhase === 'loading' && !layerLoadFailed && !rendererFailed && <LayerLoadingHint />}

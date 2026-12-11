@@ -66,6 +66,19 @@ describe('model-independent generated image gallery', () => {
     fireEvent.click(within(recorded).getByRole('button', { name: /发给 GPT/ }));
     expect(within(recorded).getByText('actual prompt')).toBeTruthy();
   });
+
+  it('reuses the ready Tips frame for display and passes its URL when selected', () => {
+    const committed = { ...snapshot('committed'), previewDisplayImage: '/fast-preview.webp' };
+    const onSelect = vi.fn();
+    render(<GeneratedImageGallery cards={getGeneratedImageCards(message, [committed])} onSelect={onSelect} />);
+    const image = screen.getByRole('img') as HTMLImageElement;
+    expect(image.getAttribute('src')).toBe('/fast-preview.webp');
+    Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: 640 } });
+    fireEvent.click(screen.getByRole('button', { name: '生成图片 1' }));
+    expect(onSelect).toHaveBeenCalledWith(committed, expect.any(Object), image.src);
+    fireEvent.error(image);
+    expect(image.getAttribute('src')).toBe('/committed.png');
+  });
   it('enables the accepted vertical presentation by default and supports classic comparison', () => {
     expect(isImageGalleryEnabled()).toBe(true);
     expect(isImageGalleryEnabled(null)).toBe(true);

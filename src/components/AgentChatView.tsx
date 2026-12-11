@@ -1,5 +1,5 @@
 'use client';
-import DecodedImage from '@/components/DecodedImage';
+import DecodedImage, { getLoadedImageSource } from '@/components/DecodedImage';
 
 import { DropOverlay, dropProximityStyle, dropState } from '@/components/DropAffordance';
 import { useDragProximity } from '@/hooks/useDragProximity';
@@ -14,7 +14,7 @@ import { getDefaultVideoModelId } from '@/lib/video-model-capabilities';
 import { getThumbnailUrl } from '@/lib/supabase/storage';
 import { Snapshot } from '@/types';
 import { downloadBlob, fetchMediaBlob, isMobileMediaBrowser, managedDownloadUrl, startFileDownload, transferProgressLabel } from '@/lib/editor/media-transfer';
-import { getSnapshotTimelineImage } from '@/lib/editor/timeline-derivations';
+import { getChatImagePreview } from '@/lib/editor/timeline-derivations';
 import ImageRefChip from '@/components/ImageRefChip';
 import FileRefChip from '@/components/FileRefChip';
 import FileViewer from '@/components/FileViewer';
@@ -582,7 +582,7 @@ interface AgentChatViewProps {
   onClearSelectedElement?: () => void;
   onBack: () => void;
   onPipTap: (rect: DOMRect) => void;
-  onImageTap: (messageId: string, rect?: DOMRect, imgSrc?: string, snapshotId?: string) => void;
+  onImageTap: (messageId: string, rect?: DOMRect, imgSrc?: string, snapshotId?: string, displayedSource?: string) => void;
   focusOnOpen?: boolean;
   hidePip?: boolean;
   onInputBarHeight?: (h: number) => void;
@@ -1240,7 +1240,7 @@ export default function AgentChatView({
     const msg = messages.find(m => m.id === messageId);
     const imgRect = imgEl?.getBoundingClientRect() || triggerEl?.getBoundingClientRect();
     const imgSrc = msg?.image || imgEl?.src || '';
-    onImageTap(messageId, imgRect, imgSrc);
+    onImageTap(messageId, imgRect, imgSrc, undefined, triggerEl ? getLoadedImageSource(triggerEl) : undefined);
   }, [messages, onImageTap]);
 
   const handlePreviewSnapshot = useCallback((index: number, triggerEl?: HTMLElement | null) => {
@@ -1616,17 +1616,19 @@ export default function AgentChatView({
                     {(msg.image || (imageGalleryEnabled && getGeneratedImageCards(msg, snapshots).length > 0)) && (() => {
                       const cards = getGeneratedImageCards(msg, snapshots);
                       if (imageGalleryEnabled && cards.length) return <GeneratedImageGallery cards={cards} currentSnapshotIndex={currentSnapshotIndex} isPanel={isPanel}
-                        onSelect={(snapshot, rect) => onImageTap(msg.id, rect, snapshot.imageUrl || snapshot.image, snapshot.id)} />;
-                      const classicImage = cards.at(-1)?.snapshot.imageUrl || cards.at(-1)?.snapshot.image || msg.image || '';
+                        onSelect={(snapshot, rect, displayedSource) => onImageTap(msg.id, rect, snapshot.imageUrl || snapshot.image, snapshot.id, displayedSource)} />;
+                      const classicSnapshot = cards.at(-1)?.snapshot;
+                      const classicImage = classicSnapshot?.imageUrl || classicSnapshot?.image || msg.image || '';
                       const snapIdx = cards.length ? cards[cards.length - 1].index + 1 : getSnapshotIndex(msg.id);
                       return (
                         <button
-                          onClick={(e) => cards.length ? onImageTap(msg.id, e.currentTarget.getBoundingClientRect(), classicImage, cards[cards.length - 1].snapshot.id) : handleGeneratedImageClick(msg.id, e)}
+                          onClick={(e) => classicSnapshot ? onImageTap(msg.id, e.currentTarget.getBoundingClientRect(), classicImage, classicSnapshot.id, getLoadedImageSource(e.currentTarget)) : handleGeneratedImageClick(msg.id, e)}
                           className="block w-full mt-3 active:opacity-75 transition-opacity relative"
                         >
                           { }
                           <DecodedImage
-                            src={cards.at(-1)?.snapshot.design || cards.at(-1)?.snapshot.designPath ? getSnapshotTimelineImage(cards.at(-1)!.snapshot, cards.at(-1)!.index, cards.at(-1)!.index) : classicImage.startsWith('http') ? getThumbnailUrl(classicImage, isPanel ? 680 : 1024, 75, 2000, 'contain') : classicImage}
+                            src={getChatImagePreview(classicSnapshot, classicImage, isPanel)}
+                            fallbackSrc={classicImage}
                             alt="Generated"
                             className="rounded-2xl"
                             style={{ border: '1px solid rgba(255,255,255,0.08)', maxWidth: 308 }}
