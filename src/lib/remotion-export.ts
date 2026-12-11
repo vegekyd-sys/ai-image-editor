@@ -511,9 +511,6 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
   if (!fingerprintSource) throw new Error('Could not load Remotion composition for export')
   const fingerprint = fingerprintDesign(fingerprintSource, outputType, renderProfile)
 
-  const imageBindingError = missingCompositionImageProps(fingerprintSource.code, fingerprintSource.props)
-  if (imageBindingError) throw new MissingCompositionImagePropsError(imageBindingError)
-
   const { data: reusableRows, error: reusableError } = await admin
     .from('remotion_export_jobs')
     .select('*')
@@ -528,6 +525,11 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
   const reusable = (reusableRows || []).find((row) => row.status === 'completed')
     || (reusableRows || []).find((row) => row.status === 'rendering')
     || (reusableRows || [])[0]
+  // A still samples one frame, and an existing completed job needs no render.
+  if (outputType === 'video' && reusable?.status !== 'completed') {
+    const imageBindingError = missingCompositionImageProps(fingerprintSource.code, fingerprintSource.props)
+    if (imageBindingError) throw new MissingCompositionImagePropsError(imageBindingError)
+  }
   if (reusable) {
     let job = await addPublishSnapshotId(reusable as RemotionExportJob, input.publishSnapshotId)
     job = await attachStudioRunId(job, input.studioRunId)
@@ -848,8 +850,10 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
   try {
     const loadStart = Date.now()
     const { design, designPath } = await loadJobDesign(job, admin)
-    const imageBindingError = missingCompositionImageProps(design.code, design.props)
-    if (imageBindingError) throw new MissingCompositionImagePropsError(imageBindingError)
+    if (job.output_type === 'video') {
+      const imageBindingError = missingCompositionImageProps(design.code, design.props)
+      if (imageBindingError) throw new MissingCompositionImagePropsError(imageBindingError)
+    }
     const resolvedDesign = await normalizeDesignForServer(design, job.project_id, job.user_id, admin)
     stageTimings.resolveDesignMs = Date.now() - loadStart
     // Jobs queued before the source-resolution default may have no profile metadata.

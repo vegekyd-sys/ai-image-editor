@@ -10,6 +10,7 @@ import { imageProps, legacyImageDesign } from './fixtures/remotionRequiredImageP
 const mocks = vi.hoisted(() => ({
   files: new Map<string, string>(),
   from: vi.fn(),
+  reusable: vi.fn(),
   insert: vi.fn(),
   upsert: vi.fn(),
   update: vi.fn(),
@@ -54,6 +55,7 @@ describe('Remotion image binding admission', () => {
     mocks.files.set(designPath, JSON.stringify(legacyImageDesign));
     mocks.auth.mockResolvedValue({ auth: { userId: 'owner' } });
     mocks.rpc.mockResolvedValue({ data: 0 });
+    mocks.reusable.mockResolvedValue({ data: [] });
     mocks.upsert.mockResolvedValue({ error: null });
     mocks.insert.mockImplementation((row: Record<string, unknown>) => ({
       select: () => ({ single: async () => ({ data: { ...row, id: 'job', status: 'rendering' } }) }),
@@ -63,7 +65,7 @@ describe('Remotion image binding admission', () => {
         select: () => query, eq: () => query, order: () => query,
         filter: () => query, in: () => query,
         update: (value: unknown) => { mocks.update(value); return query; },
-        limit: async () => ({ data: [] }),
+        limit: mocks.reusable,
         maybeSingle: async () => ({
           data: table === 'projects' ? { id: 'project', user_id: 'owner' } : { design_path: designPath },
         }),
@@ -127,7 +129,7 @@ describe('Remotion image binding admission', () => {
 
   it('rejects a job queued by an older app before resolving or preparing media', async () => {
     mocks.rpc.mockReturnValue({ maybeSingle: async () => ({
-      data: { id: 'legacy-job', project_id: 'project', user_id: 'owner', design_path: designPath },
+      data: { id: 'legacy-job', project_id: 'project', user_id: 'owner', design_path: designPath, output_type: 'video' },
     }) });
     await expect(runNextRemotionExportJob()).rejects.toThrow('"cover", "schema"');
     expect(mocks.resolveVideoUrls).not.toHaveBeenCalled();
@@ -143,5 +145,23 @@ describe('Remotion image binding admission', () => {
     mocks.files.set(designPath, JSON.stringify({ ...legacyImageDesign, code }));
     expect((await exportDesign(request({ designPath }))).status).toBe(200);
     expect(mocks.insert).toHaveBeenCalledOnce();
+  });
+
+  it('admits a still export when the requested frame has a valid image and a later frame does not', async () => {
+    mocks.files.set(designPath, JSON.stringify({ ...legacyImageDesign, props: { cover: imageProps.cover } }));
+    expect((await exportDesign(request({ designPath, outputType: 'image' }))).status).toBe(200);
+    expect(mocks.insert).toHaveBeenCalledWith(expect.objectContaining({ output_type: 'image' }));
+  });
+
+  it('returns a matching completed export without requiring another render', async () => {
+    mocks.reusable.mockResolvedValue({ data: [{
+      id: 'completed-job', project_id: 'project', output_type: 'video', status: 'completed',
+      storage_url: 'https://workspace.test/workspace/project/existing.mp4',
+      workspace_path: 'project/media/existing.mp4',
+    }] });
+    const response = await exportDesign(request({ designPath }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ jobId: 'completed-job', status: 'completed' });
+    expect(mocks.insert).not.toHaveBeenCalled();
   });
 });
