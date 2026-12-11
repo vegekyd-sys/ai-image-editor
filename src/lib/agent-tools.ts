@@ -11,6 +11,7 @@ import { after } from 'next/server';
 import { z } from 'zod';
 import sharp from 'sharp';
 import { validateDesign } from './design-harness';
+import { MissingCompositionImagePropsError } from './remotion-required-image-props';
 import { remotionFontWarningText, remotionFontWarnings } from './remotion-font-diagnostics';
 import type { ImageBackground, ModelId } from './models/types';
 import { editImage } from './skills/edit-image';
@@ -4083,6 +4084,9 @@ For Studio Run, first preview and patch the Remotion source until it is satisfac
             studioRunPending: Boolean(studioCheckpoint.studioRunId) && job.status !== 'completed' && job.status !== 'failed',
           };
         } catch (err) {
+          if (err instanceof MissingCompositionImagePropsError) {
+            attempts.set(sourceKey, Math.max(0, (attempts.get(sourceKey) || 0) - 1));
+          }
           return { success: false, error: err instanceof Error ? err.message : String(err) };
         }
       },

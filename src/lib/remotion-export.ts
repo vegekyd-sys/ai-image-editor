@@ -20,6 +20,7 @@ import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
 import { normalizeCompositionAnimation } from '@/lib/composition-duration'
 import { measureAudioLoudness } from '@/lib/ffmpeg-runtime'
+import { MissingCompositionImagePropsError, missingCompositionImageProps } from './remotion-required-image-props'
 import { EXPORT_MEDIA_RECIPE, prepareRemotionExportMedia } from '@/lib/remotion-export-media'
 import {
   DEFAULT_REMOTION_EXPORT_LEGACY_JOB_SLOTS,
@@ -510,6 +511,9 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
   if (!fingerprintSource) throw new Error('Could not load Remotion composition for export')
   const fingerprint = fingerprintDesign(fingerprintSource, outputType, renderProfile)
 
+  const imageBindingError = missingCompositionImageProps(fingerprintSource.code, fingerprintSource.props)
+  if (imageBindingError) throw new MissingCompositionImagePropsError(imageBindingError)
+
   const { data: reusableRows, error: reusableError } = await admin
     .from('remotion_export_jobs')
     .select('*')
@@ -844,6 +848,8 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
   try {
     const loadStart = Date.now()
     const { design, designPath } = await loadJobDesign(job, admin)
+    const imageBindingError = missingCompositionImageProps(design.code, design.props)
+    if (imageBindingError) throw new MissingCompositionImagePropsError(imageBindingError)
     const resolvedDesign = await normalizeDesignForServer(design, job.project_id, job.user_id, admin)
     stageTimings.resolveDesignMs = Date.now() - loadStart
     // Jobs queued before the source-resolution default may have no profile metadata.
