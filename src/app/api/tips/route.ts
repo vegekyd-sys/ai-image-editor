@@ -1,11 +1,24 @@
-import { after, NextRequest } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { streamTipsByCategory, ContentBlockedError, type UsageAccum } from '@/lib/gemini';
 import { getSkill } from '@/lib/workspace';
-import { requireCredits, deductByTokens, deductCredits } from '@/lib/billing/credits';
+import {
+  requireCredits, deductByTokens, deductCredits, insufficientCreditsResponse, isInsufficientCreditsError,
+} from '@/lib/billing/credits';
 import { getRequestLocale } from '@/lib/server-locale';
 
 export const maxDuration = 60;
+
+function tipsResponse(body: string): Response {
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  });
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -41,58 +54,48 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const encoder = new TextEncoder();
+    if (req.signal.aborted) return new Response(null, { status: 499 });
+
     const usageAccum: UsageAccum = { inputTokens: 0, outputTokens: 0, model: '' };
-    let finishStream!: () => void;
-    const streamFinished = new Promise<void>(resolve => { finishStream = resolve; });
-    let billingWork: Promise<unknown> | undefined;
-    // Register while the request context is active. Keep settlement alive even
-    // after the response closes, without making the UI wait for a billing read.
-    after(async () => { await streamFinished; await billingWork; });
-    let cancelled = false;
-
-    const stream = new ReadableStream({
-      async start(controller) {
-        try {
-          for await (const tip of streamTipsByCategory(image, category, metadata, count, existingLabels, locale, skillContext, usageAccum)) {
-            if (!cancelled) controller.enqueue(encoder.encode(`data: ${JSON.stringify(tip)}\n\n`));
-          }
-          if (!cancelled) controller.enqueue(encoder.encode(`data: [DONE]\n\n`));
-        } catch (err) {
-          if (err instanceof ContentBlockedError) {
-            console.warn('[tips] Content blocked, sending [BLOCKED] to client');
-            if (!cancelled) controller.enqueue(encoder.encode(`data: [BLOCKED]\n\n`));
-          } else {
-            console.error('Tips stream error:', err);
-          }
-        } finally {
-          // Deduct credits: token-based if usage available, else per-action
-          if (usageAccum.inputTokens > 0 && usageAccum.model) {
-            billingWork = deductByTokens(session.user.id, 'tips', usageAccum.model, usageAccum.inputTokens, usageAccum.outputTokens)
-              .catch(e => console.error('[billing] tips deduct error:', e));
-          } else {
-            billingWork = deductCredits(session.user.id, null, 'tips')
-              .catch(e => console.error('[billing] tips deduct error:', e));
-          }
-          try { if (!cancelled) controller.close(); } finally { finishStream(); }
+    const frames: string[] = [];
+    // Wait for final model usage and keep usable Tips private until the debit commits.
+    try {
+      for await (const tip of streamTipsByCategory(image, category, metadata, count, existingLabels, locale, skillContext, usageAccum)) {
+        if (typeof tip.label === 'string' && tip.label.trim() && tip.category
+          && typeof tip.editPrompt === 'string' && tip.editPrompt.trim()) {
+          frames.push(`data: ${JSON.stringify(tip)}\n\n`);
         }
-      },
-      cancel() { cancelled = true; },
-    });
+      }
+    } catch (error) {
+      if (error instanceof ContentBlockedError) {
+        console.warn('[tips] Content blocked, sending [BLOCKED] to client');
+        return tipsResponse('data: [BLOCKED]\n\n');
+      }
+      if (!frames.length) throw error;
+      console.error('Tips stream ended with usable suggestions:', error);
+    }
 
-    return new Response(stream, {
-      headers: {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      },
-    });
+    // Once the debit starts it may commit even if the connection closes.
+    if (req.signal.aborted) return new Response(null, { status: 499 });
+    const response = tipsResponse(frames.join('') + 'data: [DONE]\n\n');
+    if (!frames.length) return response;
+
+    try {
+      if (usageAccum.inputTokens > 0 && usageAccum.model) {
+        await deductByTokens(session.user.id, 'tips', usageAccum.model, usageAccum.inputTokens, usageAccum.outputTokens);
+      } else {
+        await deductCredits(session.user.id, null, 'tips');
+      }
+    } catch (error) {
+      if (isInsufficientCreditsError(error)) {
+        return insufficientCreditsResponse(session.user.id, error.balance, error.required);
+      }
+      console.error('[billing] tips settlement failed:', error);
+      return Response.json({ error: 'tips_settlement_failed', retryable: false }, { status: 503 });
+    }
+    return response;
   } catch (error) {
     console.error('Tips API error:', error);
-    return new Response(JSON.stringify({ error: 'Failed to generate tips' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return Response.json({ error: 'Failed to generate tips', retryable: true }, { status: 500 });
   }
 }
