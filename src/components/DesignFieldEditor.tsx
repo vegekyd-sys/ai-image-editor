@@ -8,6 +8,7 @@ import { getVideoTrimPropKeys } from '@/lib/editor/video-trim';
 
 interface DesignFieldEditorProps {
   field: EditableField;
+  focusRequest: object | null;
   design: DesignPayload;
   posterImage?: string;
   onUpdateProp: (key: string, value: unknown) => void;
@@ -17,6 +18,7 @@ interface DesignFieldEditorProps {
 
 export default function DesignFieldEditor({
   field,
+  focusRequest,
   design,
   posterImage,
   onUpdateProp,
@@ -54,7 +56,9 @@ export default function DesignFieldEditor({
     : undefined;
   return (
     <DesignTextEditor
+      key={field.id}
       field={field}
+      focusRequest={focusRequest}
       value={String(props[field.propKey] ?? '')}
       onChangeValue={(value) => onUpdateProp(field.propKey, value)}
       onClose={onClose}

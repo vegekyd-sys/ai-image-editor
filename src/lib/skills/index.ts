@@ -13,6 +13,7 @@ export interface SkillResult {
   images?: string[];
   taskId?: string;
   image?: string;              // base64 result image (data URL)
+  svgPreview?: Buffer;
   usedModel?: ModelId;         // which model generated the image
   contentBlocked?: boolean;    // Gemini refused content (NSFW) — caller should set isNsfw flag
   usage?: TokenUsage;             // token usage for billing

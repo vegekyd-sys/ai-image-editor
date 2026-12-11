@@ -1,8 +1,12 @@
 import { closestEditableRuntimeElement, readEditableRuntimeId } from './scene-registry';
 
 type Affine = { a: number; b: number; c: number; d: number; e: number; f: number };
-type Alpha = { width: number; height: number; data: Uint8Array };
-const cache = new Map<string, { alpha?: Alpha; loading?: Promise<void>; failed?: boolean }>();
+type Edges = { left: number; top: number; right: number; bottom: number };
+type Alpha = { width: number; height: number; data: Uint8Array; edges?: Edges };
+type AlphaEntry = { alpha?: Alpha; loading?: Promise<void>; failed?: boolean };
+export type EditablePaintedBox = { padding: Edges; rect: Edges & { width: number; height: number } };
+const cache = new Map<string, AlphaEntry>();
+const svgRasterProbes = new WeakMap<SVGImageElement, HTMLImageElement>();
 const MAX_CACHE = 48;
 const multiply = (p: Affine, q: Affine): Affine => ({ a: p.a * q.a + p.c * q.b, b: p.b * q.a + p.d * q.b,
   c: p.a * q.c + p.c * q.d, d: p.b * q.c + p.d * q.d, e: 0, f: 0 });
@@ -24,10 +28,15 @@ function decodeAlpha(image: HTMLImageElement): Alpha {
   try {
     const rgba = context.getImageData(0, 0, width, height).data;
     const data = new Uint8Array(Math.ceil(width * height / 8));
+    let left = width, top = height, right = 0, bottom = 0;
     for (let pixel = 0; pixel < width * height; pixel++) {
-      if (rgba[pixel * 4 + 3] > 8) data[pixel >> 3] |= 1 << (pixel & 7);
+      if (!(rgba[pixel * 4 + 3] > 8)) continue;
+      data[pixel >> 3] |= 1 << (pixel & 7);
+      const x = pixel % width, y = Math.floor(pixel / width);
+      left = Math.min(left, x); top = Math.min(top, y);
+      right = Math.max(right, x + 1); bottom = Math.max(bottom, y + 1);
     }
-    return { width, height, data };
+    return { width, height, data, edges: right > left ? { left, top, right, bottom } : undefined };
   } finally {
     canvas.width = canvas.height = 0;
   }
@@ -37,7 +46,7 @@ export function warmEditableAlpha(image: HTMLImageElement): void {
   const src = image.currentSrc || image.src;
   if (!src || cache.has(src)) return;
   if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
-  const entry: { alpha?: Alpha; loading?: Promise<void>; failed?: boolean } = {};
+  const entry: AlphaEntry = {};
   cache.set(src, entry);
   entry.loading = (async () => {
     // Safari can report complete/naturalWidth before drawImage has decoded pixels.
@@ -115,13 +124,182 @@ export function sampleEditableImage(image: HTMLImageElement, x: number, y: numbe
   return (alpha.data[pixel >> 3] & (1 << (pixel & 7))) !== 0;
 }
 
+function svgRasterReference(use: Element) {
+  if (use.localName !== 'use') return null;
+  const href = use.getAttribute('href');
+  const artwork = href?.startsWith('#') ? use.ownerDocument.getElementById(href.slice(1)) : null;
+  if (artwork?.localName === 'image') return artwork as unknown as SVGImageElement;
+  if (artwork?.localName !== 'g' || artwork.childElementCount !== 1) return null;
+  const image = artwork.firstElementChild;
+  return image?.localName === 'image' ? image as SVGImageElement : null;
+}
+
+function svgRasterProbe(image: SVGImageElement) {
+  const href = image.getAttribute('href');
+  if (!href?.startsWith('data:image/')) return null;
+  let probe = svgRasterProbes.get(image);
+  if (!probe) {
+    probe = new Image();
+    probe.src = href;
+    svgRasterProbes.set(image, probe);
+  }
+  warmEditableAlpha(probe);
+  return probe;
+}
+
+function svgRaster(element: Element) {
+  return element.localName === 'image' ? element as SVGImageElement : svgRasterReference(element);
+}
+
+export function warmEditableSvgRasters(element: HTMLElement) {
+  if (element.namespaceURI !== 'http://www.w3.org/2000/svg') return;
+  for (const paint of [element, ...element.querySelectorAll('image, use')]) {
+    const image = svgRaster(paint);
+    if (image) svgRasterProbe(image);
+  }
+}
+
+function svgRasterMatrix(element: SVGGraphicsElement, image: SVGImageElement) {
+  let matrix = element.getScreenCTM?.();
+  if (!matrix || element === image) return matrix;
+  const use = element as SVGUseElement;
+  matrix = matrix.translate(use.x.baseVal.value, use.y.baseVal.value);
+  // The referenced element paints in the use element's coordinate system.
+  const subject = use.getAttribute('href') === `#${image.id}` ? null : image.parentElement as unknown as SVGGElement;
+  for (const node of [subject, image]) {
+    const transforms = node?.transform.baseVal;
+    for (let i = 0; transforms && i < transforms.numberOfItems; i++) matrix = matrix.multiply(transforms.getItem(i).matrix);
+  }
+  return matrix;
+}
+
+function svgRasterPaint(image: SVGImageElement, probe: HTMLImageElement) {
+  const box = { width: image.width.baseVal.value, height: image.height.baseVal.value };
+  const aspect = image.preserveAspectRatio.baseVal;
+  const align = aspect.align >= 2 ? aspect.align - 2 : 4;
+  const fit = aspect.align === 1 ? 'fill' : aspect.meetOrSlice === 2 ? 'cover' : 'contain';
+  const position = `${(align % 3) * 50}% ${Math.floor(align / 3) * 50}%`;
+  const paint = imagePaintRect(box, { width: probe.naturalWidth, height: probe.naturalHeight }, fit, position);
+  return { ...paint, left: paint.left + image.x.baseVal.value, top: paint.top + image.y.baseVal.value };
+}
+
+function sampleSvgRaster(element: SVGGraphicsElement, image: SVGImageElement, x: number, y: number): boolean | null {
+  const probe = svgRasterProbe(image);
+  const alpha = probe && cache.get(probe.src)?.alpha;
+  const matrix = svgRasterMatrix(element, image);
+  if (!probe || !alpha || !matrix) return null;
+  const local = new DOMPoint(x, y).matrixTransform(matrix.inverse());
+  const paint = svgRasterPaint(image, probe);
+  const u = (local.x - paint.left) / paint.width, v = (local.y - paint.top) / paint.height;
+  if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || v < 0 || u >= 1 || v >= 1) return false;
+  const index = Math.floor(v * alpha.height) * alpha.width + Math.floor(u * alpha.width);
+  return (alpha.data[index >> 3] & (1 << (index & 7))) !== 0;
+}
+
+function mapEdges(bounds: Edges, matrix: Affine): Edges {
+  const corners = [[bounds.left, bounds.top], [bounds.right, bounds.top],
+    [bounds.left, bounds.bottom], [bounds.right, bounds.bottom]];
+  const xs = corners.map(([x, y]) => matrix.a * x + matrix.c * y + matrix.e);
+  const ys = corners.map(([x, y]) => matrix.b * x + matrix.d * y + matrix.f);
+  return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+}
+
+function alphaEdges(alpha: Alpha, paint: { left: number; top: number; width: number; height: number }): Edges | undefined {
+  if (!alpha.edges) return undefined;
+  const { edges, width, height } = alpha;
+  return { left: paint.left + edges.left / width * paint.width, top: paint.top + edges.top / height * paint.height,
+    right: paint.left + edges.right / width * paint.width, bottom: paint.top + edges.bottom / height * paint.height };
+}
+
+function readAlpha(entry: AlphaEntry | undefined, onPending: (decoding: Promise<void>) => void) {
+  if (entry?.loading && !entry.alpha && !entry.failed) onPending(entry.loading);
+  return entry?.alpha;
+}
+
+function svgSelectionEdges(element: SVGGraphicsElement, screen: DOMMatrix, onPending: (decoding: Promise<void>) => void) {
+  if (element.localName !== 'image' && !element.querySelector('image,use')) return undefined;
+  let hasRaster = false;
+  let bounds: Edges | undefined;
+  const toLocal = screen.inverse();
+  const leaves = [element, ...element.querySelectorAll('image,use,path,rect,circle,ellipse,polygon,polyline,line,text')];
+  for (const item of leaves) {
+    const leaf = item as SVGGraphicsElement;
+    if (leaf.closest('defs') || ['g', 'svg'].includes(leaf.localName)) continue;
+    if (getComputedStyle(leaf).pointerEvents === 'none') continue;
+    const raster = svgRaster(leaf);
+    let edges: Edges | undefined;
+    let matrix: DOMMatrix | null;
+    if (raster) {
+      hasRaster = true;
+      const probe = svgRasterProbe(raster);
+      const alpha = readAlpha(probe ? cache.get(probe.src) : undefined, onPending);
+      if (!probe || !alpha) return undefined;
+      edges = alphaEdges(alpha, svgRasterPaint(raster, probe));
+      matrix = svgRasterMatrix(leaf, raster);
+    } else {
+      const box = leaf.getBBox?.();
+      if (!box) return undefined;
+      edges = { left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height };
+      matrix = leaf.getScreenCTM?.();
+    }
+    if (!matrix) return undefined;
+    if (!edges) continue;
+    const local = mapEdges(edges, toLocal.multiply(matrix));
+    bounds = bounds ? { left: Math.min(bounds.left, local.left), top: Math.min(bounds.top, local.top),
+      right: Math.max(bounds.right, local.right), bottom: Math.max(bounds.bottom, local.bottom) } : local;
+  }
+  return hasRaster ? bounds : undefined;
+}
+
+/** Trim only the interaction geometry, preserving authored pixels, effects and transforms. */
+export function editablePaintedBox(element: HTMLElement, onPending: (decoding: Promise<void>) => void): EditablePaintedBox | undefined {
+  let layout: Edges, painted: Edges | undefined, matrix: Affine;
+  if (element.namespaceURI === 'http://www.w3.org/2000/svg') {
+    const svg = element as unknown as SVGGraphicsElement;
+    const screen = svg.getScreenCTM?.(), box = svg.getBBox?.();
+    if (!screen || !box) return undefined;
+    layout = { left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height };
+    painted = svgSelectionEdges(svg, screen, onPending);
+    matrix = screen;
+  } else {
+    const image = editableMediaImage(element);
+    // A wrapper can contribute its own paint or layout.
+    if (!image || image !== element) return undefined;
+    warmEditableAlpha(image);
+    const alpha = readAlpha(cache.get(image.currentSrc || image.src), onPending);
+    const geometry = editableViewportMatrix(image);
+    if (!alpha || !geometry) return undefined;
+    const { width, height } = geometry;
+    const style = getComputedStyle(image);
+    layout = { left: 0, top: 0, right: width, bottom: height };
+    painted = alphaEdges(alpha, imagePaintRect({ width, height },
+      { width: image.naturalWidth, height: image.naturalHeight }, style.objectFit, style.objectPosition));
+    matrix = geometry.matrix;
+  }
+  if (!painted || !Object.values(painted).every(Number.isFinite)) return undefined;
+  const inner = { left: Math.max(layout.left, painted.left), top: Math.max(layout.top, painted.top),
+    right: Math.min(layout.right, painted.right), bottom: Math.min(layout.bottom, painted.bottom) };
+  if (inner.right <= inner.left || inner.bottom <= inner.top) return undefined;
+  const sx = Math.hypot(matrix.a, matrix.b), sy = Math.hypot(matrix.c, matrix.d);
+  const padding = { left: (layout.left - inner.left) * sx, top: (layout.top - inner.top) * sy,
+    right: (inner.right - layout.right) * sx, bottom: (inner.bottom - layout.bottom) * sy };
+  if (Math.min(...Object.values(padding)) >= -1) return undefined;
+  const rect = mapEdges(inner, matrix);
+  return { padding, rect: { ...rect, width: rect.right - rect.left, height: rect.bottom - rect.top } };
+}
+
 /** An explicitly selected layer can move through occluding layers, but its own
  * transparent padding must still pass taps/drags through to visible content. */
 export function isPaintedEditableHit(element: HTMLElement, x: number, y: number): boolean {
   const r = element.getBoundingClientRect();
   if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
   const image = editableMediaImage(element);
-  if (!image) return true;
+  if (!image) {
+    if (element.namespaceURI !== 'http://www.w3.org/2000/svg') return true;
+    const painted = editablePaintedBox(element, () => {});
+    const id = readEditableRuntimeId(element);
+    return !painted || !id || pickPaintedEditable([{ id, domEl: element, painted }], x, y) === id;
+  }
   if (!image.complete || !image.naturalWidth) return false;
   const painted = sampleEditableImage(image, x, y);
   const state = cache.get(image.currentSrc || image.src);
@@ -143,15 +321,31 @@ export function pendingEditableAlphaAtPoint(rects: Array<{ domEl: HTMLElement }>
   return pending.length ? Promise.all(pending).then(() => {}) : null;
 }
 
-export function pickPaintedEditable(rects: Array<{ id: string; domEl: HTMLElement }>, x: number, y: number, options?: { requireDecodedAlpha?: boolean }): string | null {
-  const hits = rects.filter(({ domEl }) => { const r = domEl.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+export function pickPaintedEditable(rects: Array<{ id: string; domEl: HTMLElement; painted?: EditablePaintedBox }>, x: number, y: number, options?: { requireDecodedAlpha?: boolean }): string | null {
+  const hits = rects.filter(({ domEl, painted }) => { const r = painted?.rect ?? domEl.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
   const paintOrder = new Map<string, number>();
-  document.elementsFromPoint(x, y).forEach((element, index) => {
-    const node = closestEditableRuntimeElement(element), id = node && readEditableRuntimeId(node);
-    if (id && !paintOrder.has(id)) paintOrder.set(id, index);
+  const transparentSvgLayers = new Set<string>();
+  const stack = document.elementsFromPoint(x, y);
+  const svgText = stack.find(element => element.closest('text')?.closest('[data-editable]')?.closest('svg'));
+  stack.forEach((element, index) => {
+    const node = closestEditableRuntimeElement(element);
+    const id = (node && readEditableRuntimeId(node))
+      || element.closest('[data-makaron-svg-link]')?.getAttribute('data-makaron-svg-link');
+    if (!id || paintOrder.has(id)) return;
+    const raster = svgRaster(element);
+    if (raster) {
+      const painted = sampleSvgRaster(element as SVGGraphicsElement, raster, x, y);
+      if (painted === false || (painted === null && svgText && node?.hasAttribute('data-editable-canvas-cover'))) {
+        transparentSvgLayers.add(id);
+        return;
+      }
+    }
+    paintOrder.set(id, index);
   });
   hits.sort((a, b) => (paintOrder.get(a.id) ?? 10000 - rects.indexOf(a)) - (paintOrder.get(b.id) ?? 10000 - rects.indexOf(b)));
   for (const hit of hits) {
+    if (!paintOrder.has(hit.id) && (transparentSvgLayers.has(hit.id)
+      || (hit.painted && hit.domEl.namespaceURI === 'http://www.w3.org/2000/svg'))) continue;
     const image = editableMediaImage(hit.domEl);
     // Keep un-readable external images selectable rather than inventing alpha.
     if (!image) return hit.id;

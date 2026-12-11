@@ -20,6 +20,7 @@ import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { printPriceHelp, runPrice } from './price.mjs';
 import { selectAutoVideoModel } from './video-duration.mjs';
+import { downloadImageOriginal } from './image-original.mjs';
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
@@ -31,7 +32,10 @@ const APP_URL = process.env.MAKARON_APP_URL || DEFAULT_URL;
 const NPM_PACKAGE_NAME = 'makaron-cli';
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const UPDATE_CHECK_TIMEOUT_MS = 400;
-const AGENT_WAIT_TIMEOUT_SECONDS = Math.max(900, Number(process.env.MAKARON_AGENT_WAIT_TIMEOUT_SECONDS || 10_800));
+const configuredAgentWait = Number(process.env.MAKARON_AGENT_WAIT_TIMEOUT_SECONDS);
+const AGENT_WAIT_TIMEOUT_SECONDS = Number.isFinite(configuredAgentWait) && configuredAgentWait > 0
+  ? Math.max(900, configuredAgentWait)
+  : 10_800;
 const CHAT_AGENT_MODELS = [
   'auto',
   'gpt-6-luna',
@@ -806,6 +810,14 @@ async function pollRun(baseUrl, headers, runId, opts = {}) {
   while (true) {
     await new Promise(r => setTimeout(r, 3000));
     const elapsed = Math.round((Date.now() - start) / 1000);
+    if (elapsed >= AGENT_WAIT_TIMEOUT_SECONDS) {
+      process.stderr.write(`\nStopped waiting after ${elapsed}s. Check the same run with makaron responses get ${runId} --wait.\n`);
+      const result = { id: runId, status: 'unknown', incomplete: true,
+        error: { code: 'wait_timeout', message: 'The original run may still be active.' } };
+      if (json && !returnDataOnly) console.log(JSON.stringify(result, null, 2));
+      process.exitCode = 1;
+      return result;
+    }
 
     const params = new URLSearchParams({ events: 'true' });
     if (lastSeq >= 0) params.set('after', String(lastSeq));
@@ -813,10 +825,17 @@ async function pollRun(baseUrl, headers, runId, opts = {}) {
 
     let data;
     try {
-      const res = await fetch(`${baseUrl}/api/agent/run/${runId}?${params}`, { headers });
+      const res = await fetch(`${baseUrl}/api/agent/run/${runId}?${params}`, {
+        headers, signal: AbortSignal.timeout(60_000),
+      });
       if (!res.ok) {
-        if (elapsed > AGENT_WAIT_TIMEOUT_SECONDS) { process.stderr.write(`\n❌ Timeout after ${elapsed}s\n`); process.exit(1); }
-        continue;
+        if (res.status !== 401 && res.status !== 403 && res.status !== 404) continue;
+        const message = `Could not read run ${runId} (HTTP ${res.status}). Check the same run ID with the correct account.`;
+        const result = { id: runId, status: 'unknown', incomplete: true, error: { code: 'run_lookup_failed', message } };
+        process.stderr.write(`\n${message}\n`);
+        if (json && !returnDataOnly) console.log(JSON.stringify(result, null, 2));
+        process.exitCode = 1;
+        return result;
       }
       data = await res.json();
       data = await reconcileRunWithProjectMedia(baseUrl, headers, data);
@@ -1108,6 +1127,24 @@ async function createProject(baseUrl, headers, opts) {
   }
   console.log(`   URL: ${data.projectUrl}`);
   return data;
+}
+
+async function createPrivateLayerProject(baseUrl, headers, title) {
+  const jsonHeaders = { ...headers, 'Content-Type': 'application/json' };
+  const created = await fetch(`${baseUrl}/api/projects/create`, {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ title }),
+  });
+  if (!created.ok) throw new Error('Could not create a project; no image generation was submitted.');
+  const { projectId } = await created.json();
+  const shareUrl = `${baseUrl}/api/projects/${projectId}/share`;
+  const privacy = await fetch(shareUrl, {
+    method: 'PATCH', headers: jsonHeaders, body: JSON.stringify({ is_public: false }),
+  });
+  const saved = privacy.ok ? await fetch(shareUrl, { headers }) : null;
+  if (!saved?.ok || (await saved.json()).is_public !== false) {
+    throw new Error('Could not confirm private project; no image generation was submitted.');
+  }
+  return projectId;
 }
 
 // ─── List Projects ───────────────────────────────────────────────────────────
@@ -1577,18 +1614,29 @@ async function resolveChatSkill(baseUrl, headers, activeSkill) {
 
 // ─── MCP Tool Caller ─────────────────────────────────────────────────────────
 
-async function callMcpTool(baseUrl, headers, toolName, args) {
-  const res = await fetch(`${baseUrl}/api/mcp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', ...headers },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: toolName, arguments: args } }),
-  });
-  if (!res.ok) { console.error(`MCP error ${res.status}:`, await res.text()); process.exit(1); }
-  const data = await res.json();
-  if (data.error) { console.error(`MCP error:`, data.error.message); process.exit(1); }
-  if (data.result?.isError) {
-    console.error('MCP tool failed:', data.result.content?.filter(c => c.type === 'text').map(c => c.text).join('\n') || 'Unknown tool error');
+async function callMcpTool(baseUrl, headers, toolName, args, { jsonErrors = false } = {}) {
+  const fail = message => {
+    if (jsonErrors) console.log(JSON.stringify({ status: 'failed', requestId: args.imageRequestId, error: message }));
+    console.error(message);
     process.exit(1);
+  };
+  let res, data;
+  try {
+    res = await fetch(`${baseUrl}/api/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: toolName, arguments: args } }),
+    });
+    if (!res.ok) fail(`MCP error ${res.status}: ${await res.text()}`);
+    data = await res.json();
+  } catch (error) {
+    if (!jsonErrors) throw error;
+    fail('The request result could not be verified. Retain the image request ID before taking another action.');
+  }
+  if (data.error) fail(`MCP error: ${data.error.message}`);
+  if (data.result?.isError) {
+    const message = data.result.content?.filter(c => c.type === 'text').map(c => c.text).join('\n') || 'Unknown tool error';
+    fail(`MCP tool failed: ${message}`);
   }
   printMcpCharge(res);
   return data.result;
@@ -2025,7 +2073,7 @@ function validateVideoFileForAnalysis(videoPath) {
   return { ok: true, mime };
 }
 
-async function saveMcpImage(result, outputPath) {
+async function saveMcpImage(result, outputPath, { json = false } = {}) {
   const content = result?.content || [];
   const texts = content.filter(c => c.type === 'text');
   const images = content.filter(c => c.type === 'image' || (c.type === 'resource_link' && c.mimeType?.startsWith('image/')));
@@ -2043,18 +2091,12 @@ async function saveMcpImage(result, outputPath) {
     const out = `${stem}${suffix}.${compatible ? requestedExtension : extension}`;
     if (outputPath && !compatible) process.stderr.write(`Output is ${image.mimeType}; saving as ${out} so bytes and filename agree.\n`);
     if (image.type === 'resource_link') {
-      const url = new URL(image.uri);
-      if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Generated originals require a public HTTPS URL.');
-      const response = await fetch(url, { signal: AbortSignal.timeout(180_000), redirect: 'error' });
-      if (!response.ok) throw new Error(`Original download failed (${response.status}). Keep the image request ID; do not regenerate.`);
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length > 200 * 1024 * 1024) throw new Error('Generated original exceeds 200MiB.');
-      fs.writeFileSync(out, bytes);
+      fs.writeFileSync(out, await downloadImageOriginal(image.uri));
     } else fs.writeFileSync(out, Buffer.from(image.data, 'base64'));
-    console.log(out);
+    if (!json) console.log(out);
     saved.push(out);
   }
-  if (!images.length) for (const text of texts) console.log(text.text);
+  if (!json && !images.length) for (const text of texts) console.log(text.text);
   return saved.length === 1 ? saved[0] : saved;
 }
 
@@ -2096,17 +2138,22 @@ Usage:
 Options:
   --image <file|url>        Base image to edit. Omit for text-to-image.
   --ref <file|url>          Additional reference image. Repeatable; model-specific limit (Nano Banana 2.1: 14 total inputs).
-  --image-request-id <uuid> Stable generation ID for Kling Image 4.0 or FLUX 3.1 Image.
+  --image-request-id <uuid> Stable generation ID for Nano Banana 3, Kling Image 4.0 or FLUX 3.1 Image. Generated when omitted.
+  --mask <file|url>         Nano Banana 3 binary PNG matching the opaque base. White edits, black preserves.
+  --nano-task <task>        Nano Banana 3: upscale or aligned PNG layers. Both use one source image.
+  --project <id|auto>       Save Nano Banana 3 layer output to an owned project or create a private one.
+  --svg-part <id[=label]>   Repeat for parts that must move independently within their SVG group.
+  --json                   Return machine-readable assets, layer structure, and project link. Use --out to download.
   --bounding-boxes <path>   FLUX 3.1 Image layout as a JSON file (or - for stdin).
-  --image-model <id>        gemini, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. Legacy qwen maps to qwen-spicy.
+  --image-model <id>        gemini, gemini-3, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. nano-banana selects Nano Banana 3; legacy qwen maps to qwen-spicy.
   --skill <id>              enhance, creative, wild, or captions.
-  --image-resolution <id>  1K, 2K, or 4K; Kling Image 4.0 supports 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. FLUX 3.1 Image defaults to 1K. Auto remains Flare-first.
+  --image-resolution <id>  Nano Banana 3: 1K/2K/4K/8K or WIDTHxHEIGHT; Kling Image 4.0: 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. FLUX 3.1 Image defaults to 1K. Auto remains Flare-first.
   --nsfw                  Route NSFW directly to Qwen Spicy.
   --aspect <ratio>          Output aspect ratio, for example 1:1, 16:9, or 9:16.
   --background <mode>       auto, opaque, or transparent.
   --quality <tier>          GPT Image 2.6: auto, low, medium, high (default low). FLUX 3.1: low or omitted = Fast, high = Quality.
-  --image-reasoning <tier>  low, medium, high (2.6; default high).
-  --output-format <format> png, jpeg, webp, gif, svg (2.6 defaults to JPEG for opaque images, PNG with transparency).
+  --image-reasoning <tier>  low, medium, high (GPT Image 2.6 or Nano Banana 3).
+  --output-format <format> png, jpeg, webp, gif, svg. Nano Banana 3 accepts png, jpeg and layered svg.
   --frame-count <n>         GIF frames 2-16, default 9; 960px frames up to 9, 816px for 10-12, 720px for 13-16.
   --frame-duration-ms <n>  GIF frame delay, default 200; multiples of 10.
   --gif-size <size>         sticker (~512px frames, about half cost) or full (default, largest frames).
@@ -2129,7 +2176,7 @@ Notes:
   New GIF art and animated memes: use makaron chat with GPT Image 2.6 Flare.
   animated-gif is for existing-frame assembly or explicit timing/export controls.
   PNG/JPEG/WebP and animated GIF originals are preserved in the returned file.
-  SVG is experimental (live provider returned 422), text-to-image only.
+  Nano Banana 3 SVG supports source edits with nested groups and editable lettering. GPT Image 2.6 SVG is text-to-image only.
   GIF frames share the pixel budget. No format substitution.
   MJ options require --image-model mj-v8.2; Draft + HD is invalid. Describe the scene
   naturally; the server prepares the English prompt. MJ is generation, not precise editing.
@@ -2137,6 +2184,8 @@ Notes:
   and fails instead of returning an opaque fallback.
 
 Examples:
+  makaron edit --image photo.jpg --nano-task layers --json --out layer.png "Separate the cup and its shadow"
+  makaron edit --image card.jpg --image-model gemini-3 --output-format svg --svg-part layer-logo=Logo --project auto --json "Keep the card text editable"
   makaron edit --image-model flux-3.1-image --out poster.jpg "a ceramic studio poster"
   makaron edit --image portrait.jpg --image-model qwen-spicy --out result.jpg "cinematic warm light"
   makaron edit --image product.jpg --ref style.png --aspect 1:1 "use this visual style"
@@ -2257,6 +2306,7 @@ By default, lettering stays in image layers to preserve its appearance. Prefer i
 wording changes that should retain the original lettering style. Native text uses approximate fonts
 and may change the typography or styling; enable --editable-text only for an explicit native text request.
 Charges actual output images once; query the same job to recover.
+Nano Banana 3: use makaron edit --nano-task layers for ordered PNGs, or --image-model gemini-3 --output-format svg for SVG. Add --json and optional --project auto.
 Chat alternative: makaron chat --project auto --image poster.png "拆成图层，文字保留图片样式，返回 Makaron 编辑链接"
 `);
 }
@@ -2289,9 +2339,7 @@ async function runLayerize(args) {
   let result;
   if (!statusOnly) {
     if (!projectId) {
-      projectId = (await request('/api/projects/create', { title: 'Layerized image' })).projectId;
-      const privacy = await fetch(`${baseUrl}/api/projects/${projectId}/share`, { method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ is_public: false }) });
-      if (!privacy.ok || (await request(`/api/projects/${projectId}/share`)).is_public !== false) throw new Error('Could not confirm private project; no decomposition was submitted.');
+      projectId = await createPrivateLayerProject(baseUrl, headers, 'Layerized image');
     }
     let imageUrl = options['--image'];
     if (!isHttpUrl(imageUrl)) [imageUrl] = await uploadImageFilesViaSignedUrl(baseUrl, headers, projectId, [imageUrl]);
@@ -3343,6 +3391,9 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
   const { headers, baseUrl } = getAuth();
   const editArgs = {};
   let editSourceFile;
+  let maskFile;
+  let jsonOutput = false;
+  let layerProject;
   const editReferenceFiles = [];
   const mjArgs = {};
   const promptParts = [];
@@ -3351,6 +3402,30 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     if (args[i] === '--image' && args[i + 1]) {
       editSourceFile = args[++i];
       editArgs.image = imageToArg(editSourceFile);
+    }
+    else if (args[i] === '--json') jsonOutput = true;
+    else if (args[i] === '--project' || args[i] === '--svg-part') {
+      const flag = args[i], value = args[++i];
+      if (!value || value.startsWith('--')) { console.error(`Missing value for ${flag}.`); process.exit(1); }
+      if (flag === '--project') layerProject = value;
+      else {
+        const [id, ...labelParts] = value.split('=');
+        const label = labelParts.join('=').trim() || id.slice(6).replace(/-/g, ' ');
+        if (!/^layer-[a-z][a-z0-9-]{0,49}$/.test(id) || label.length > 100 || (editArgs.independentSvgParts?.length ?? 0) >= 8) {
+          console.error('--svg-part expects layer-name[=Label], at most eight parts.');
+          process.exit(1);
+        }
+        (editArgs.independentSvgParts ||= []).push({ id, label });
+      }
+    }
+    else if (args[i] === '--mask' || args[i] === '--nano-task') {
+      const flag = args[i], value = args[++i];
+      if (!value || value.startsWith('--')) { console.error(`Missing value for ${flag}.`); process.exit(1); }
+      if (flag === '--mask') maskFile = value;
+      else {
+        if (!['upscale', 'layers'].includes(value)) { console.error('--nano-task must be upscale or layers.'); process.exit(1); }
+        editArgs.nanoBananaTask = value;
+      }
     }
     else if (args[i] === '--bounding-boxes') {
       const path = args[++i];
@@ -3430,8 +3505,30 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     if ((mjArgs.styleReferences?.length || 0) > 20) { console.error('Midjourney accepts at most 20 style references.'); process.exit(1); }
     editArgs.midjourney = mjArgs;
   }
-  editArgs.editPrompt = promptParts.join(' ');
-  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
+  const imageModelAlias = editArgs.model?.trim().toLowerCase().replace(/\s+/g, '-');
+  if (['nano-banana', 'nano-banana-3', 'gemini-nano-banana-3', 'google/gemini-nano-banana-3'].includes(imageModelAlias)) editArgs.model = 'gemini-3';
+  if ((maskFile || editArgs.nanoBananaTask || editArgs.independentSvgParts) && !editArgs.model) editArgs.model = 'gemini-3';
+  const nanoSvg = editArgs.model === 'gemini-3' && editArgs.outputFormat === 'svg';
+  const nanoStack = editArgs.model === 'gemini-3' && editArgs.nanoBananaTask === 'layers';
+  if (nanoStack && editArgs.outputFormat && editArgs.outputFormat !== 'png') {
+    console.error('--nano-task layers returns PNGs. To get SVG, use --output-format svg and omit --nano-task.');
+    process.exit(1);
+  }
+  if (editArgs.independentSvgParts && !nanoSvg) {
+    console.error('--svg-part requires Nano Banana 3 SVG output.');
+    process.exit(1);
+  }
+  if (layerProject && ((!nanoSvg && !nanoStack) || (layerProject !== 'auto'
+    && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(layerProject)))) {
+    console.error('--project requires Nano Banana 3 PNG layers or SVG and an owned project UUID or auto.');
+    process.exit(1);
+  }
+  if ((maskFile || editArgs.nanoBananaTask) && (editArgs.model !== 'gemini-3' || !editSourceFile)) {
+    console.error('--mask and --nano-task require --image and the Nano Banana 3 model.');
+    process.exit(1);
+  }
+  editArgs.editPrompt = promptParts.join(' ') || (editArgs.nanoBananaTask === 'upscale' ? 'Upscale the source.' : editArgs.nanoBananaTask === 'layers' ? 'Separate the image into aligned layers.' : '');
+  if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-3|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
   if (editArgs.model === 'z-image-turbo') {
     console.error('Z-Image Turbo was retired. Select --image-model flux-3.1-image for Fast generation.');
     process.exit(1);
@@ -3440,23 +3537,56 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     console.error('--bounding-boxes requires --image-model flux-3.1-image.');
     process.exit(1);
   }
-  if (['kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
-    editArgs.imageRequestId ||= randomUUID();
+  // Auto can select Nano Banana 3 and needs a stable submission ID too.
+  editArgs.imageRequestId ||= randomUUID();
+  const autoNanoCanvas = (!editArgs.model || editArgs.model === 'auto')
+    && /^(?:8K|\d{2,5}x\d{2,5})$/i.test(editArgs.imageResolution || '');
+  if (autoNanoCanvas || ['gemini-3', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
     process.stderr.write(`Image request ID: ${editArgs.imageRequestId} (retain it; never repeat an uncertain paid submission with a new ID)\n`);
   }
-  if (['seedream-5.5', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
-    const sources = [...(editSourceFile ? [editSourceFile] : []), ...editReferenceFiles];
-    if (sources.length > 10) { console.error('This model accepts at most 10 inputs including the base.'); process.exit(1); }
+  if (autoNanoCanvas || ['gemini-3', 'seedream-5.5', 'kling-image-4.0', 'flux-3.1-image'].includes(editArgs.model)) {
+    const sources = [...(editSourceFile ? [editSourceFile] : []), ...editReferenceFiles, ...(maskFile ? [maskFile] : [])];
+    const limit = autoNanoCanvas || editArgs.model === 'gemini-3' ? 14 : 10;
+    if (sources.length > limit) { console.error(`This model accepts at most ${limit} image inputs.`); process.exit(1); }
     const localFiles = sources.filter(source => !isHttpUrl(source));
     const uploaded = localFiles.length ? await uploadImageFilesViaSignedUrl(baseUrl, headers, undefined, localFiles) : [];
     const byPath = new Map(localFiles.map((source, index) => [source, uploaded[index]]));
     const publicSource = source => isHttpUrl(source) ? source : byPath.get(source);
     if (editSourceFile) editArgs.image = publicSource(editSourceFile);
     if (editReferenceFiles.length) editArgs.referenceImages = editReferenceFiles.map(publicSource);
+    if (maskFile) editArgs.maskImage = publicSource(maskFile);
+  }
+  if (layerProject) {
+    editArgs.projectId = layerProject === 'auto'
+      ? await createPrivateLayerProject(baseUrl, headers, 'Nano Banana 3 layers')
+      : layerProject;
+    process.stderr.write(`Project: ${editArgs.projectId}\n`);
   }
   process.stderr.write('🎨 Generating...\n');
-  const result = await callMcpTool(baseUrl, headers, 'makaron_edit_image', editArgs);
-  await saveMcpImage(result, outputPath);
+  const result = await callMcpTool(baseUrl, headers, 'makaron_edit_image', editArgs, { jsonErrors: jsonOutput });
+  const projectUnverified = !!layerProject && result.structuredContent?.project?.status !== 'published';
+  if (projectUnverified && !result.structuredContent?.project) {
+    process.stderr.write('The server returned the original assets without confirming project publication.\n');
+  }
+  if (!jsonOutput) {
+    await saveMcpImage(result, outputPath);
+  } else {
+    const delivery = result.structuredContent ?? {};
+    const messages = (result.content ?? []).filter(item => item.type === 'text').map(item => item.text);
+    const resources = (result.content ?? []).filter(item => item.type === 'resource_link' && item.mimeType?.startsWith('image/'));
+    try {
+      const hasRemoteAssets = !!delivery.assets?.length || resources.length > 0;
+      const saved = outputPath || !hasRemoteAssets ? await saveMcpImage(result, outputPath, { json: true }) : [];
+      console.log(JSON.stringify({ status: 'completed', ...delivery, ...(projectUnverified && !delivery.project
+        ? { project: { status: 'unverified', id: editArgs.projectId } } : {}), assets: delivery.assets ?? resources.map(
+        ({ name, uri, mimeType }) => ({ name, url: uri, mimeType }),
+      ), files: Array.isArray(saved) ? saved : saved ? [saved] : [], messages }));
+    } catch (error) {
+      console.log(JSON.stringify({ status: 'completed', ...delivery, messages, downloadError: error.message }));
+      process.exitCode = 1;
+    }
+  }
+  if (projectUnverified) process.exitCode = 1;
 
 } else if (command === 'analyze') {
   const { headers, baseUrl } = getAuth();

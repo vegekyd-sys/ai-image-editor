@@ -1,3 +1,4 @@
+import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_RESOLUTIONS, nanoBanana3Canvas } from './nano-banana-3-options';
 import type { GenerateImageRequest, ImageBackground, ModelId } from './models/types';
 
 
@@ -33,7 +34,7 @@ const FLARE: ImageModelCapability = {
   maxInputImages: 16, aspectRatio: { kind: 'range', min: 1 / 3, max: 3 },
   resolutions: ['1K', '2K', '4K'], fourKSize: { longSide: 3840, minLongToShortRatio: 16 / 9 },
   supportsTransparency: true, supportsNsfw: false, promptMode: 'context', provider: 'fal',
-  notes: 'Primary image model, including product, text, layout, face restoration and director storyboards. Pass the original user brief with prior feedback verbatim. Native 2K up to 2048 long edge; 4K uses 3840 long edge, <=8294400 pixels, so requires 16:9 through 3:1 landscape or portrait. 4K without a ratio defaults to 16:9. Square 4K requires Nano Banana 2.1; transparent square 4K relaxes to 2K. Default low quality and high reasoning. Administrator Codex Subscription Agents use this same image tool; image API usage is billed separately.',
+  notes: 'Primary image model, including product, text, layout, face restoration and director storyboards. Pass the original user brief with prior feedback verbatim. Native 2K up to 2048 long edge; 4K uses 3840 long edge, <=8294400 pixels, so requires 16:9 through 3:1 landscape or portrait. 4K without a ratio defaults to 16:9. Square 4K is available with Nano Banana 3, including transparent output. Default low quality and high reasoning. Administrator Codex Subscription Agents use this same image tool; image API usage is billed separately.',
 };
 
 /** Current Makaron adapter contracts, not every capability advertised upstream. */
@@ -46,8 +47,14 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
     ...FLARE, id: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst', autoPriority: undefined,
     notes: 'GPT Image 2.6 Sunburst via the direct OpenAI key first (monthly budget), then fal. PNG/JPEG/WebP, animated GIF (generation/edit), SVG vector (text-to-image only). imageQuality auto/low/medium/high, imageReasoningEffort low/medium/high; default low quality + high reasoning. Up to 16 ordered inputs; native 1K/2K/4K, ratio 1:3–3:1, max edge 3840 and 8294400 pixels. GIF frameCount 2–16 (provider-enforced), frameDurationMs 20–2000 in steps of 10; frames are drawn on one native sheet, so square frames are 960px up to 9 frames, 816px for 10–12 and 720px for 13–16; gifFrameSize sticker uses ~512px frames at about half the cost. New GIF stickers/memes/loops follow skills/gif-maker/SKILL.md. GIF 2K/4K is unsupported. SVG requires no source/references; a text model traces the raster into vector paths; verified live on both direct OpenAI and fal (2026-11-05). Never silently rasterize. Unsupported format/tier requests fail before generation, never flatten or substitute.',
   },
+  [NANO_BANANA_3_ID]: {
+    id: NANO_BANANA_3_ID, label: 'Nano Banana 3', autoPriority: 2, maxInputImages: 14,
+    aspectRatio: { kind: 'enum', values: PANORAMIC_RATIOS }, resolutions: NANO_BANANA_3_RESOLUTIONS,
+    supportsTransparency: true, supportsNsfw: false, promptMode: 'context', provider: 'google',
+    notes: 'Native reference editing, true transparent PNG, original-size presets including 8K, custom WIDTHxHEIGHT, binary mask, native upscale and ordered PNG layers. PNG by default, JPEG at 8K unless alpha is requested. SVG output retains editable text and embedded raster layers and supports references. Use gemini-3 for explicitly requested Nano Banana 3, mask, native upscale, layered SVG and raster layers. A request for an isolated object uses transparent PNG and a precise object description. Continue ordinary edits from the last published image. Default for a new request is 1K. Use imageReasoningEffort only when requested or necessary for the task. Submits directly to Google once.',
+  },
   'gemini-2.1': {
-    id: 'gemini-2.1', label: 'Nano Banana 2.1', autoPriority: 2, maxInputImages: 14,
+    id: 'gemini-2.1', label: 'Nano Banana 2.1', maxInputImages: 14,
     aspectRatio: { kind: 'enum', values: PANORAMIC_RATIOS }, resolutions: ['1K', '2K', '4K'],
     supportsTransparency: false, supportsNsfw: false, promptMode: 'edit', provider: 'openrouter',
     notes: 'Panoramic generation and reference editing. Default 1K; request 2K/4K only when asked. Native aspect-ratio presets do not promise exact mathematical ratios or user pixel dimensions (8:1 at 1K currently yields 2928x352).',
@@ -112,6 +119,11 @@ export function normalizeImageModelId(model?: string | null): ActiveImageModelId
   if (!model || model === 'auto') return undefined;
   if (model === 'pony' || model === 'wai') return undefined;
   const id = model === 'openai' || model === 'gpt-image-2.5-flare' ? 'gpt-image-2.6-flare' : model === 'gpt-image-2.5-sunburst' ? 'gpt-image-2.6-sunburst' : model === 'qwen' ? 'qwen-spicy' : model;
+  const nano = id.trim().toLowerCase().replace(/\s+/g, '-');
+  if (['nano-banana', 'nano-banana-3', NANO_BANANA_3_MODEL, `google/${NANO_BANANA_3_MODEL}`].includes(nano)) return NANO_BANANA_3_ID;
+  if (['nano-banana-2.1', 'gemini-nano-banana-2.1', 'google/gemini-nano-banana-2.1'].includes(nano)) return 'gemini-2.1';
+  if (nano === 'nano-banana-2') return 'gemini';
+  if (nano === 'nano-banana-2-lite') return 'gemini-lite';
   if (!Object.hasOwn(IMAGE_CAPABILITIES, id)) return undefined;
   return id as ActiveImageModelId;
 }
@@ -142,17 +154,20 @@ export function getImageRequestConflicts(req: GenerateImageRequest, capability: 
   const conflicts: string[] = [];
   const format = req.outputFormat ?? 'png';
   const is26 = capability.id.startsWith('gpt-image-2.6-');
+  const isNano3 = capability.id === NANO_BANANA_3_ID;
   const isFlux31 = capability.id === 'flux-3.1-image';
   const acceptsFlux31Quality = isFlux31 && (req.imageQuality === 'low' || req.imageQuality === 'high');
   const acceptsRasterFormat = (['seedream-5.5', 'flux-3.1-image'].includes(capability.id) && ['png', 'jpeg'].includes(format))
-    || (capability.id === 'kling-image-4.0' && format === 'png');
-  if (!is26 && ((req.outputFormat && !acceptsRasterFormat) || (req.imageQuality && !acceptsFlux31Quality) || req.imageReasoningEffort
+    || (capability.id === 'kling-image-4.0' && format === 'png')
+    || (isNano3 && ['png', 'jpeg', 'svg'].includes(format));
+  if (!is26 && ((req.outputFormat && !acceptsRasterFormat) || (req.imageQuality && !acceptsFlux31Quality) || (req.imageReasoningEffort && !isNano3)
     || req.frameCount !== undefined || req.frameDurationMs !== undefined || req.gifFrameSize !== undefined)) {
     if (isFlux31) conflicts.push('FLUX 3.1 Image accepts JPEG or PNG and imageQuality low (Fast) or high (Quality), without reasoning or frame controls');
-    else conflicts.push('explicit image format/quality/reasoning controls require GPT Image 2.6');
+    else if (isNano3) conflicts.push('Nano Banana 3 accepts PNG, JPEG or layered SVG and optional reasoning, without quality or frame controls');
+    else conflicts.push('explicit image format/quality/reasoning controls require GPT Image 2.6 or a model with matching controls');
   }
   if (!['png', 'jpeg', 'webp', 'gif', 'svg'].includes(format)) conflicts.push('unsupported outputFormat');
-  if (format === 'svg' && (req.image || req.references?.length)) conflicts.push('SVG supports text-to-image only; omit source and references');
+  if (format === 'svg' && !isNano3 && (req.image || req.references?.length)) conflicts.push('SVG supports text-to-image only; omit source and references');
   if (req.background === 'transparent' && format === 'jpeg') conflicts.push('JPEG cannot preserve transparency');
   if (req.imageQuality && !['auto', 'low', 'medium', 'high'].includes(req.imageQuality)) conflicts.push('unsupported imageQuality');
   if (req.imageReasoningEffort && !['low', 'medium', 'high'].includes(req.imageReasoningEffort)) conflicts.push('unsupported imageReasoningEffort');
@@ -160,7 +175,25 @@ export function getImageRequestConflicts(req: GenerateImageRequest, capability: 
   if (req.gifFrameSize !== undefined && !['sticker', 'full'].includes(req.gifFrameSize)) conflicts.push('gifFrameSize must be sticker or full');
   if (req.frameCount !== undefined && (!Number.isInteger(req.frameCount) || req.frameCount < 2 || req.frameCount > 16)) conflicts.push('frameCount must be an integer 2–16');
   if (req.frameDurationMs !== undefined && (!Number.isInteger(req.frameDurationMs) || req.frameDurationMs < 20 || req.frameDurationMs > 2000 || req.frameDurationMs % 10 !== 0)) conflicts.push('frameDurationMs must be 20–2000 in steps of 10');
-  const count = (req.image ? 1 : 0) + (req.references?.length ?? 0);
+  const count = Number(Boolean(req.image)) + (req.references?.length ?? 0) + Number(Boolean(req.maskImage));
+  if (!isNano3 && (req.maskImage || req.nanoBananaTask)) conflicts.push('Native masks, layers and upscale require Nano Banana 3');
+  const customCanvas = isNano3 && nanoBanana3Canvas(req.imageResolution);
+  if (isNano3) {
+    if (customCanvas && req.aspectRatio && req.aspectRatio !== 'auto') conflicts.push('Supply either WIDTHxHEIGHT or aspectRatio');
+    if (req.maskImage && (!req.image || req.nanoBananaTask || format !== 'png' || req.background === 'transparent'
+      || (req.imageResolution && !['1K', '2K'].includes(req.imageResolution)) || (req.aspectRatio && req.aspectRatio !== 'auto'))) {
+      conflicts.push('Binary-mask edits require a base image and PNG output at 1K or 2K. Omit aspect ratio, task and transparent background');
+    }
+    if (req.nanoBananaTask && (!req.image || req.references?.length)) conflicts.push('Upscale and layer decomposition require exactly one source image');
+    if (req.nanoBananaTask === 'upscale' && (format === 'svg' || (req.imageResolution && !['2K', '4K', '8K'].includes(req.imageResolution))
+      || (req.aspectRatio && req.aspectRatio !== 'auto'))) conflicts.push('Upscale preserves the source ratio and supports 2K, 4K or 8K raster output');
+    if (req.nanoBananaTask === 'layers' && (format !== 'png' || req.background === 'transparent'
+      || (req.imageResolution && !['1K', '2K'].includes(req.imageResolution)) || (req.aspectRatio && req.aspectRatio !== 'auto'))) {
+      conflicts.push('Layer decomposition uses aligned 1K or 2K PNGs with an opaque background layer. Omit aspect ratio and background');
+    }
+    if (format === 'svg' && (req.background && req.background !== 'auto'
+      || (req.imageResolution && !['1K', '2K'].includes(req.imageResolution)))) conflicts.push('Layered SVG uses 1K or 2K with automatic background');
+  }
   if (req.flux31BoundingBoxes && capability.id !== 'flux-3.1-image') conflicts.push('flux31BoundingBoxes require explicit FLUX 3.1 Image');
   if (capability.id === 'mj-v8.2') {
     if (req.image) conflicts.push('precise source-image editing is not supported; omit the source only for a new generation');
@@ -172,7 +205,7 @@ export function getImageRequestConflicts(req: GenerateImageRequest, capability: 
   if (capability.maxInputImages !== undefined && count > capability.maxInputImages) conflicts.push(`inputImages=${count}; supports at most ${capability.maxInputImages} input images including the base`);
   if (req.isNsfw && !capability.supportsNsfw) conflicts.push('NSFW is not supported by this route');
   if (req.background === 'transparent' && !capability.supportsTransparency) conflicts.push('transparent output is not supported');
-  if (req.imageResolution && !capability.resolutions?.includes(req.imageResolution)) conflicts.push(`imageResolution=${req.imageResolution}; supported: ${capability.resolutions?.join(', ') ?? 'no imageResolution parameter'}`);
+  if (req.imageResolution && !customCanvas && !capability.resolutions?.includes(req.imageResolution)) conflicts.push(`imageResolution=${req.imageResolution}; supported: ${capability.resolutions?.join(', ') ?? 'no imageResolution parameter'}`);
   if (req.imageResolution === '4K' && capability.fourKSize && req.aspectRatio && req.aspectRatio !== 'auto') {
     const [w, h] = req.aspectRatio.split(':').map(Number);
     const ratio = Math.max(w / h, h / w);
@@ -240,6 +273,13 @@ export function prepareImageModelRequest(req: GenerateImageRequest, model: Activ
 export function planImageGeneration(req: GenerateImageRequest): ImageGenerationPlan {
   if (req.model === 'z-image-turbo') throw new ImageCapabilityError(undefined, ['Z-Image Turbo was retired. Select FLUX 3.1 Image for Fast generation'], ['flux-3.1-image']);
   const normalized = normalizeImageModelId(req.model);
+  const nanoOnlyCanvas = !normalized && !req.isNsfw && (req.imageResolution === '8K' || nanoBanana3Canvas(req.imageResolution));
+  const exactNanoCanvas = nanoOnlyCanvas && !getImageRequestConflicts(req, IMAGE_CAPABILITIES[NANO_BANANA_3_ID]).length;
+  if ((normalized === NANO_BANANA_3_ID && !req.isNsfw) || req.maskImage || req.nanoBananaTask || exactNanoCanvas) {
+    const model = normalized ?? NANO_BANANA_3_ID;
+    validateImageModelRequest(req, model);
+    return { model, request: { ...req, model }, adjustments: [] };
+  }
   if (normalized === 'kling-image-4.0' || normalized === 'flux-3.1-image' || req.flux31BoundingBoxes) {
     const model = normalized ?? DEFAULT_IMAGE_MODEL;
     validateImageModelRequest(req, model);
@@ -293,8 +333,8 @@ export function formatImageCapabilitiesForAgent(): string {
     'Omit model for Auto. Set model only for a user/active Skill explicit choice. Assess NSFW (nudity, sexual content, gore or explicit edits) from the user request and supplied media; set isNsfw=true before generation, never probe another provider first. Existing NSFW context stays active.',
     'Context Mode (promptMode=context): pass the user request verbatim as editPrompt; do not rewrite, translate, expand, or invent layout/color details. Include prior feedback for multi-turn layout/mockup image tasks. Edit Mode follows the face, edit and preservation rules in the tool contract and image guide.',
     'Scene Mode (promptMode=scene, MJ): pass the original user brief, without translating or adding Edit Mode face/source-preservation boilerplate. The adapter compiles the scene and structured parameters. Describe completion as a batch of candidates; the user picks one before exact refinement.',
-    'Legacy openai means Flare; qwen means Spicy; unversioned nano banana means gemini-2.1. Explicit Nano Banana 2 means gemini; Lite means gemini-lite. Unknown/retired IDs use Auto, Flare first.',
-    'Aim to deliver an image instead of reporting capability errors. Prefer retaining reference content, then requested ratio, transparency and resolution. Transparent 8:1 normally uses Nano Banana 2.1 opaque output; another conflict may preserve transparency instead. NSFW always uses Spicy for generation/editing: ignore unsupported size, resolution or alpha requirements. If inputs exceed every suitable model limit, keep the base and first supported references. Explain actual adjustments briefly without calling them a generation failure. Unknown paid submissions must not be repeated. The shared image executor alone may recover an independently assessed benignCharacterContent request with one strictly compatible alternate after a terminal provider refusal. Never add caller retries or infer NSFW from a refusal.',
+    'Legacy openai means Flare; qwen means Spicy; Nano Banana without a version means gemini-3. Explicit Nano Banana 2.1 means gemini-2.1 and Nano Banana 2 means gemini; Auto uses Nano Banana 3 for a compatible explicit 8K or exact pixel canvas. Lite means gemini-lite. Unknown/retired IDs use Auto, Flare first.',
+    'Aim to deliver an image instead of reporting capability errors. Prefer retaining reference content, then requested ratio, transparency and resolution. Nano Banana 3 supports transparent 8:1 and transparent square 4K when the remaining requirements fit. NSFW always uses Spicy for generation/editing: ignore unsupported size, resolution or alpha requirements. If inputs exceed every suitable model limit, keep the base and first supported references. Explain actual adjustments briefly without calling them a generation failure. Unknown paid submissions must not be repeated. The shared image executor alone may recover an independently assessed benignCharacterContent request with one strictly compatible alternate after a terminal provider refusal. Never add caller retries or infer NSFW from a refusal.',
     ...listImageModelCapabilities().map(c => `- ${c.id} (${c.label}): ratio=${ratioDescription(c.aspectRatio)}${c.editAspectRatio ? `; editing ratio=${ratioDescription(c.editAspectRatio)}` : ''}; ${c.maxInputImages === undefined ? 'legacy input limit remains provider-owned' : `max ${c.maxInputImages} total input images`}; ${c.resolutions ? `imageResolution=${c.resolutions.join('/')}` : 'no imageResolution parameter'}; promptMode=${c.promptMode}; transparent=${c.supportsTransparency}; NSFW=${c.supportsNsfw}. ${c.notes}`),
   ].join('\n');
 }

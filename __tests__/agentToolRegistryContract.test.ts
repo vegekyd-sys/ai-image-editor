@@ -36,6 +36,7 @@ describe('Agent tool registry contract', () => {
     expect(names).toEqual([
       'generate_image',
       'decompose_image',
+      'separate_svg_layer',
       'get_layerize_status',
       'generate_animation',
       'inspect_retake',
@@ -83,6 +84,7 @@ describe('Agent tool registry contract', () => {
     expect(extractSet(source, 'DURABLE_INPUT_GUARDED_TOOLS')).toEqual([
       'studio_run',
       'publish_draft',
+      'separate_svg_layer',
       'write_file',
       'write_code_file',
       'run_code',

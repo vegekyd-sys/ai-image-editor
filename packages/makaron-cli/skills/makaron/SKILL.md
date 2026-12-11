@@ -357,7 +357,30 @@ npx makaron-cli edit --image-model flux-3.1-image --image poster.jpg --out varia
 npx makaron-cli price image --model flux-3.1-image --resolution 1K --operation edit --image-count 1
 ```
 
-Options: `--image`, `--image-model gemini|gemini-2.1|gemini-lite|qwen-spicy|openai|gpt-image-2.6-flare|gpt-image-2.6-sunburst|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image`, `--ref <file>` (model-specific limit), `--aspect <ratio>`, `--image-resolution <tier>` (model-specific), `--background auto|opaque|transparent`, `--nsfw`, `--out <path>`. Image Model Capability prefers matching requirements, then relaxes output conflicts to deliver an image: GPT Image 2.6 Flare → Nano Banana 2.1 → Qwen Spicy. Omit the model for Auto: an 8:1 banner or an explicit resolution tier selects Nano Banana 2.1. Native ratio presets do not promise exact mathematical ratios or user pixel dimensions. For Agent-assessed NSFW, pass `--nsfw` to route directly to Spicy; never probe another provider first. Unknown IDs use Flare-first Auto. Output conflicts relax before submission: transparent 8:1 normally keeps 8:1 with opaque output; NSFW always uses Spicy regardless of unsupported dimensions. Preserve input content first and explain actual adjustments. See current MCP tool descriptions for the generated capability table. Classic Nano Banana 2 (`gemini`), Lite, Sunburst and Wan are explicit routes; `openai` means Flare and legacy `qwen` means Spicy. Pony/WAI are retired. Transparent output prefers Flare or explicitly selected Sunburst, and may relax alpha when other requirements conflict. Supplier failures never trigger automatic image resubmission or model switching.
+Options: `--image`, `--image-model gemini|gemini-3|gemini-2.1|gemini-lite|qwen-spicy|openai|gpt-image-2.6-flare|gpt-image-2.6-sunburst|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image`, `--ref <file>` (model-specific limit), `--aspect <ratio>`, `--image-resolution <tier>` (model-specific), `--background auto|opaque|transparent`, `--nsfw`, `--out <path>`. Image Model Capability prefers matching requirements, then relaxes output conflicts to deliver an image: GPT Image 2.6 Flare → Nano Banana 3 → Qwen Spicy. Omit the model for Flare-first Auto. Wide banners and square 4K select Nano Banana 3 when they exceed Flare’s canvas limits. Asking for Nano Banana without a version or passing `--image-model nano-banana` selects Nano Banana 3. Pass `--image-model gemini-2.1` for 2.1. Native ratio presets do not promise exact mathematical ratios or user pixel dimensions. For Agent-assessed NSFW, pass `--nsfw` to route directly to Spicy; never probe another provider first. Unknown IDs use Flare-first Auto. Output conflicts relax before submission: Nano Banana 3 can preserve transparency on supported panoramic and square 4K canvases. NSFW always uses Spicy regardless of unsupported dimensions. Preserve input content first and explain actual adjustments. See current MCP tool descriptions for the generated capability table. Classic Nano Banana 2 (`gemini`), Lite, Sunburst and Wan are explicit routes; `openai` means Flare and legacy `qwen` means Spicy. Pony/WAI are retired. Transparent output prefers Flare or explicitly selected Sunburst, and may relax alpha when other requirements conflict. Supplier failures never trigger automatic image resubmission or model switching.
+
+For Nano Banana 3 (`--image-model gemini-3`), use `--background transparent` for an alpha PNG, `--output-format svg` for editable lettering, or `--image-resolution 8K` for a large original. With a source image, `--mask mask.png` targets the white area, `--nano-task upscale` enlarges it, and `--nano-task layers` saves aligned PNGs in stacking order. Retain the image request ID if the outcome is uncertain.
+
+Use the direct layer response when scripting.
+
+```bash
+# Original PNG stack, without creating a project
+makaron edit --image photo.jpg --nano-task layers --json "Separate the cup and its shadow"
+
+# SVG plus an editable private project and a local copy
+makaron edit --image card.jpg --image-model gemini-3 --output-format svg \
+  --svg-part layer-logo=Logo --project auto --out card.svg --json \
+  "Keep the logo movable inside the card group and leave the title editable"
+```
+
+For Nano Banana 3, CLI `--json` and MCP `makaron_edit_image` (`structuredContent`) expose the same layer response.
+
+- `assets` lists the original files with stable IDs, URLs and MIME types. `canvas` gives dimensions when known.
+- PNG `layers` reference asset IDs and include `x`, `y`, `width`, `height`, `role` and bottom-to-top `z`. Layer zero is the background. PNG output preserves the provider's aligned stack.
+- SVG returns the original document URL in `assets`, with named `svg.groups` and `parentId` where present. `svg.editables` lists supported Makaron fields and current text. Use the original SVG as the full source of masks, transforms, effects, nested groups and text. A result with `svg.compatibleCanvas=false` still has its original file.
+- Use `--project <uuid|auto>` (MCP `projectId` for an existing owned project) to publish the same assets as an editable canvas. `project.url` opens that snapshot, and `makaron chat --project <id>` can continue on the saved project. `project.status=failed` means the original assets are available and project publication failed.
+- With linked assets, `--json` alone does not download files. Add `--out` to save originals locally. PNG layers use numbered files in stack order. Keep `requestId` when a result is uncertain.
+
 
 Midjourney V8.2 (`mj-v8.2`) accepts natural-language briefs and prepares the English prompt automatically. Fast returns up to 4 images, Draft up to 24 smaller drafts, and HD regenerates up to 4 higher-resolution images. Every returned image is saved; `--out scene.png` produces `scene-1.png`, `scene-2.png`, etc. A single result keeps the requested filename. Provider filtering can reduce the batch size.
 

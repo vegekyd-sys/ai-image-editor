@@ -1,5 +1,7 @@
+import type { NanoBanana3Task } from '../nano-banana-3-options';
+
 /** Models offered to new Agent and MCP requests. */
-export const IMAGE_MODEL_IDS = ['gemini', 'gemini-2.1', 'gemini-lite', 'qwen-spicy', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'wan2.7-image', 'mj-v8.2', 'seedream-5.5', 'kling-image-4.0', 'flux-3.1-image'] as const;
+export const IMAGE_MODEL_IDS = ['gemini', 'gemini-3', 'gemini-2.1', 'gemini-lite', 'qwen-spicy', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'wan2.7-image', 'mj-v8.2', 'seedream-5.5', 'kling-image-4.0', 'flux-3.1-image'] as const;
 /** Accept the old Qwen ID at API/tool boundaries; it is normalized before routing and billing. */
 export const IMAGE_MODEL_INPUT_IDS = [...IMAGE_MODEL_IDS, 'openai', 'qwen', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'] as const;
 /** Keep old IDs at the input boundary so existing clients get a capability-aware migration. */
@@ -10,7 +12,7 @@ export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
 export type ImageQuality = 'auto' | 'low' | 'medium' | 'high';
 export type ImageReasoningEffort = 'low' | 'medium' | 'high';
 export type ImageOutputFormat = 'png' | 'jpeg' | 'webp' | 'gif' | 'svg';
-export type ImageGenerationOptions = { imageQuality?: ImageQuality; imageReasoningEffort?: ImageReasoningEffort; outputFormat?: ImageOutputFormat; frameCount?: number; frameDurationMs?: number; gifFrameSize?: GifFrameSize };
+export type ImageGenerationOptions = { imageQuality?: ImageQuality; imageReasoningEffort?: ImageReasoningEffort; outputFormat?: ImageOutputFormat; nanoBananaTask?: NanoBanana3Task; frameCount?: number; frameDurationMs?: number; gifFrameSize?: GifFrameSize };
 /** GIF frame canvas: sticker = ~512px frames (about half the cost and faster), full = largest native sheet size. */
 export type GifFrameSize = 'sticker' | 'full';
 export type ImageBackground = 'auto' | 'opaque' | 'transparent';
@@ -19,6 +21,11 @@ export interface GenerateImageRequest extends ImageGenerationOptions {
   image?: string;           // input image (URL/base64). Missing = text-to-image
   prompt: string;           // model contract owns scene/context/edit preparation
   model?: string;          // explicit model preference; unknown IDs use Auto
+  maskImage?: string;        // Binary PNG paired with image for Nano Banana 3.
+  nanoBanana3Journal?: {
+    claim(request: { endpoint: string; body: unknown }): Promise<void>;
+    save(receipt: { taskId: string; status: string }): Promise<void>;
+  };
   category?: string;        // tip category (for auto-routing)
   aspectRatio?: string;
   /** Native resolution preference, planned against each image model's canvas limits. */
@@ -68,6 +75,7 @@ export interface TokenUsage {
 export interface GenerateImageResult {
   image: string | null;
   images?: string[];          // complete batch, includes image at index 0
+  svgPreview?: Buffer;        // flattened provider preview for the SVG canvas poster
   taskId?: string;
   model: ModelId;           // model that actually produced the image
   fallbackUsed: boolean;
@@ -81,7 +89,7 @@ export interface GenerateImageResult {
 export interface ModelBackend {
   id: ModelId;
   canHandle(req: GenerateImageRequest): boolean;
-  generate(req: GenerateImageRequest): Promise<{ image: string | null; images?: string[]; taskId?: string; adjustments?: string[]; usage?: TokenUsage; provider?: string }>;
+  generate(req: GenerateImageRequest): Promise<{ image: string | null; images?: string[]; svgPreview?: Buffer; taskId?: string; adjustments?: string[]; usage?: TokenUsage; provider?: string }>;
 }
 
 export const FAL_IMAGE25_IDS = ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'] as const;

@@ -22,8 +22,20 @@ vi.mock('@/components/CreditPopup', () => ({ default: () => null }));
 vi.mock('@/components/ShareButton', () => ({ default: () => null }));
 vi.mock('@/components/SaveMediaDialog', () => ({ default: () => null }));
 vi.mock('@/components/VideoResultCard', () => ({ default: () => null }));
-vi.mock('next/dynamic', () => ({ default: (load: () => unknown) => load.toString().includes('DesignEditPanel')
-  ? (props: any) => { mocks.panel = props; return <div data-testid="editable-panel" />; } : () => null }));
+vi.mock('next/dynamic', async () => {
+  const { default: DesignFieldEditor } = await import('@/components/DesignFieldEditor');
+  return { default: (load: () => unknown) => {
+    const source = load.toString();
+    if (source.includes('DesignFieldEditor')) return DesignFieldEditor;
+    if (source.includes('DesignEditPanel')) {
+      return function MockDesignEditPanel(props: any) {
+        mocks.panel = props;
+        return <div data-testid="editable-panel" />;
+      };
+    }
+    return () => null;
+  } };
+});
 import Editor from '@/components/Editor';
 
 
@@ -82,5 +94,27 @@ describe('one shared Editable permission gate', () => {
     const save = mount(false, true); await waitFor(() => expect(mocks.panel?.editables).toHaveLength(4));
     expect(mocks.canvas.onBeforeEditableEdit()).toBe(true); act(() => mocks.canvas.onUpdateProp('_pos_layer', { x: 20, y: 10 }));
     expect(mocks.canvas.designProps._pos_layer).toEqual({ x: 20, y: 10 }); await waitFor(() => expect(save).toHaveBeenCalled()); expect(mocks.push).not.toHaveBeenCalled();
+  });
+  it('keeps the text editor open and focused when Edit is requested again', async () => {
+    const save = mount(false, true);
+    await waitFor(() => expect(mocks.panel?.editables).toHaveLength(4));
+    const startFromLayer = mocks.panel.onStartEdit;
+    act(() => {
+      mocks.canvas.onSelectEditable('title');
+      mocks.canvas.onStartEditEditable('title');
+    });
+    const text = await screen.findByRole('textbox', { name: /编辑Title/ });
+    text.blur();
+    act(() => startFromLayer('title'));
+    expect(document.activeElement).toBe(text);
+    fireEvent.change(text, { target: { value: 'New title' } });
+    fireEvent.keyDown(text, { key: 'Enter', isComposing: true });
+    expect(screen.getByRole('textbox', { name: /编辑Title/ })).toBe(text);
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(screen.queryByRole('textbox', { name: /编辑Title/ })).toBeNull();
+    expect(mocks.canvas.selectedEditableId).toBe('title');
+    await waitFor(() => expect(save).toHaveBeenCalledWith(
+      'source', expect.objectContaining({ props: expect.objectContaining({ title: 'New title' }) }), expect.anything(),
+    ));
   });
 });

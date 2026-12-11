@@ -468,7 +468,7 @@ export async function* runMakaronAgent(
       ? '\n\n[Selected Agent model is text-only. Use analyze_image on the relevant Media Index entries before making image-dependent decisions.]'
       : '';
     const selectedElementNote = options?.selectedElement
-      ? `\n[User-selected Editable element] snapshotId=${options.selectedElement.snapshotId}; fieldId=${options.selectedElement.fieldId}. For an edit to this selection use inspect_element and edit_element. Move/scale use transform, editable text uses text, appearance/replacement uses content with the actual original asset. A hat attached to a baby is a subregion edit, never a scale of the whole baby. Appearance retries always start from the saved original; include the complete requested change. Do not use code or unrelated generation to bypass a failed appearance edit. Preview the returned draft and publish_draft. Do not reconstruct the composition or reset stored transforms. If the user explicitly refers to another media index, ignore this selection and follow that explicit reference.\n`
+      ? `\n[User-selected Editable element] snapshotId=${options.selectedElement.snapshotId}; fieldId=${options.selectedElement.fieldId}. For an edit to this selection use inspect_element and edit_element. To separate a named part already drawn in this canvas, use separate_svg_layer. Move/scale use transform, editable text uses text, appearance/replacement uses content with the actual original asset. A hat attached to a baby is a subregion edit, never a scale of the whole baby. Appearance retries always start from the saved original; include the complete requested change. Do not use code or unrelated generation to bypass a failed appearance edit. Preview the returned draft and publish_draft. Do not reconstruct the composition or reset stored transforms. If the user explicitly refers to another media index, ignore this selection and follow that explicit reference.\n`
       : '';
     userContent = analysisOnly ? analysisPrompt : (designInjection + selectedElementNote + prompt + textOnlyVisionNote);
   }
@@ -730,7 +730,7 @@ export async function* runMakaronAgent(
       let finalStepDeliveredArtifact = false;
       let attemptDeliveredArtifact = false;
       const attemptCommittedTools = new Set<string>();
-      let providerPaymentError: Extract<AgentStreamEvent, { type: 'error' }> | undefined;
+      let terminalImageError: Extract<AgentStreamEvent, { type: 'error' }> | undefined;
       let nonRetryableToolFailure: { message: string; code?: string } | undefined;
       let streamError: unknown;
       let lastTool = '';
@@ -1162,7 +1162,7 @@ export async function* runMakaronAgent(
           const batch = input.frames?.length ? input.frames.join(', ') : input.timestamps?.length ? input.timestamps.map(value => `${value}s`).join(', ') : '';
           const hint = batch || (input.frame !== undefined ? `frame ${input.frame}` : input.timestamp !== undefined ? `${input.timestamp}s` : 'frame 0');
           yield { type: 'status', text: translate(responseLocale, 'agent.status.capturingFrame', hint) };
-        } else if (event.toolName === 'decompose_image' || event.toolName === 'get_layerize_status') {
+        } else if (event.toolName === 'decompose_image' || event.toolName === 'get_layerize_status' || event.toolName === 'separate_svg_layer') {
           yield { type: 'status', text: translate(responseLocale, 'agent.status.layerizing') };
         } else if (event.toolName === 'generate_image') {
           yield { type: 'status', text: translate(responseLocale, 'agent.status.generatingImage') };
@@ -1335,9 +1335,11 @@ export async function* runMakaronAgent(
               message: rawMessage,
               code: typeof outputRecord.errorCode === 'string' ? outputRecord.errorCode : undefined,
             };
-            if (outputRecord.errorCode === 'image_provider_payment_required') {
+            if (outputRecord.errorCode === 'image_provider_payment_required'
+              || outputRecord.errorCode === 'nano_banana_svg_not_delivered'
+              || outputRecord.errorCode === 'nano_banana_svg_submission_unverified') {
               // Drain the current SDK step for token usage before closing the run.
-              providerPaymentError = { type: 'error', code: outputRecord.errorCode, recoverable: false, message: userFacingMessage };
+              terminalImageError = { type: 'error', code: outputRecord.errorCode, recoverable: false, message: userFacingMessage };
             }
             finalStepTextChars += userFacingMessage.trim().length;
             yield { type: 'content', text: `\n\n${userFacingMessage}` };
@@ -1438,13 +1440,16 @@ export async function* runMakaronAgent(
         }
 
         const layerizeResult = toolOutput as { status?: string; snapshotId?: string } | undefined;
-        if ((toolName === 'decompose_image' || toolName === 'get_layerize_status')
-          && layerizeResult?.status === 'completed' && typeof layerizeResult.snapshotId === 'string') {
+        const completedLayerDesign = (toolName === 'decompose_image' || toolName === 'get_layerize_status'
+          || toolName === 'generate_image' || toolName === 'separate_svg_layer')
+          && layerizeResult?.status === 'completed' && typeof layerizeResult.snapshotId === 'string';
+        if (completedLayerDesign && layerizeResult.snapshotId) {
           yield { type: 'focus_snapshot', snapshotId: layerizeResult.snapshotId };
         }
 
         // Composition output handling — emit design SSE with published flag.
-        if (toolName === 'run_code' || toolName === 'write_file' || toolName === 'publish_draft' || toolName === 'decompose_image' || toolName === 'get_layerize_status') {
+        if (toolName === 'run_code' || toolName === 'write_file' || toolName === 'publish_draft' || toolName === 'decompose_image' || toolName === 'get_layerize_status'
+          || completedLayerDesign) {
           // Design output stored in ctx.__pendingDesign → emit as SSE event
           const pendingDesign = (ctx as any).__pendingDesign;
           if (pendingDesign) {
@@ -1595,10 +1600,10 @@ export async function* runMakaronAgent(
         return;
       }
 
-      if (providerPaymentError) {
+      if (terminalImageError) {
         const usageEvent = buildUsageEvent();
         if (usageEvent) yield usageEvent;
-        yield providerPaymentError;
+        yield terminalImageError;
         return;
       }
       if (compactionFailed) {

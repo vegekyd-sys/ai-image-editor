@@ -40,7 +40,7 @@ const zhHant = {
   "design.background": "背景",
   "design.autoLayerPrompt": (index: number) => `請將 @${index} 的主要元素和背景分成可獨立移動的圖層。`,
 
-  "design.editingElement": (label: string) => `正在編輯：${label}`,
+  "design.selectedElement": (label: string) => `已選取：${label}`,
   "design.clearSelection": "取消選取",
   "design.saveBeforeEditFailed": "修改尚未儲存，請稍後重試。",
 
@@ -71,6 +71,10 @@ const zhHant = {
   'model.kling4.name': 'Kling 4.0',
   'model.kling4.desc': '文字生成與圖/影片參考，3–30 秒；影片編輯保留原聲。',
   'model.videoAutoDuration': '自動模式會為 31–45 秒的新影片選用 HappyWan。',
+  'changelog.nanoBanana3.title': 'Nano Banana 3 成為預設版本',
+  'changelog.nanoBanana3.item1': '在 Chat 裡說「用 Nano Banana」就會用 3 生成或編輯圖片。需要 2.1 時可以明確指定。',
+  'changelog.nanoBanana3.item2': '想拆圖時，可以讓 Chat 把物件分成可移動的圖層，也可以要求保留可直接編輯的文字。',
+  'changelog.nanoBanana3.item3': 'CLI 用 --image-model nano-banana 選擇 3。Makaron Skill 也已同步更新。',
   'changelog.happyWan.title': 'HappyWan 上線，一次生成最長 45 秒',
   'changelog.happyWan.item1': '支援文字生成影片，也可以混合參考圖片、影片和音訊，並同步生成聲音。',
   'changelog.happyWan.item2': '影片模型設為「自動」時，31–45 秒的新影片預設由 HappyWan 一次生成。',
@@ -1124,6 +1128,8 @@ const zhHant = {
   'model.tab.video': '影片',
   'model.tab.agent': 'Agent',
   'model.gemini.desc': '經典 Nano Banana 2，可手動選擇。',
+  'model.gemini3.name': 'Nano Banana 3',
+  'model.gemini3.desc': '精準局部編輯、透明 PNG 和可編輯文字的 SVG，最高 8K',
   'model.gemini21.name': 'Nano Banana 2.1',
   'model.gemini21.desc': '支援超寬比例、多圖融合和 4K 輸出。',
   'model.geminiLite.desc': '成本較低，適合快速草稿。',

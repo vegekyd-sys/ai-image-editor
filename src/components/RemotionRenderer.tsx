@@ -9,6 +9,7 @@ import { renderStillOnWeb, renderMediaOnWeb, type RenderMediaOnWebProgress } fro
 import { usesThreeCanvas } from '@/lib/remotion-gl';
 import { evalRemotionJSX, preloadBabel } from '@/lib/evalRemotionJSX';
 import { isFixedCanvasDesign } from '@/lib/editor/design-layer-state';
+import { isSvgCanvasDesign, SVG_CANVAS_ORIGINAL_PROP } from '@/lib/editor/svg-canvas-design';
 import { fetchPreviewImageBlob, playerLayerSources } from '@/lib/editor/layer-preview';
 export { layerPreviewSources } from '@/lib/editor/layer-preview';
 import { isRasterLayerizeDesign } from '@/lib/layerize-design';
@@ -103,7 +104,7 @@ async function resolveImageUrlsInValue(
     const entries = await Promise.all(
       Object.entries(value as Record<string, unknown>).map(async ([key, child]) => [
         key,
-        await resolveImageUrlsInValue(child, blobUrls, cache, onFailure, previewSources),
+        key === SVG_CANVAS_ORIGINAL_PROP ? child : await resolveImageUrlsInValue(child, blobUrls, cache, onFailure, previewSources),
       ] as const),
     );
     return Object.fromEntries(entries);
@@ -123,6 +124,7 @@ async function resolveDesignImageUrls(
 
 const INTERACTIVE_FONT_WAIT_MS = 500;
 const INTERACTIVE_FONT_DEADLINE_MS = 4_000;
+const EDITABLE_SVG_FONT_DEADLINE_MS = 15_000;
 const browserFontManifestCache = new Map<string, Promise<RemotionFontCatalogManifest>>();
 
 export interface BrowserRemotionFontTiming {
@@ -145,8 +147,13 @@ async function resolveBrowserFontManifest(
   code: string,
   props: Record<string, unknown>,
 ): Promise<RemotionFontCatalogManifest> {
+  // Embedded raster bytes never participate in font discovery. Keep them in
+  // the render code and leave them out of the manifest request for native SVGs.
+  const fontCode = isSvgCanvasDesign(design)
+    ? code.replace(/data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=]+/g, '')
+    : code;
   const body = JSON.stringify({
-    code,
+    code: fontCode,
     props,
     fontSubstitutions: design.fontSubstitutions || {},
   });
@@ -457,6 +464,7 @@ function CompositionPlayer({
       [key, typeof value === 'string' ? previewSources?.get(value) || value : value])),
   );
   const rasterLayers = useMemo(() => isRasterLayerizeDesign(design), [design]);
+  const editableSvg = isSvgCanvasDesign(design);
   const [inputIdentity, setInputIdentity] = useState(() => rasterLayers ? null : { code: design.code, snapshotId });
   // Code and image props resolve independently. Never run a new composition
   // against the previous snapshot's asset keys (or the inverse).
@@ -529,10 +537,17 @@ function CompositionPlayer({
         );
         const fontResult = await Promise.race([
           fontCompile,
-          new Promise<null>(resolve => {
-            setTimeout(() => resolve(null), INTERACTIVE_FONT_WAIT_MS);
+          new Promise<null>((resolve, reject) => {
+            fontWaitTimeout = setTimeout(() => {
+              if (editableSvg) reject(new Error('Editable SVG fonts did not become ready.'));
+              else resolve(null);
+            }, editableSvg ? EDITABLE_SVG_FONT_DEADLINE_MS : INTERACTIVE_FONT_WAIT_MS);
           }),
         ]);
+        clearTimeout(fontWaitTimeout);
+        // A still SVG can stay on its poster until the authored glyphs are ready.
+        // Exposing the generic fallback changes letter shapes, casing and hit boxes.
+        if (editableSvg && !fontResult?.component) throw fontResult?.error ?? new Error('Editable SVG fonts failed to load.');
 
         let comp: React.ComponentType<Record<string, unknown>>;
         let fontsSettled = true;
@@ -593,7 +608,7 @@ function CompositionPlayer({
       blobUrls.forEach(url => URL.revokeObjectURL(url));
     };
 
-  }, [design.code, design.fontSubstitutions, retryToken, notifyLoading, fontBarrier, fontRenderKey, rasterLayers]);
+  }, [design.code, design.fontSubstitutions, retryToken, notifyLoading, fontBarrier, fontRenderKey, rasterLayers, editableSvg]);
 
   // Editable text/media/transform changes should update Player input props
   // without recompiling the composition, fonts, and code.

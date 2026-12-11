@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   REMOTION_FONT_CATALOG_VERSION,
+  getLoadedRemotionFontFaces,
   internalRemotionFontFamily,
   loadPreparedRemotionFonts,
   prepareRemotionFontCode,
@@ -229,6 +230,11 @@ describe('Remotion shared font catalog', () => {
     expect(registeredFamilies).toContain('Ma Shan Zheng');
     expect(registeredFamilies).toContain(internalRemotionFontFamily('Ma Shan Zheng'));
     expect(timing.faceCount).toBe(registeredFamilies.length);
+    const face = manifest.faces.find(candidate => candidate.family === 'Ma Shan Zheng')!;
+    expect(getLoadedRemotionFontFaces(targetDocument, ['Ma Shan Zheng'], '清风')).toEqual([
+      { ...face, internalFamily: 'Ma Shan Zheng' },
+    ]);
+    expect(getLoadedRemotionFontFaces({} as Document, ['Ma Shan Zheng'], '清风')).toEqual([]);
   });
 
   it('pins catalog fonts supplied through persisted composition props', () => {

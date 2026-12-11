@@ -1,5 +1,6 @@
 'use client';
 
+import { isSvgCanvasDesign } from '@/lib/editor/svg-canvas-design';
 import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import VideoRetakeTimeline, { type VideoRetakeRange } from './VideoRetakeTimeline';
@@ -59,6 +60,7 @@ interface ImageCanvasProps {
   layerEntry?: boolean;
   designLoadFailed?: boolean;
   onLayerReady?: (snapshotId: string | null) => void;
+  onSvgLayerCanvas?: (source: { snapshotId: string; container: HTMLDivElement } | null) => void;
   timeline: string[];
   currentIndex: number;
   onIndexChange: (index: number) => void;
@@ -143,7 +145,7 @@ interface ImageCanvasProps {
 
 export default function ImageCanvas({
   projectId,
-  designSnapshotId, layerEntry = false, designLoadFailed = false, onLayerReady,
+  designSnapshotId, layerEntry = false, designLoadFailed = false, onLayerReady, onSvgLayerCanvas,
   timeline, currentIndex, onIndexChange, isEditing,
   isDraft, isDraftLoading, draftTimelineIndex, onDismissDraft, previousImage, onAnimate,
   isVideoEntry, videoUrl, videoProcessing, videoFailed, videoTaskId, videoModel, videoPosterImage, isDesktop,
@@ -870,7 +872,8 @@ export default function ImageCanvas({
     ? videoFrameLoaded
     : currentDesign ? readyDesignIdentity === designIdentity && Boolean(remotionPlayer) && !remotionLoading : imageLoaded);
   const lastReadyWasDesign = useRef(false);
-  const layerPhase = useLayerReveal(designIdentity, layerEntry, !!currentDesign && canvasReady, designContainerEl, editableFields);
+  const usesEditableSvg = isSvgCanvasDesign(currentDesign);
+  const layerPhase = useLayerReveal(designIdentity, layerEntry, !!currentDesign && canvasReady, designContainerEl, editableFields, !usesEditableSvg);
   const rendererFailed = layerEntry && currentDesign && !remotionLoading && readyDesignIdentity === designIdentity && !remotionPlayer;
   const layerLoadFailed = designLoadFailed || layerPhase === 'error';
   const layersEditable = !layerEntry || layerPhase === 'ready';
@@ -880,6 +883,12 @@ export default function ImageCanvas({
     onLayerReady?.(layersEditable ? designSnapshotId ?? null : null);
     return () => onLayerReady?.(null);
   }, [layerEntry, layersEditable, designSnapshotId, onLayerReady]);
+  const svgLayerReady = layersEditable && canvasReady && usesEditableSvg;
+  useEffect(() => {
+    if (!svgLayerReady || !designContainerEl || !designSnapshotId || !onSvgLayerCanvas) return;
+    onSvgLayerCanvas({ snapshotId: designSnapshotId, container: designContainerEl });
+    return () => onSvgLayerCanvas(null);
+  }, [svgLayerReady, designContainerEl, designSnapshotId, onSvgLayerCanvas]);
   useEffect(() => {
     if (!canvasReady) return;
     lastReadyWasDesign.current = Boolean(currentDesign);
@@ -1668,7 +1677,7 @@ export default function ImageCanvas({
               snapshotId={designSnapshotId}
               mode={isLongDesign ? 'inline' : 'fill'}
               hideControls
-              posterImage={displayImage || undefined}
+              posterImage={usesEditableSvg && !rendererFailed ? undefined : displayImage || undefined}
               showPlaybackPoster={!selectedEditableId}
               onLoading={handleRemotionLoading}
               onError={(err) => console.error('[canvas design]', err)}
@@ -1690,7 +1699,7 @@ export default function ImageCanvas({
             />
 
             {/* Poster fallback while RemotionRenderer is loading (fetching images/fonts/audio) */}
-            {remotionLoading && displayImage && (
+            {!usesEditableSvg && remotionLoading && displayImage && (
               <img
                 src={displayImage}
                 alt="poster"

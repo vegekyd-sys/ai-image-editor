@@ -1,10 +1,14 @@
 import { NextRequest } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { generateImage } from '@/lib/model-router';
-import { planImageGeneration } from '@/lib/image-model-capabilities';
+import { normalizeImageModelId, planImageGeneration } from '@/lib/image-model-capabilities';
 import { generateTipsPreviewImageOpenRouter, TIPS_PREVIEW_IMAGE_MODEL } from '@/lib/gemini';
 import { NanoBanana21RequestError, NANO_BANANA_21_MODEL } from '@/lib/models/nano-banana-21';
 import { requireCredits, deductByTokens, deductCredits, isBillingEnabled } from '@/lib/billing/credits';
+import { NANO_BANANA_3_ID } from '@/lib/nano-banana-3-options';
+import { NanoBanana3RequestError } from '@/lib/models/nano-banana-3';
+import { imageAdmissionCredits } from '@/lib/billing/image-pricing';
+import { imagePricingInput } from '@/lib/billing/image-pricing-policy';
 import { getTokenRate } from '@/lib/billing/token-rates';
 import { getToolPrice } from '@/lib/billing/pricing';
 import { FREE_MEDIA_ENABLED } from '@/lib/free-media-policy';
@@ -39,9 +43,22 @@ export async function POST(req: NextRequest) {
     }
     const transparent = background === 'transparent';
     const spicyFirst = isNsfw === true || (!transparent && category === 'enhance');
-    const nano21Preview = TIPS_PREVIEW_IMAGE_MODEL === NANO_BANANA_21_MODEL;
-    const routePlan = transparent || spicyFirst ? planImageGeneration({ image, prompt: editPrompt, aspectRatio, background, category, isNsfw, model: spicyFirst ? 'qwen-spicy' : undefined }) : undefined;
-    if (routePlan?.model.startsWith('gpt-image-2.6') && await isBillingEnabled()) {
+    const tipsModel = normalizeImageModelId(TIPS_PREVIEW_IMAGE_MODEL);
+    const nano21Preview = tipsModel === 'gemini-2.1';
+    const model = spicyFirst ? 'qwen-spicy' : !transparent && tipsModel === NANO_BANANA_3_ID ? NANO_BANANA_3_ID : undefined;
+    const routePlan = transparent || model
+      ? planImageGeneration({ image, prompt: editPrompt, aspectRatio, background, category, isNsfw, model })
+      : undefined;
+    if (routePlan?.model === NANO_BANANA_3_ID && await isBillingEnabled()) {
+      let credits: number;
+      try {
+        credits = await imageAdmissionCredits(routePlan.model, imagePricingInput(routePlan.request));
+      } catch {
+        return Response.json({ error: 'Nano Banana 3 pricing is not configured.', code: 'pricing_unavailable' }, { status: 503 });
+      }
+      const check = await requireCredits(user.id, credits);
+      if (!check.ok) return check.response;
+    } else if (routePlan?.model.startsWith('gpt-image-2.6') && await isBillingEnabled()) {
       const rate = await getTokenRate(routePlan.model);
       if (!rate || !Number.isFinite(rate.markup) || rate.markup <= 0) {
         return Response.json({ error: 'GPT Image 2.6 pricing is not configured.', code: 'pricing_unavailable' }, { status: 503 });
@@ -55,7 +72,7 @@ export async function POST(req: NextRequest) {
       }
       const check = await requireCredits(user.id, Math.ceil((0.0336 + 1120 * 1.5 / 1_000_000) * rate.markup / 0.01));
       if (!check.ok) return check.response;
-    } else if (!transparent || routePlan?.model === 'qwen-spicy') {
+    } else if (!routePlan || routePlan.model === 'qwen-spicy') {
       // The first provider determines the initial quote. A failed Lite attempt
       // gets a separate Spicy preflight before the more expensive fallback.
       const toolName = spicyFirst ? 'edit_image_qwen-spicy' : 'preview';
@@ -73,7 +90,7 @@ export async function POST(req: NextRequest) {
 
     let liteResult: Awaited<ReturnType<typeof generateTipsPreviewImageOpenRouter>> = { image: null };
     let previewBlocked = false;
-    if (!spicyFirst && !transparent) {
+    if (!routePlan) {
       try {
         liteResult = await generateTipsPreviewImageOpenRouter(image, editPrompt, aspectRatio);
         if (nano21Preview && !liteResult.image) throw new NanoBanana21RequestError('Nano Banana 2.1 returned no image.');
@@ -85,7 +102,7 @@ export async function POST(req: NextRequest) {
         console.warn('[preview] Preview rejected; checking Spicy fallback:', error);
       }
     }
-    if (!liteResult.image && !spicyFirst && !transparent) {
+    if (!liteResult.image && !routePlan) {
       // generateImage may fall back from Gemini to Spicy. Never submit that
       // paid fallback using only the cheaper Lite preview balance check.
       const spicyPrice = await getToolPrice('edit_image_qwen-spicy');
@@ -95,7 +112,7 @@ export async function POST(req: NextRequest) {
     }
     const result = liteResult.image
       ? { image: liteResult.image, model: nano21Preview ? 'gemini-2.1' as const : 'gemini' as const, fallbackUsed: false, contentBlocked: undefined, usage: liteResult.usage }
-      : await generateImage(routePlan?.request ?? { image, prompt: editPrompt, aspectRatio, background, category, isNsfw, ...(!spicyFirst && !transparent ? { model: 'qwen-spicy' as const } : {}) });
+      : await generateImage(routePlan?.request ?? { image, prompt: editPrompt, aspectRatio, background, category, isNsfw, model: 'qwen-spicy' });
 
     // Do not return a generated image until its debit and usage log commit.
     // Token usage can be billable even when the provider returned no image.
@@ -113,6 +130,7 @@ export async function POST(req: NextRequest) {
           'providerCostUsd' in result.usage ? result.usage.providerCostUsd : undefined,
         );
       } else if (result.image) {
+        if (result.model === NANO_BANANA_3_ID) throw new Error('Nano Banana 3 usage receipt required');
         const toolName = result.model === 'gemini' ? 'preview' : `edit_image_${result.model}`;
         await deductCredits(user.id, null, toolName);
       }
@@ -142,6 +160,9 @@ export async function POST(req: NextRequest) {
       { headers: { 'Content-Type': 'application/json' } }
     );
   } catch (error) {
+    if (error instanceof NanoBanana3RequestError) {
+      return Response.json({ error: error.message, code: 'preview_generation_failed', taskId: error.taskId }, { status: 503 });
+    }
     console.error('Preview API error:', error);
     return new Response(
       JSON.stringify({ error: 'Failed to generate preview' }),

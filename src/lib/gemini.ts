@@ -10,7 +10,9 @@ import { getPromptLanguage, getTipsLanguageInstruction, normalizeLocale } from '
 import { DEFAULT_IMAGE_EDIT_SYSTEM_PROMPT, getChatSystemPrompt } from './chat-response-policy';
 import { getTipsPromptTemplate } from './tips-response-policy';
 import type { TokenUsage } from './models/types';
-import { nanoBanana21Backend, NANO_BANANA_21_MODEL } from './models/nano-banana-21';
+import { normalizeImageModelId } from './image-model-capabilities';
+import { NANO_BANANA_3_MODEL } from './nano-banana-3-options';
+import { nanoBanana21Backend } from './models/nano-banana-21';
 
 const LOG_FILE = '/tmp/tips-timing.log';
 function tlog(msg: string) {
@@ -50,7 +52,7 @@ export function getClassicImageBillingId(): string {
 }
 const TIPS_OPENROUTER_MODEL = normalizeOpenRouterModel(process.env.TIPS_MODEL || OPENROUTER_MODEL);
 // Text and preview models have separate configuration, so either can be evaluated or rolled back.
-export const TIPS_PREVIEW_IMAGE_MODEL = normalizeOpenRouterModel(process.env.TIPS_PREVIEW_IMAGE_MODEL || NANO_BANANA_21_MODEL);
+export const TIPS_PREVIEW_IMAGE_MODEL = process.env.TIPS_PREVIEW_IMAGE_MODEL?.trim() || NANO_BANANA_3_MODEL;
 
 // Tips text stays on Gemini via OpenRouter by default, with direct Google as fallback.
 type TipsProvider = 'openrouter' | 'google';
@@ -683,7 +685,7 @@ export async function generateTipsPreviewImageOpenRouter(
   aspectRatio?: string,
 ): Promise<{ image: string | null; usage?: TokenUsage }> {
   const modelId = normalizeOpenRouterModel(TIPS_PREVIEW_IMAGE_MODEL);
-  if (modelId === NANO_BANANA_21_MODEL) {
+  if (normalizeImageModelId(TIPS_PREVIEW_IMAGE_MODEL) === 'gemini-2.1') {
     return nanoBanana21Backend.generate({ image: imageBase64, prompt: editPrompt, aspectRatio, imageResolution: '1K' });
   }
   const thinkingEffort = (process.env.TIPS_PREVIEW_THINKING || 'low') as OpenRouterReasoningEffort;

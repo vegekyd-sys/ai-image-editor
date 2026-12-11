@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isPaintedEditableHit, pendingEditableAlphaAtPoint, pickPaintedEditable } from '@/lib/editor/editable-image-alpha';
+import { editablePaintedBox, isPaintedEditableHit, pendingEditableAlphaAtPoint, pickPaintedEditable, warmEditableSvgRasters } from '@/lib/editor/editable-image-alpha';
 
 let sourceId = 0;
 const pixels = new WeakMap<HTMLImageElement, number[]>();
@@ -45,6 +45,89 @@ describe('painted editable hit testing', () => {
     await pendingEditableAlphaAtPoint(rects, 25, 25);
     expect(pickPaintedEditable(rects, 25, 25)).toBe('baby');
     expect(pickPaintedEditable(rects, 75, 25)).toBe('brother');
+  });
+
+  it('places handles around the visible pixels of an existing padded layer', async () => {
+    const node = image('padded', [0, 255]);
+    const pending: Promise<void>[] = [];
+    expect(editablePaintedBox(node, promise => pending.push(promise))).toBeUndefined();
+    await Promise.all(pending);
+    const geometry = editablePaintedBox(node, () => {});
+    expect(geometry?.rect).toEqual({ left: 50, right: 100, top: 0, bottom: 50, width: 50, height: 50 });
+    expect(geometry?.padding).toEqual({ left: -50, right: 0, top: 0, bottom: 0 });
+  });
+
+  it('uses the visible SVG subject to pick its handle ahead of the background', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.innerHTML = '<g data-makaron-svg-link="mug"><image/><text data-editable="label">Coffee</text></g><rect data-editable="table"/>';
+    const handle = document.createElement('div');
+    const subject = svg.querySelector('image')!;
+    const label = svg.querySelector('text')! as unknown as HTMLElement;
+    const table = svg.querySelector('rect')! as unknown as HTMLElement;
+    const bounds = { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 50, width: 100, height: 50, toJSON() {} };
+    for (const node of [handle, label, table]) node.getBoundingClientRect = () => bounds;
+    const rects = [{ id: 'table', domEl: table }, { id: 'mug', domEl: handle }, { id: 'label', domEl: label }];
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [subject, table] });
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('mug');
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [label, subject, table] });
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('label');
+  });
+
+  it('picks an SVG text glyph through the bounds of a full-canvas raster reference', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.innerHTML = '<defs><g id="art"><image/></g></defs><g data-editable="text"><text>Lobby</text></g><g data-editable="art" data-editable-canvas-cover><use href="#art"/></g>';
+    document.body.append(svg);
+    const [label, art] = svg.querySelectorAll<HTMLElement>('[data-editable]');
+    const reference = art.querySelector('use')!;
+    const glyph = label.querySelector('text')!;
+    const bounds = { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 50, width: 100, height: 50, toJSON() {} };
+    for (const node of [label, art]) node.getBoundingClientRect = () => bounds;
+    const rects = [{ id: 'text', domEl: label }, { id: 'art', domEl: art }];
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [reference, glyph] });
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('text');
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [reference] });
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('art');
+  });
+
+  it('picks visible rear artwork through clear SVG use pixels', async () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.innerHTML = '<defs><image id="front-source" href="data:image/png;base64,AAAB"/></defs><rect data-editable="rear"/><g data-editable="front"><use href="#front-source"/></g>';
+    document.body.append(svg);
+    const [rear, front] = svg.querySelectorAll<HTMLElement>('[data-editable]');
+    const source = svg.querySelector('image')!;
+    const reference = svg.querySelector('use')!;
+    const length = (value: number) => ({ baseVal: { value } });
+    Object.defineProperties(source, {
+      x: { value: length(0) }, y: { value: length(0) },
+      width: { value: length(100) }, height: { value: length(50) },
+      transform: { value: { baseVal: { numberOfItems: 0 } } },
+      preserveAspectRatio: { value: { baseVal: { align: 1 } } },
+    });
+    const transform = {
+      a: 1, b: 0, c: 0, d: 1, e: 0, f: 0,
+      translate: () => transform, inverse: () => transform, multiply: () => transform,
+    };
+    Object.defineProperties(front, {
+      getBBox: { value: () => ({ x: 0, y: 0, width: 100, height: 50 }) },
+      getScreenCTM: { value: () => transform },
+    });
+    Object.defineProperties(reference, {
+      x: { value: length(0) }, y: { value: length(0) },
+      getScreenCTM: { value: () => transform },
+    });
+    vi.stubGlobal('DOMPoint', class { constructor(private x: number, private y: number) {} matrixTransform() { return { x: this.x, y: this.y }; } });
+    vi.stubGlobal('Image', function () { return image('probe', [0, 255]); });
+    const bounds = { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 50, width: 100, height: 50, toJSON() {} };
+    for (const node of [rear, front]) node.getBoundingClientRect = () => bounds;
+    const rects = [{ id: 'rear', domEl: rear }, { id: 'front', domEl: front }];
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [reference, rear] });
+    warmEditableSvgRasters(front);
+    await Promise.resolve();
+    expect(pickPaintedEditable(rects, 25, 25)).toBe('rear');
+    expect(pickPaintedEditable(rects, 75, 25)).toBe('front');
+    expect(editablePaintedBox(front, () => {})?.padding).toEqual({ left: -50, right: 0, top: 0, bottom: 0 });
+    expect(isPaintedEditableHit(front, 25, 25)).toBe(false);
+    expect(isPaintedEditableHit(front, 75, 25)).toBe(true);
   });
 
   it('does not restore a rectangular hit when every layer is transparent', async () => {

@@ -33,6 +33,14 @@ AI 图片编辑/生成。支持 4 种 skill 模板。
 
 FLUX 3.1 Image 用 `model: "flux-3.1-image"` 指定。支持 1K、2K、4K 的 JPEG/PNG 与最多 10 张 HTTPS 参考原图。省略 `imageQuality` 或设为 `low` 即走 BFL 原厂 Fast，`high` 选择 Quality。可选 `flux31BoundingBoxes` 用 0–1 的坐标指定物体位置或编辑对象。请为每次生成提供稳定的 `imageRequestId` UUID。
 
+**Nano Banana 3 分层**
+
+在托管 MCP 中设置 `model: "gemini-3"`，并为本次生成提供唯一的 UUID `imageRequestId`。
+
+- PNG 分层传 `image` 与 `nanoBananaTask: "layers"`。从 `structuredContent.layers` 读取底到顶的顺序和画布坐标。用每层的 `id` 在 `assets` 中查对应原始 PNG。
+- SVG 分层传 `outputFormat: "svg"`。从 `assets` 下载完整 SVG，从 `structuredContent.svg` 读取命名组、父组及可编辑字段。可传 `independentSvgParts: [{ id, label }]` 指定仍从属于父组、同时能独立移动的子图层。
+- 可选 `projectId` 将结果保存到账号自己的项目。保存成功后，`structuredContent.project.url` 打开对应画布。若画布保存失败，`project.status` 为 `failed`，原件仍从 `assets` 读取。
+
 **Skill 说明：**
 - `enhance` — 专业增强（电影感光影、色彩分级、景深）
 - `creative` — 添加与场景有因果关系的趣味元素

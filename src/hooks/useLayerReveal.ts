@@ -4,7 +4,7 @@ import type { EditableField } from '@/types';
 
 type Phase = 'loading' | 'revealing' | 'ready' | 'error';
 
-export function useLayerReveal(identity: object, enabled: boolean, playerReady: boolean, container: HTMLElement | null, fields?: EditableField[]) {
+export function useLayerReveal(identity: object, enabled: boolean, playerReady: boolean, container: HTMLElement | null, fields?: EditableField[], animate = true) {
   const tintId = 'layer-ready-' + useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [result, setResult] = useState<{ identity: object; phase: Phase } | null>(null);
   const completed = useRef<{ identity: object; container: HTMLElement } | null>(null);
@@ -34,7 +34,7 @@ export function useLayerReveal(identity: object, enabled: boolean, playerReady: 
       }
       if (cancelled) return;
       const foreground = elements.filter(element => readEditableRuntimeId(element) !== 'layer_0');
-      if (foreground.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (animate && foreground.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         setResult({ identity, phase: 'revealing' });
         // Mix the selection pink into RGB while preserving each layer's alpha.
         // One shared matrix animates all layers without changing their image URLs.
@@ -110,6 +110,6 @@ export function useLayerReveal(identity: object, enabled: boolean, playerReady: 
       cancelAnimationFrame(tintFrame);
       tintSvg?.remove();
     };
-  }, [identity, enabled, playerReady, container, ids, tintId]);
+  }, [identity, enabled, playerReady, container, ids, tintId, animate]);
   return enabled && playerReady && result?.identity === identity ? result.phase : 'loading';
 }

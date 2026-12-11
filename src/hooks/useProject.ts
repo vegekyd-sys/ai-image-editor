@@ -114,15 +114,15 @@ export function useProject(projectId: string, userId: string) {
         if (!design && urlData?.publicUrl) {
           // Cache-bust: design JSON is updated in-place via upsert, CDN caches stale version
           const bustUrl = `${urlData.publicUrl}?t=${Date.now()}`
-          const res = await fetch(bustUrl, { signal: AbortSignal.timeout(5000) }).catch(() => null)
-          if (res?.ok) {
-            design = await res.json()
-          }
+          design = await fetch(bustUrl, { signal: AbortSignal.timeout(5000) })
+            .then(res => res.ok ? res.json() : null)
+            .catch(() => null)
         }
         if (!design) {
+          const timeout = snap === openingSnapshot && openingLayers ? 15000 : 5000
           const fallbackRes = await fetch(
             `/api/workspace/read?projectId=${encodeURIComponent(projectId)}&path=${encodeURIComponent(dp)}`,
-            { signal: AbortSignal.timeout(5000) },
+            { signal: AbortSignal.timeout(timeout) },
           )
           if (fallbackRes.ok) {
             const payload = await fallbackRes.json()
