@@ -312,7 +312,7 @@ describe('agent media scenario matrix', () => {
     expect(agentTs).toContain('animation.durationInSeconds matches the final frame count')
     expect(agentTs).toContain('normalizeCompositionAnimation')
     expect(compositionDuration).toContain('inferCompositionTotalFrames')
-    expect(agentTs).toContain('resolveMediaMarkersInValue')
+    expect(agentTs).toContain('bindCompositionMedia')
     expect(designHarness).toContain('a Media Index marker could not be resolved')
     expect(agentTs).not.toContain('[Current Remotion composition code')
     expect(agentTs).not.toContain('[Current design code')

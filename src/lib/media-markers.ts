@@ -10,14 +10,17 @@ export function extractUserReferencedMediaIndices(value: string): number[] {
   return [...indices].sort((a, b) => a - b);
 }
 
-export function resolveMediaMarkersInString(value: string, mediaUrls: string[]): string {
+type MediaMarkerSources = string[] | ((mediaIndex: number) => string | undefined);
+
+export function resolveMediaMarkersInString(value: string, mediaUrls: MediaMarkerSources): string {
   return value.replace(MEDIA_MARKER_PATTERN, (marker, rawIndex) => {
-    const media = mediaUrls[Number(rawIndex) - 1];
+    const index = Number(rawIndex);
+    const media = typeof mediaUrls === 'function' ? mediaUrls(index) : mediaUrls[index - 1];
     return media || marker;
   });
 }
 
-export function resolveMediaMarkersInValue(value: unknown, mediaUrls: string[]): unknown {
+export function resolveMediaMarkersInValue(value: unknown, mediaUrls: MediaMarkerSources): unknown {
   if (typeof value === 'string') return resolveMediaMarkersInString(value, mediaUrls);
   if (Array.isArray(value)) return value.map(item => resolveMediaMarkersInValue(item, mediaUrls));
   if (value && typeof value === 'object') {

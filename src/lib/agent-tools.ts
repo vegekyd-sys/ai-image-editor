@@ -87,7 +87,7 @@ import {
   compositionPartsPrefix,
 } from './composition-parts';
 import { compileSavedCompositionPart } from './composition-workspace-runner';
-import { resolveMediaMarkersInString, resolveMediaMarkersInValue } from './media-markers';
+import { bindCompositionMedia } from './composition-media';
 import { isDirectRemotionCompositionSource } from './remotion-code-normalization';
 import { applyTextEdits, resolveCompositionPatchBase } from './composition-patch-base';
 import {
@@ -5152,6 +5152,7 @@ Path is auto-generated from the current project and output type. Just provide a 
               workspaceId,
               partPath: savePath,
               snapshotImages: ctx.snapshotImages,
+              snapshotRows: await refreshSnapshotUrls(ctx),
               audioAttachments: ctx.audioAttachments,
               metadata: compositionMetadata,
             });
@@ -5388,7 +5389,6 @@ function createRunCodeTool(
             return { type: 'text' as const, content: `Code file not found or empty: ${code_path}` };
           }
         }
-        if (code_path) (ctx as any).__lastCodeFilePath = code_path;
         console.log(`🔧 [run_code] ${desc || 'executing code'}...`);
         const startTime = Date.now();
         let resolvedComposition = composition;
@@ -5452,19 +5452,17 @@ function createRunCodeTool(
             return { type: 'text' as const, content: `Composition parts failed: ${error instanceof Error ? error.message : String(error)}` };
           }
         }
-        // Store raw code for write_file({ fromLastRunCode: true })
-        (ctx as any).__lastRunCode = resolvedComposition ? JSON.stringify(resolvedComposition, null, 2) : executableCode;
+        // Keep write_file({ fromLastRunCode: true }) on the earlier output if media binding is blocked.
+        const rememberRunCode = () => {
+          if (code_path) (ctx as any).__lastCodeFilePath = code_path;
+          (ctx as any).__lastRunCode = resolvedComposition ? JSON.stringify(resolvedComposition, null, 2) : executableCode;
+        };
 
         // Refresh snapshotImages URLs from DB — ensures URLs are valid
-        if (ctx.supabase && ctx.projectId) {
-          try {
-            await refreshSnapshotUrls(ctx);
-          } catch (e) {
-            console.warn('⚠️ [run_code] failed to refresh snapshot URLs:', e);
-          }
-        }
+        let snapshotRows = await refreshSnapshotUrls(ctx);
 
         if (runtime === 'node') {
+          rememberRunCode();
           if (!executableCode) {
             return { type: 'text' as const, content: 'Node media runtime requires executable code or code_path; composition is only for Remotion first drafts.' };
           }
@@ -5614,7 +5612,7 @@ function createRunCodeTool(
               const v = validateImageIndex(ctx.snapshotImages, ref);
               if (v.error) return { type: 'text' as const, content: v.error };
             }
-            const snapshotRows = await refreshSnapshotUrls(ctx);
+            snapshotRows = await refreshSnapshotUrls(ctx);
             if (ctx.supabase && ctx.projectId && !snapshotRows.length) {
               throw new Error('Unable to load timeline media types for composition inputs.');
             }
@@ -5641,6 +5639,7 @@ function createRunCodeTool(
 
           // Handle result types — be flexible about what Agent returns
           if (!result) {
+            rememberRunCode();
             return { type: 'text' as const, content: 'Code executed but returned nothing. Make sure to return a value.' };
           }
 
@@ -5735,10 +5734,12 @@ function createRunCodeTool(
               code = edited.text;
             }
             const mergedProps = mergePatchProps(baseDesign.props, resolveCompositionAudioProps(result.props, ctx.audioAttachments));
+            const media = bindCompositionMedia(code, mergedProps, ctx.snapshotImages, snapshotRows);
+            if ('error' in media) return { type: 'text' as const, content: media.error };
+            rememberRunCode();
             const patched = {
               ...baseDesign,
-              code: resolveMediaMarkersInString(code, ctx.snapshotImages),
-              props: resolveMediaMarkersInValue(mergedProps, ctx.snapshotImages) as Record<string, unknown> | undefined,
+              ...media,
             };
             if ((baseDesign as Record<string, unknown>).__makaronScaffold === true) {
               delete (patched as Record<string, unknown>).__makaronScaffold;
@@ -5823,15 +5824,15 @@ function createRunCodeTool(
             });
             if (promiseError) return { type: 'text' as const, content: promiseError };
             // ── Composition harness: compile + image reference checks ──
-            const resolvedCode = resolveMediaMarkersInString(result.code, ctx.snapshotImages);
             const inheritsDesignProps = resolvedComposition && !composition && !composition_parts;
             const audioResolvedProps = inheritsDesignProps
               ? result.props
               : resolveCompositionAudioProps(result.props, ctx.audioAttachments);
-            const resolvedProps = resolveMediaMarkersInValue(audioResolvedProps, ctx.snapshotImages) as Record<string, unknown> | undefined;
+            const media = bindCompositionMedia(result.code, audioResolvedProps, ctx.snapshotImages, snapshotRows);
+            if ('error' in media) return { type: 'text' as const, content: media.error };
+            rememberRunCode();
             const normalizedComposition = {
-              code: resolvedCode,
-              props: resolvedProps,
+              ...media,
               editables: result.editables,
               animation,
             };
@@ -5841,7 +5842,7 @@ function createRunCodeTool(
             }
             const aspectError = await validateCompositionMediaAspect(ctx, {
               code: normalizedComposition.code,
-              props: resolvedProps,
+              props: normalizedComposition.props,
               width: result.width,
               height: result.height,
             }, target_aspect_ratio, video_layout);
@@ -5864,7 +5865,7 @@ function createRunCodeTool(
               code: normalizedComposition.code,
               width: result.width || 1080,
               height: result.height || 1350,
-              props: resolvedProps,
+              props: normalizedComposition.props,
               animation,
               description: autoDesc,
               ...(video_layout ? { videoLayout: video_layout } : {}),
@@ -5903,6 +5904,7 @@ function createRunCodeTool(
             return { type: 'text' as const, code_path: autosave.path, content: `Composition ready — draft ${draftIdx} autosaved to ${autosave.path}. If this changed trim timing, confirm animation.durationInSeconds matches the final frame count. If this includes transitions, subtitles, overlays, trim timing, cropping, or will be published, call preview_frame with design_path if the run resumes later. After QA, use publish_draft({ design_path: "${autosave.path}" }) when the editable composition should appear in the timeline.${remotionFontWarningText(designPayload)}` };
           }
 
+          rememberRunCode();
           // Helper: handle sharp image result — auto-sends to frontend (no draft/publish needed)
           const handleImageResult = async (b64: string, mime: string): Promise<{ type: 'image'; base64Data: string; mimeType: string; description?: string }> => {
             pushImage(b64, mime);
@@ -5942,6 +5944,7 @@ function createRunCodeTool(
           // Fallback: stringify
           return { type: 'text' as const, content: JSON.stringify(result, null, 2) };
         } catch (e) {
+          rememberRunCode();
           const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
           const msg = e instanceof Error ? e.message : String(e);
           console.error(`❌ [run_code] failed in ${elapsed}s:`, msg);
