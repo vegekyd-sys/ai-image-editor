@@ -9,6 +9,8 @@ import { createKlingImage4Journal } from './models/kling-image4-journal';
 import { createModelPriceTool } from './model-price-tool';
 import { validatePrimaryVideoFraming } from './composition-video-framing';
 import { mediaContentTypeOrBinary } from './media-content-type';
+import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import { tool } from 'ai';
 import { after } from 'next/server';
 import { z } from 'zod';
@@ -4910,6 +4912,22 @@ Use this to read skill instructions (SKILL.md), reference images, or your memory
     });
 }
 
+function normalizeUnicodeCodePath(filePath: string): string {
+  if (!/\P{ASCII}/u.test(filePath)) return filePath;
+
+  // Use the same path for Storage, the workspace index, and the caller.
+  return filePath.replace(/\\/g, '/').split('/').map((segment, index, segments) => {
+    if (!/[^A-Za-z0-9_.!()*' &$=@;:+,-]/.test(segment)) return segment;
+
+    const hash = createHash('sha256').update(segment, 'utf16le').digest('hex').slice(0, 32);
+    const safeSegment = `unicode-${hash}`;
+    if (index < segments.length - 1) return safeSegment;
+
+    const extension = posix.extname(segment);
+    return `${safeSegment}${/^\.[a-z0-9]{1,16}$/i.test(extension) ? extension : '.js'}`;
+  }).join('/');
+}
+
 function createWriteCodeFileTool(
   { ctx }: AgentToolFactoryScope,
 ) {
@@ -4934,9 +4952,10 @@ Use this for substantial programmable video or media work: write the Remotion/No
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-|-$/g, '')
           .slice(0, 48) || 'composition-code';
-        const savePath = filePath || (kind === 'node'
-          ? `${ctx.projectId}/media-code/${slug}.js`
-          : `${ctx.projectId}/code/${slug}.js`);
+        const directory = kind === 'node' ? 'media-code' : 'code';
+        const savePath = filePath
+          ? normalizeUnicodeCodePath(filePath)
+          : `${ctx.projectId}/${directory}/${slug}.js`;
         const result = await workspace.writeFile(savePath, content, ctx.supabase, ctx.userId, 'text/javascript');
         if (!result.success) {
           return { success: false, message: `Write failed: ${result.error}` };
