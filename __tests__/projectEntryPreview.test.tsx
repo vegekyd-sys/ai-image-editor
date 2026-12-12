@@ -81,4 +81,15 @@ describe('early project media handoff', () => {
     fireEvent.error(video)
     expect(video.getAttribute('src')).toBe(fallback)
   })
+
+  it('plays a published Lambda output directly without CORS or proxy fallback', () => {
+    const object = 'remotionlambda-useast1-abcdefghij/renders/abcdefghij/out.mp4'
+    const url = `https://s3.us-east-1.amazonaws.com/${object}#t=8,15`
+    const { container } = render(<ProjectEntryPreview projectId="project" imageUrl={null} videoUrl={url}
+      videoTaskId="remotion-export-12345678-1234-1234-1234-123456789abc" videoPath={`s3://${object}`} />)
+    const video = container.querySelector('video')!
+    expect(video.hasAttribute('crossorigin')).toBe(false)
+    fireEvent.error(video)
+    expect(video.getAttribute('src')).toBe(url)
+  })
 })
