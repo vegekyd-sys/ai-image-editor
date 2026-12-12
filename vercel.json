@@ -6,7 +6,8 @@
       "codex/soft-compaction-recovery": false,
       "codex/export-project-audio-owner-repair": false,
       "codex/stable-composition-audio": false,
-      "codex/tips-settle-before-delivery": false
+      "codex/tips-settle-before-delivery": false,
+      "codex/agent-inline-project-admission": false
     }
   },
   "crons": [
