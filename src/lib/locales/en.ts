@@ -1146,6 +1146,7 @@ const en = {
   'agent.error.executionTokenBudget': 'This run reached its input token limit and stopped. Check the project for saved results before starting another run.',
   'agent.error.contextLength': 'The project context exceeds this model’s input limit. Automatic retries have stopped. Your messages, assets and drafts are preserved.',
   'agent.error.referenceImageUnavailable': 'The model could not load a reference image. Replace it with a JPEG or PNG that opens correctly, or remove it and try again.',
+  'agent.error.codexModelUnavailable': 'This model is unavailable on the Codex plan. Choose another Codex model to continue.',
   'agent.error.fatal': 'The model stopped before completing this request and no resumable draft was saved. Please retry the request.',
   'agent.error.connectionEnded': 'The agent connection ended without a completed result. Your saved work is preserved; send “continue” to resume.',
   'agent.error.runtimeDraftSaved': 'The agent runtime stopped, but your draft was saved. Send “continue” to resume from it.',

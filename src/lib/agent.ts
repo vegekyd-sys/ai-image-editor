@@ -1599,6 +1599,7 @@ export async function* runMakaronAgent(
       if (
         !nonRetryableToolFailure && assessment.code !== 'context_length_exceeded'
         && assessment.code !== 'reference_image_unavailable'
+        && assessment.code !== 'codex_model_unavailable'
         && (attemptBudgetReached || stepBudgetReached)
       ) {
         assessment = {
@@ -1638,6 +1639,7 @@ export async function* runMakaronAgent(
       const canFallbackFromSubscription = (runtime.spec.provider === 'codex-subscription'
         || runtime.spec.provider === 'grok-subscription'
         || runtime.spec.provider === 'openai')
+        && assessment.code !== 'codex_model_unavailable'
         && !options?.execution
         && !firstContentAt
         && !attemptDeliveredArtifact
@@ -1757,6 +1759,7 @@ export async function* runMakaronAgent(
       const errorMessageKey = recoverable ? 'agent.error.recoverable'
         : contextOverflow ? 'agent.error.contextLength'
         : assessment.code === 'reference_image_unavailable' ? 'agent.error.referenceImageUnavailable'
+        : assessment.code === 'codex_model_unavailable' ? 'agent.error.codexModelUnavailable'
         : 'agent.error.fatal';
       const usageEvent = buildUsageEvent();
       if (usageEvent) yield usageEvent;

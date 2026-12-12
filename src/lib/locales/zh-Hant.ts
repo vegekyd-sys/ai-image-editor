@@ -1020,6 +1020,7 @@ const zhHant = {
   'agent.error.executionTokenBudget': '本次任務已達累計輸入量上限，Agent 已停止。請先在專案中查看已儲存的結果，再決定是否繼續。',
   'agent.error.contextLength': '專案上下文超過了目前模型能讀取的長度，已停止自動接續。現有訊息、素材和草稿仍保留。',
   'agent.error.referenceImageUnavailable': '模型無法讀取本次請求中的一張參考圖。請換成可正常開啟的 JPEG 或 PNG 圖片，或移除該圖後再試。',
+  'agent.error.codexModelUnavailable': '目前的 Codex 方案無法使用此模型。請選擇其他 Codex 模型後繼續。',
   'agent.error.fatal': '模型在完成這次要求前停止，且沒有可恢復的草稿。請重新傳送要求。',
   'agent.error.connectionEnded': 'Agent 連線在完成結果前結束。已儲存的工作會保留，傳送「繼續」即可恢復。',
   'agent.error.runtimeDraftSaved': 'Agent 執行環境已停止，但草稿已儲存。傳送「繼續」即可從草稿恢復。',
