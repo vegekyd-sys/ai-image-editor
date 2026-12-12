@@ -268,6 +268,7 @@ export default function Editor({
   const [returningToSave, setReturningToSave] = useState(false);
   const [cachedCredits] = useState<CreditsPayload | null>(() => readNativeJSONCache<CreditsPayload>('/api/billing/credits'));
   const [creditBalance, setCreditBalance] = useState<number>(() => cachedCredits?.balance ?? 0);
+  const receivedTipsCreditBalance = useRef(false);
   const [creditSubscription, setCreditSubscription] = useState<{ planId: string; status: string } | null>(() => cachedCredits?.subscription ?? null);
   const [creditExhausted, setCreditExhausted] = useState(false);
   const [creditSuccess, setCreditSuccess] = useState(false);
@@ -279,8 +280,10 @@ export default function Editor({
       if (!r.ok) throw new Error('Failed to load credits');
       return r.json();
     }).then(data => {
-      writeNativeJSONCache('/api/billing/credits', data);
-      setCreditBalance(data.balance ?? 0);
+      if (!receivedTipsCreditBalance.current) {
+        writeNativeJSONCache('/api/billing/credits', data);
+        setCreditBalance(data.balance ?? 0);
+      }
       setCreditSubscription(data.subscription ?? null);
     }).catch(() => {});
   }, []);
@@ -1348,7 +1351,40 @@ const isTipsFetchingRef = useRef(isTipsFetching);
     }
   }, [generatePreviewForTip, onUpdateTips, projectId]);
 
-  // Fetch tips through three parallel category calls.
+  const receiveTips = useCallback(async (response: Response, onTip: (tip: Tip) => void) => {
+    if (response.status === 402) {
+      try {
+        const data = await response.json();
+        if (typeof data.balance === 'number') {
+          receivedTipsCreditBalance.current = true;
+          setCreditBalance(data.balance);
+        }
+      } catch { /* The popup can still open without a balance in the response. */ }
+      setCreditPopupOpen(true);
+      return 'done';
+    }
+    if (!response.ok) {
+      // A lost or uncertain settlement response can follow a committed debit.
+      if (response.status === 500 && (await response.json().catch(() => null))?.retryable === true) {
+        return 'retry';
+      }
+      throw new Error(`Tips request failed: ${response.status}`);
+    }
+
+    const frames = (await response.text()).trimEnd().split('\n\n');
+    if (frames.includes('data: [BLOCKED]')) return 'done';
+    if (frames.pop() !== 'data: [DONE]') throw new Error('Tips response ended before completion');
+    if (frames.length === 0) return 'retry';
+    for (const frame of frames) {
+      if (!frame.startsWith('data: ')) continue;
+      try {
+        onTip(JSON.parse(frame.slice(6)) as Tip);
+      } catch { /* skip malformed */ }
+    }
+    return 'done';
+  }, []);
+
+  // Fetch tips through parallel category calls.
   // previewMode: 'full' = all tips get preview; 'none' = no auto-previews
   // autoPreviewCategory: if set, auto-preview tips in this category (used after commit)
   const fetchTipsForSnapshot = useCallback((
@@ -1391,6 +1427,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
       const imageForApi = imageInput;
       const MAX_RETRIES = 2;
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        let retryable = false;
         try {
           const res = await fetch('/api/tips', {
             method: 'POST',
@@ -1402,70 +1439,34 @@ const isTipsFetchingRef = useRef(isTipsFetching);
               skillName: activeSkillRef.current || undefined,
             }),
           });
-          if (res.status === 402) {
-            try { const d = await res.json(); setCreditBalance(d.balance ?? 0); } catch { /* */ }
-            setCreditPopupOpen(true);
-            return;
-          }
-          if (!res.ok) throw new Error(`Tips ${category} failed: ${res.status}`);
-
-          const reader = res.body!.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          let tipsReceived = 0;
-
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let boundary;
-            while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-              const line = buffer.slice(0, boundary);
-              buffer = buffer.slice(boundary + 2);
-              if (line.startsWith('data: ')) {
-                const payload = line.slice(6);
-                if (payload === '[DONE]') break;
-                if (payload === '[BLOCKED]') {
-                  console.warn(`[tips] ${category} content blocked — skipping`);
-                  tipsReceived = -1; // sentinel: don't retry
-                  break;
-                }
-                try {
-                  const tip = JSON.parse(payload) as Tip;
-                  handleTipEvent(tip, snapshotId, (t) => {
-                    if (autoPreviewCategory && t.category === autoPreviewCategory) return true;
-                    if (previewMode === 'full') {
-                      const autoPreview = typeof window !== 'undefined'
-                        ? (localStorage.getItem('mkr_auto_tips') ?? 'auto') : 'auto';
-                      return autoPreview !== 'off';
-                    }
-                    return false;
-                  });
-                  tipsReceived++;
-                } catch { /* skip malformed */ }
-              }
+          const result = await receiveTips(res, tip => handleTipEvent(tip, snapshotId, (tip) => {
+            if (autoPreviewCategory && tip.category === autoPreviewCategory) return true;
+            if (previewMode === 'full') {
+              const autoPreview = typeof window !== 'undefined'
+                ? (localStorage.getItem('mkr_auto_tips') ?? 'auto') : 'auto';
+              return autoPreview !== 'off';
             }
-          }
-          // Content blocked — don't retry
-          if (tipsReceived === -1) break;
-          // Stream succeeded but returned 0 tips — treat as failure and retry
-          if (tipsReceived === 0) throw new Error(`Tips ${category}: 0 tips returned`);
-          break;
+            return false;
+          }));
+          if (result === 'done') return;
+          retryable = true;
+          throw new Error(`Tips ${category}: no suggestions returned`);
         } catch (err) {
-          if (attempt < MAX_RETRIES) {
+          if (retryable && attempt < MAX_RETRIES) {
             console.warn(`[tips] ${category} attempt ${attempt + 1} failed, retrying...`, err);
             await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
           } else {
-            console.error(`[tips] ${category} all retries exhausted`, err);
+            console.error(`[tips] ${category} failed`, err);
             failedTipsRequests.current.set(snapshotId, request);
             dispatchTipsActivity({ type: 'fail', snapshotId, category });
+            return;
           }
         }
       }
     };
 
     categories.forEach(cat => fetchCategory(cat));
-  }, [onUpdateTips, triggerTipsTeaser, handleTipEvent, readOnly]);
+  }, [onUpdateTips, triggerTipsTeaser, handleTipEvent, receiveTips, readOnly]);
 
   // Retry a single failed category
   const retryFailedCategory = useCallback((category: Tip['category']) => {
@@ -1477,6 +1478,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
     const doRetry = async () => {
       const MAX_RETRIES = 2;
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        let retryable = false;
         try {
           const res = await fetch('/api/tips', {
             method: 'POST',
@@ -1487,56 +1489,26 @@ const isTipsFetchingRef = useRef(isTipsFetching);
               metadata: snapshotsRef.current.find(s => s.id === snapshotId)?.metadata,
             }),
           });
-          if (res.status === 402) {
-            try { const d = await res.json(); setCreditBalance(d.balance ?? 0); } catch { /* */ }
-            setCreditPopupOpen(true);
-            return;
-          }
-          if (!res.ok) throw new Error(`Tips ${category} failed: ${res.status}`);
-
-          const reader = res.body!.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          let tipsReceived = 0;
-
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let boundary;
-            while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-              const line = buffer.slice(0, boundary);
-              buffer = buffer.slice(boundary + 2);
-              if (line.startsWith('data: ')) {
-                const payload = line.slice(6);
-                if (payload === '[DONE]') break;
-                try {
-                  const tip = JSON.parse(payload) as Tip;
-                  handleTipEvent(tip, snapshotId, (t) => {
-                    if (req.previewMode === 'full') return true;
-                    if (req.autoPreviewCategory && t.category === req.autoPreviewCategory) return true;
-                    return false;
-                  });
-                  tipsReceived++;
-                } catch { /* skip malformed */ }
-              }
-            }
-          }
-          if (tipsReceived === 0) throw new Error(`Tips ${category}: 0 tips returned`);
-          break;
+          const result = await receiveTips(res, tip => handleTipEvent(tip, snapshotId, (tip) =>
+            req.previewMode === 'full' || tip.category === req.autoPreviewCategory,
+          ));
+          if (result === 'done') return;
+          retryable = true;
+          throw new Error(`Tips ${category}: no suggestions returned`);
         } catch (err) {
-          if (attempt < MAX_RETRIES) {
+          if (retryable && attempt < MAX_RETRIES) {
             console.warn(`[tips] ${category} retry attempt ${attempt + 1} failed, retrying...`, err);
             await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
           } else {
-            console.error(`[tips] ${category} retry all attempts exhausted`, err);
+            console.error(`[tips] ${category} retry failed`, err);
             dispatchTipsActivity({ type: 'fail', snapshotId, category });
+            return;
           }
         }
       }
     };
     void doRetry().finally(() => dispatchTipsActivity({ type: 'finish', snapshotId }));
-  }, [handleTipEvent, readOnly, tipsSourceSnapshot?.id]);
+  }, [handleTipEvent, receiveTips, readOnly, tipsSourceSnapshot?.id]);
 
   const startTipsFetchForSnapshot = useCallback((
     snap: Snapshot | undefined,
@@ -1593,30 +1565,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
             skillName: activeSkillRef.current || undefined,
           }),
         });
-        if (!res.ok) return;
-
-        const reader = res.body!.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let boundary;
-          while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-            const line = buffer.slice(0, boundary);
-            buffer = buffer.slice(boundary + 2);
-            if (line.startsWith('data: ')) {
-              const payload = line.slice(6);
-              if (payload === '[DONE]') break;
-              try {
-                const tip = JSON.parse(payload) as Tip;
-                handleTipEvent(tip, snapshotId, () => true);
-              } catch { /* skip malformed */ }
-            }
-          }
-        }
+        await receiveTips(res, tip => handleTipEvent(tip, snapshotId, () => true));
       } catch (error) {
         console.warn('[tips] could not load more suggestions', error);
       } finally {
@@ -1624,7 +1573,7 @@ const isTipsFetchingRef = useRef(isTipsFetching);
       }
     };
     void doFetch();
-  }, [handleTipEvent, readOnly]);
+  }, [handleTipEvent, receiveTips, readOnly]);
 
   // Auto-analyze a snapshot: runs silently in background, stores result in snapshot.description only
   const runAutoAnalysis = useCallback(async (

@@ -240,8 +240,13 @@ export async function requireCredits(
     return { ok: true, balance }
   }
 
+  return { ok: false, balance, response: await insufficientCreditsResponse(userId, balance, estimatedCredits) }
+}
+
+/** Respond with the balance and required amount from the failed credit check or debit. */
+export async function insufficientCreditsResponse(userId: string, balance: number, needed: number): Promise<Response> {
   // Check if this is an unclaimed agent account
-  const { data: profile } = await admin
+  const { data: profile } = await getSupabaseAdmin()
     .from('user_profiles')
     .select('is_agent')
     .eq('id', userId)
@@ -249,28 +254,24 @@ export async function requireCredits(
 
   const isAgent = profile?.is_agent === true
 
-  return {
-    ok: false,
-    balance,
-    response: new Response(
-      JSON.stringify(isAgent ? {
-        error: 'insufficient_credits',
-        balance,
-        needed: estimatedCredits,
-        action: 'claim',
-        message: 'Credits exhausted. Let a human claim and top up your account.',
-        claim_command: 'npx makaron-cli claim',
-      } : {
-        error: 'insufficient_credits',
-        balance,
-        needed: estimatedCredits,
-        action: 'topup',
-        message: 'Insufficient credits.',
-        upgradeUrl: 'https://www.makaron.app/dashboard',
-      }),
-      { status: 402, headers: { 'Content-Type': 'application/json' } },
-    ),
-  }
+  return new Response(
+    JSON.stringify(isAgent ? {
+      error: 'insufficient_credits',
+      balance,
+      needed,
+      action: 'claim',
+      message: 'Credits exhausted. Let a human claim and top up your account.',
+      claim_command: 'npx makaron-cli claim',
+    } : {
+      error: 'insufficient_credits',
+      balance,
+      needed,
+      action: 'topup',
+      message: 'Insufficient credits.',
+      upgradeUrl: 'https://www.makaron.app/dashboard',
+    }),
+    { status: 402, headers: { 'Content-Type': 'application/json' } },
+  )
 }
 
 /** PostgREST could not match the RPC with p_run_id/p_project_id: migration 20260919000000 not applied. */

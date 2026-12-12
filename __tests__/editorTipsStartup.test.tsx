@@ -18,7 +18,10 @@ vi.mock('@/components/ImageCanvas', () => ({ default: ({ designSnapshotId }: { d
 vi.mock('@/components/AgentChatView', () => ({ default: () => null }));
 vi.mock('@/components/AgentStatusBar', () => ({ default: () => null }));
 vi.mock('@/components/AnnotationToolbar', () => ({ default: () => null }));
-vi.mock('@/components/CreditPopup', () => ({ default: () => null }));
+vi.mock('@/components/CreditPopup', () => ({
+  default: ({ open, balance }: { open: boolean; balance: number }) =>
+    open ? <div data-testid="credit-popup">{balance}</div> : null,
+}));
 vi.mock('@/components/ShareButton', () => ({ default: () => null }));
 vi.mock('@/components/SaveMediaDialog', () => ({ default: () => null }));
 vi.mock('@/components/VideoResultCard', () => ({ default: () => null }));
@@ -44,6 +47,25 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.use
 function mount(onSaveSnapshot = vi.fn()) {
   return render(<LocaleProvider initialLocale="zh"><Editor projectId="startup-project" pendingImages={pendingImages} onSaveSnapshot={onSaveSnapshot} /></LocaleProvider>);
 }
+
+function stubTipsRequests(respond: (category: string) => Response, creditSnapshot?: Promise<Response>) {
+  const request = vi.fn(respond);
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/tips') return request(JSON.parse(init?.body as string).category);
+    if (url === '/api/billing/credits' && creditSnapshot) return creditSnapshot;
+    return Response.json({ balance: 100, skills: [] });
+  }));
+  return request;
+}
+
+function tipsCreditError() {
+  return Response.json({ error: 'insufficient_credits', balance: 1, needed: 2, action: 'topup' }, { status: 402 });
+}
+
+const cachedTip = {
+  emoji: '✨', label: '已有建议', desc: '已有建议说明', category: 'enhance',
+  editPrompt: 'Keep the image unchanged.', previewStatus: 'none',
+} as const;
 
 describe('new project Tips startup', () => {
   it('shows loading throughout persistence and compression before the Tips request starts', async () => {
@@ -91,10 +113,7 @@ describe('new project Tips startup', () => {
 
   it('leaves cached suggestions ready without starting another request', () => {
     render(<LocaleProvider initialLocale="zh"><Editor projectId="cached-project" initialSnapshots={[
-      { id: 'cached-image', image: source, messageId: '', tips: [{
-        emoji: '✨', label: '已有建议', desc: '已有建议说明', category: 'enhance',
-        editPrompt: 'Keep the image unchanged.', previewStatus: 'none',
-      }] },
+      { id: 'cached-image', image: source, messageId: '', tips: [cachedTip] },
     ]} /></LocaleProvider>);
     expect(screen.getByTestId('editor').getAttribute('data-tips-status')).toBe('ready');
     expect(screen.getByText('已有建议')).toBeTruthy();
@@ -107,6 +126,69 @@ describe('new project Tips startup', () => {
     expect(await screen.findByRole('button', { name: '重新加载修图建议' })).toBeTruthy();
     expect(screen.getByTestId('editor').getAttribute('data-tips-status')).toBe('empty');
     log.mockRestore();
+  });
+});
+
+describe('Tips credit responses', () => {
+  it('opens the existing popup with the reported balance on the initial load', async () => {
+    const requests = stubTipsRequests(category => category === 'enhance'
+      ? tipsCreditError() : new Response('data: [BLOCKED]\n\n'));
+    mount();
+
+    expect((await screen.findByTestId('credit-popup')).textContent).toBe('1');
+    await screen.findByRole('button', { name: '重新加载修图建议' });
+    expect(requests).toHaveBeenCalledTimes(4);
+  });
+
+  it.each(['settlement', 'transport'] as const)('does not automatically retry a %s error and opens the popup on a manual category retry returning 402', async (failure) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let creativeAttempts = 0;
+    const requests = stubTipsRequests(category => {
+      if (category === 'enhance') return new Response(`data: ${JSON.stringify(cachedTip)}\n\ndata: [DONE]\n\n`);
+      if (category !== 'creative') return new Response('data: [BLOCKED]\n\n');
+      if (++creativeAttempts > 1) return tipsCreditError();
+      if (failure === 'transport') throw new Error('Connection closed');
+      return Response.json({ error: 'tips_settlement_failed', retryable: false }, { status: 503 });
+    });
+    mount();
+
+    const retry = await screen.findByRole('button', { name: 'Creative ↻' });
+    expect(requests).toHaveBeenCalledTimes(4);
+    expect(screen.queryByTestId('credit-popup')).toBeNull();
+    fireEvent.click(retry);
+    expect((await screen.findByTestId('credit-popup')).textContent).toBe('1');
+    expect(creativeAttempts).toBe(2);
+  });
+
+  it('retries a confirmed pre-settlement generation failure', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let enhanceAttempts = 0;
+    const requests = stubTipsRequests(category => {
+      if (category !== 'enhance') return new Response('data: [BLOCKED]\n\n');
+      if (++enhanceAttempts === 1) return Response.json({ retryable: true }, { status: 500 });
+      return new Response(`data: ${JSON.stringify(cachedTip)}\n\ndata: [DONE]\n\n`);
+    });
+    mount();
+
+    expect(await screen.findByText(cachedTip.label, {}, { timeout: 3_000 })).toBeTruthy();
+    expect(requests).toHaveBeenCalledTimes(5);
+  });
+
+  it('opens the popup on More and keeps the reported balance after a late mount-time credit read', async () => {
+    const mountCredits = deferred<Response>();
+    const requests = stubTipsRequests(tipsCreditError, mountCredits.promise);
+    render(<LocaleProvider initialLocale="zh"><Editor projectId="cached-project" initialSnapshots={[
+      { id: 'cached-image', image: source, messageId: '', tips: [cachedTip] },
+    ]} /></LocaleProvider>);
+    const more = screen.getByRole('button', { name: '更多' });
+    fireEvent.click(more);
+
+    expect((await screen.findByTestId('credit-popup')).textContent).toBe('1');
+    await act(async () => { mountCredits.resolve(Response.json({ balance: 100 })); });
+    expect(screen.getByTestId('credit-popup').textContent).toBe('1');
+    expect(screen.getByText(cachedTip.label)).toBeTruthy();
+    expect(more.getAttribute('aria-busy')).toBe('false');
+    expect(requests).toHaveBeenCalledExactlyOnceWith('enhance');
   });
 });
 
