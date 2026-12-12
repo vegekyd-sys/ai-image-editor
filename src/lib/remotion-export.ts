@@ -20,6 +20,7 @@ import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
 import { normalizeCompositionAnimation } from '@/lib/composition-duration'
 import { measureAudioLoudness } from '@/lib/ffmpeg-runtime'
+import { MissingCompositionImagePropsError, missingCompositionImageProps } from './remotion-required-image-props'
 import { EXPORT_MEDIA_RECIPE, prepareRemotionExportMedia } from '@/lib/remotion-export-media'
 import {
   DEFAULT_REMOTION_EXPORT_LEGACY_JOB_SLOTS,
@@ -524,6 +525,11 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
   const reusable = (reusableRows || []).find((row) => row.status === 'completed')
     || (reusableRows || []).find((row) => row.status === 'rendering')
     || (reusableRows || [])[0]
+  // A still samples one frame, and an existing completed job needs no render.
+  if (outputType === 'video' && reusable?.status !== 'completed') {
+    const imageBindingError = missingCompositionImageProps(fingerprintSource.code, fingerprintSource.props)
+    if (imageBindingError) throw new MissingCompositionImagePropsError(imageBindingError)
+  }
   if (reusable) {
     let job = await addPublishSnapshotId(reusable as RemotionExportJob, input.publishSnapshotId)
     job = await attachStudioRunId(job, input.studioRunId)
@@ -844,6 +850,10 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
   try {
     const loadStart = Date.now()
     const { design, designPath } = await loadJobDesign(job, admin)
+    if (job.output_type === 'video') {
+      const imageBindingError = missingCompositionImageProps(design.code, design.props)
+      if (imageBindingError) throw new MissingCompositionImagePropsError(imageBindingError)
+    }
     const resolvedDesign = await normalizeDesignForServer(design, job.project_id, job.user_id, admin)
     stageTimings.resolveDesignMs = Date.now() - loadStart
     // Jobs queued before the source-resolution default may have no profile metadata.
