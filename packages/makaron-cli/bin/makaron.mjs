@@ -13,6 +13,7 @@
 
 import {directorHelp,runDirector} from './director.mjs';
 import fs from 'fs';
+import { nanoMapPreset } from './nano-maps.mjs';
 import { randomUUID } from 'node:crypto';
 import path from 'path';
 import { createInterface } from 'readline';
@@ -1632,6 +1633,9 @@ async function callMcpTool(baseUrl, headers, toolName, args, { jsonErrors = fals
     if (!res.ok) fail(`MCP error ${res.status}: ${await res.text()}`);
     data = await res.json();
   } catch (error) {
+    if (args.model === 'gemini-3' && args.outputFormat === 'png' && !args.nanoBananaTask) {
+      console.error(`Check the saved PNG without resubmitting: makaron edit --recover-png ${args.imageRequestId} --json`);
+    }
     if (!jsonErrors) throw error;
     fail('The request result could not be verified. Retain the image request ID before taking another action.');
   }
@@ -2141,8 +2145,11 @@ Options:
   --image <file|url>        Base image to edit. Omit for text-to-image.
   --ref <file|url>          Additional reference image. Repeatable; model-specific limit (Nano Banana 2.1: 14 total inputs).
   --image-request-id <uuid> Stable generation ID for Nano Banana 3, Kling Image 4.0 or FLUX 3.1 Image. Generated when omitted.
+  --recover-png <uuid>      Retrieve a published Nano Banana 3 PNG by image request ID. Only --out and --json allowed.
   --mask <file|url>         Nano Banana 3 binary PNG matching the opaque base. White edits, black preserves.
-  --nano-task <task>        Nano Banana 3: upscale or aligned PNG layers. Both use one source image.
+  --nano-task <task>        Nano Banana 3: upscale, layers, depth or normal. Supply one --image.
+                            depth = estimated metric rainbow PNG. normal = camera-space RGB PNG.
+                            Maps default to 2K, high reasoning. Optional prompt steers geometry.
   --project <id|auto>       Save Nano Banana 3 layer output to an owned project or create a private one.
   --svg-part <id[=label]>   Repeat for parts that must move independently within their SVG group.
   --json                   Return machine-readable assets, layer structure, and project link. Use --out to download.
@@ -2186,6 +2193,8 @@ Notes:
   and fails instead of returning an opaque fallback.
 
 Examples:
+  makaron edit --image photo.jpg --nano-task depth --out depth.png
+  makaron edit --image photo.jpg --nano-task normal --out normal.png "Follow the fabric folds"
   makaron edit --image photo.jpg --nano-task layers --json --out layer.png "Separate the cup and its shadow"
   makaron edit --image card.jpg --image-model gemini-3 --output-format svg --svg-part layer-logo=Logo --project auto --json "Keep the card text editable"
   makaron edit --image-model flux-3.1-image --out poster.jpg "a ceramic studio poster"
@@ -3389,10 +3398,40 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
   } else {
     console.error(`❌ Abort failed:`, await res.text());
   }
+} else if (command === 'edit' && args.includes('--recover-png')) {
+  const { headers, baseUrl } = getAuth();
+  let requestId, outputPath, json = false;
+  for (let i = 1; i < args.length; i++) {
+    if (args[i] === '--json') json = true;
+    else if (args[i] === '--recover-png' && !requestId) requestId = args[++i];
+    else if (args[i] === '--out' && args[i + 1] && !args[i + 1].startsWith('--')) outputPath = args[++i];
+    else { console.error('Use edit --recover-png <uuid> [--out file.png] [--json] without generation options.'); process.exit(1); }
+  }
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId)) {
+    console.error('Expected the original image request ID.'); process.exit(1);
+  }
+  try {
+    const response = await fetch(`${baseUrl}/api/mcp/nano-png?requestId=${requestId}`, { headers, redirect: 'error' });
+    const result = response.ok && await response.json();
+    if (!result || result.status !== 'completed' || result.requestId !== requestId || !result.url?.startsWith('https://')) {
+      throw new Error(`No published PNG verified (HTTP ${response.status}).`);
+    }
+    const files = json && !outputPath ? [] : [await saveMcpImage({
+      content: [{ type: 'resource_link', mimeType: 'image/png', uri: result.url }],
+    }, outputPath, { json })];
+    if (json) console.log(JSON.stringify({ status: 'completed', requestId, taskId: result.taskId,
+      assets: [{ mimeType: 'image/png', url: result.url }], files }));
+  } catch (error) {
+    const message = `${error.message} Recovery only. No new generation submitted. Keep ${requestId} and do not regenerate.`;
+    if (json) console.log(JSON.stringify({ status: 'unverified', requestId, error: message }));
+    console.error(message); process.exitCode = 1;
+  }
+
 } else if (command === 'edit') {
   const { headers, baseUrl } = getAuth();
   const editArgs = {};
   let editSourceFile;
+  let sourceCount = 0;
   let maskFile;
   let jsonOutput = false;
   let layerProject;
@@ -3402,6 +3441,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
   let outputPath = null;
   for (let i = 1; i < args.length; i++) {
     if (args[i] === '--image' && args[i + 1]) {
+      sourceCount++;
       editSourceFile = args[++i];
       editArgs.image = imageToArg(editSourceFile);
     }
@@ -3425,7 +3465,8 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       if (!value || value.startsWith('--')) { console.error(`Missing value for ${flag}.`); process.exit(1); }
       if (flag === '--mask') maskFile = value;
       else {
-        if (!['upscale', 'layers'].includes(value)) { console.error('--nano-task must be upscale or layers.'); process.exit(1); }
+        if (editArgs.nanoBananaTask) { console.error('Choose one --nano-task per image request.'); process.exit(1); }
+        if (!['upscale', 'layers', 'depth', 'normal'].includes(value)) { console.error('--nano-task must be upscale, layers, depth or normal.'); process.exit(1); }
         editArgs.nanoBananaTask = value;
       }
     }
@@ -3530,6 +3571,23 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     process.exit(1);
   }
   editArgs.editPrompt = promptParts.join(' ') || (editArgs.nanoBananaTask === 'upscale' ? 'Upscale the source.' : editArgs.nanoBananaTask === 'layers' ? 'Separate the image into aligned layers.' : '');
+  const mapTask = editArgs.nanoBananaTask;
+  const map = nanoMapPreset(mapTask, editArgs.editPrompt);
+  if (map) {
+    if (sourceCount !== 1 || maskFile || editReferenceFiles.length || editArgs.isNsfw || editArgs.skill ||
+        (editArgs.aspectRatio && editArgs.aspectRatio !== 'auto') || editArgs.background === 'transparent' ||
+        (editArgs.outputFormat && editArgs.outputFormat !== 'png') ||
+        (editArgs.imageResolution && !['1K', '2K'].includes(editArgs.imageResolution))) {
+      console.error('Depth and normal maps use a single source, 1K or 2K PNG. Omit references, masks, aspect, transparency, --skill and --nsfw.');
+      process.exit(1);
+    }
+    // Expand locally so these presets also work with hosts predating the new task names.
+    delete editArgs.nanoBananaTask;
+    editArgs.editPrompt = map.prompt;
+    editArgs.imageResolution ??= map.imageResolution;
+    editArgs.imageReasoningEffort ??= map.imageReasoningEffort;
+    editArgs.outputFormat = map.outputFormat;
+  }
   if (!editArgs.editPrompt) { console.error('Usage: makaron edit [--image <file|url>] [--image-model gemini|gemini-3|gemini-2.1|gemini-lite|qwen-spicy|openai|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image] [--ref <file>] [--aspect <ratio>] [--image-resolution <tier>] [--background auto|opaque|transparent] [--out <file>] "prompt"'); process.exit(1); }
   if (editArgs.model === 'z-image-turbo') {
     console.error('Z-Image Turbo was retired. Select --image-model flux-3.1-image for Fast generation.');
@@ -3573,7 +3631,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
   if (!jsonOutput) {
     await saveMcpImage(result, outputPath);
   } else {
-    const delivery = result.structuredContent ?? {};
+    const delivery = { ...result.structuredContent, ...(map ? { mapTask, requestId: editArgs.imageRequestId } : {}) };
     const messages = (result.content ?? []).filter(item => item.type === 'text').map(item => item.text);
     const resources = (result.content ?? []).filter(item => item.type === 'resource_link' && item.mimeType?.startsWith('image/'));
     try {

@@ -362,6 +362,21 @@ Options: `--image`, `--image-model gemini|gemini-3|gemini-2.1|gemini-lite|qwen-s
 
 For Nano Banana 3 (`--image-model gemini-3`), use `--background transparent` for an alpha PNG, `--output-format svg` for editable lettering, or `--image-resolution 8K` for a large original. With a source image, `--mask mask.png` targets the white area, `--nano-task upscale` enlarges it, and `--nano-task layers` saves aligned PNGs in stacking order. Retain the image request ID if the outcome is uncertain.
 
+**Nano Banana 3 depth and normal maps**
+
+Use one original image. Ask Chat for a depth map or surface normal map, or run a direct preset. For both maps, make two separately billed edits of the **same original**. Never pass the depth output as the normal input. Keep the lossless PNGs for processing.
+
+```bash
+makaron chat --project auto --image photo.jpg "Make a depth map and a camera-space normal map from the same original"
+makaron edit --image photo.jpg --nano-task depth --out depth.png --json
+makaron edit --image photo.jpg --nano-task normal --out normal.png --json "Keep the clothing folds and ignore printed ink"
+```
+
+- `depth` estimates metric distance on Google's rainbow scale, black at zero and white at infinity. Use the [metric palette](https://aistudio.google.com/docs/image-generation#monocular-metric-depth) for decoding. This is an estimate, unsuitable for calibrated measurement.
+- `normal` encodes camera-space surface directions. From raw RGB bytes compute `normalize(1-R/127.5, G/127.5-1, B/127.5-1)` with +X right, +Y up, +Z toward the viewer. Ignore near-zero vectors. Game-engine tangent-space materials require conversion.
+- Defaults are 2K PNG and high reasoning. Optionally use `--image-resolution 1K` or add a geometry instruction such as "measure the scene through the glass". Omit masks, extra references, aspect ratio and transparency. Check dimensions and edges before compositing.
+- CLI JSON includes `mapTask`, `requestId`, `assets` and `files`. If the connection drops, use the original client request ID printed before upload with `makaron edit --recover-png <uuid> --out recovered.png`. It only retrieves a published single PNG. If unavailable, retain the ID and avoid another paid submission.
+
 Use the direct layer response when scripting.
 
 ```bash

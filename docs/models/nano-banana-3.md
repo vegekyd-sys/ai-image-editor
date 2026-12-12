@@ -18,7 +18,22 @@ Google 在 2026 年 12 月 8 日开放 `gemini-nano-banana-3`。Makaron 模型 I
 | 可编辑文字 | 指定分层 SVG，支持新图和参考图。SVG 保留文字节点、内嵌图层和局部样式，可下载到设计软件继续编辑。远程字体导入会移除，字体显示取决于使用端字体。 |
 | 放大已有图片 | 使用原生 upscale，通过同一个图片工具提交。默认 2K，可选 4K 或 8K。8K 放大需要约 2K 或以上的原始图。 |
 
-输入最多 14 张静态 PNG/JPEG/WebP，计入底图、参考和遮罩，每张限制 15 MiB，总输入限制 24 MiB。原始栅格文件上限 50 MiB，分层 SVG 上限 25 MiB。视频参考、搜索 grounding、深度与法线图这次只调研了上游能力。Makaron 继续使用项目版本历史，Google 请求设置 `store:false`。
+输入最多 14 张静态 PNG/JPEG/WebP，计入底图、参考和遮罩，每张限制 15 MiB，总输入限制 24 MiB。原始栅格文件上限 50 MiB，分层 SVG 上限 25 MiB。视频参考和搜索 grounding 只调研了上游能力。Makaron 继续使用项目版本历史，Google 请求设置 `store:false`。
+
+## Nano Banana 3 深度图与法线图
+
+Chat 可直接说「从这张原图分别生成一张深度图和一张法线图」。直接取 PNG 时用以下命令。每张单独计费，两次都传同一张原图。只需一张就只执行对应命令。
+
+```bash
+makaron edit --image photo.jpg --nano-task depth --out depth.png --json
+makaron edit --image photo.jpg --nano-task normal --out normal.png --json "保留布料褶皱，忽略印刷图案"
+```
+
+默认 2K、high 推理，可选 `--image-resolution 1K`。仅传一张底图，不加遮罩、参考图、比例或透明背景。深度图按 Google 彩虹色标估算米制距离，近黑远白，不能直接按亮度取深度或当作精密测量。法线图为相机空间，右、上、朝向镜头为正，原始 RGB 按 `normalize(1-R/127.5, G/127.5-1, B/127.5-1)` 解码，跳过零向量。合成前核对尺寸和轮廓。
+
+保存请求号。若连接中断，可用 `makaron edit --recover-png <原始请求号> --out recovered.png` 只读取回已保存的单张 PNG。未取回时保留请求号，不自动重提。
+
+这两个预设使用 Google [稠密视觉感知](https://aistudio.google.com/docs/image-generation#promptable-dense-visual-perception)的图像加文字输入。CLI 在本地展开预设后调用普通 `gemini-3` 图片编辑，兼容已有托管服务。Agent 和 MCP 也接受 `nanoBananaTask` 的 `depth` 与 `normal`，共用编码指令。每次预检按一张图片计算，按实际用量结算。只读恢复依赖新版服务端。
 
 ## 定价与运行
 

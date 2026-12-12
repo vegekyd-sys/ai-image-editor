@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
+import { nanoMapPreset } from '../../../packages/makaron-cli/bin/nano-maps.mjs';
 import { providerCostToCredits } from '../billing/token-rates';
 import type { ImagePricingInput } from '../billing/image-pricing-policy';
 import { validateImageModelRequest } from '../image-model-capabilities';
@@ -23,7 +24,7 @@ export class NanoBanana3RequestError extends Error {
 }
 
 export function estimateNanoBanana3Credits(input: ImagePricingInput, markup: number) {
-  const size = input.imageResolution ?? (input.nanoBananaTask === 'upscale' ? '2K' : '1K');
+  const size = input.imageResolution ?? nanoMapPreset(input.nanoBananaTask)?.imageResolution ?? (input.nanoBananaTask === 'upscale' ? '2K' : '1K');
   const outputs = input.nanoBananaTask === 'layers' ? 6 : input.outputFormat === 'svg' ? 2 : 1;
   const imageUsd = nanoBanana3OutputTokens(size) * outputs * RATES.image / 1_000_000;
   const inputUsd = (input.imageInputCount * 1120 + 500) * RATES.input / 1_000_000;
@@ -56,7 +57,8 @@ type ImagePart = {
 
 export async function buildNanoBanana3Request(req: GenerateImageRequest, signal = AbortSignal.timeout(25_000)) {
   validateImageModelRequest(req, NANO_BANANA_3_ID);
-  if (!req.prompt.trim() && req.nanoBananaTask !== 'upscale') throw new NanoBanana3RequestError('Enter an image instruction.');
+  const map = nanoMapPreset(req.nanoBananaTask, req.prompt);
+  if (!map && !req.prompt.trim() && req.nanoBananaTask !== 'upscale') throw new NanoBanana3RequestError('Enter an image instruction.');
   const sources = [...(req.image ? [{ url: req.image, role: 'Base image to edit' }] : []), ...(req.references ?? [])];
   const read = async (source: string, label: string) => {
     try { return await readInput(source, signal); }
@@ -104,7 +106,7 @@ export async function buildNanoBanana3Request(req: GenerateImageRequest, signal 
     }
   }
   const svg = req.outputFormat === 'svg';
-  const size = (req.imageResolution ?? (req.nanoBananaTask === 'upscale' ? '2K' : '1K')).toUpperCase().replace('X', 'x');
+  const size = (req.imageResolution ?? map?.imageResolution ?? (req.nanoBananaTask === 'upscale' ? '2K' : '1K')).toUpperCase().replace('X', 'x');
   const canvas = nanoBanana3Canvas(size);
   const mimeType = req.outputFormat === 'jpeg' || (!req.outputFormat && size === '8K' && req.background !== 'transparent') ? 'image/jpeg' : 'image/png';
   const roles = sources.length > 1 && !req.maskImage ? `${sources.map(({ role }, index) => `Image ${index + 1}: ${role}`).join('\n')}\n\n` : '';
@@ -114,7 +116,7 @@ export async function buildNanoBanana3Request(req: GenerateImageRequest, signal 
       : svg
         ? 'Return a complete SVG with local assets. Draw each extracted object once and reconstruct the clean surface behind it. Keep requested editable lettering in visible SVG text elements using the source wording. Group artwork with the text, shadow, or reflection that belongs to it. '
         : '';
-    input.push({ type: 'text', text: roles + instructions + req.prompt });
+    input.push({ type: 'text', text: map?.prompt ?? (roles + instructions + req.prompt) });
   }
   return {
     model: NANO_BANANA_3_MODEL,
@@ -123,7 +125,7 @@ export async function buildNanoBanana3Request(req: GenerateImageRequest, signal 
     input,
     ...(svg ? { response_modalities: ['text', 'image'] } : {}),
     generation_config: {
-      thinking_level: req.imageReasoningEffort === 'high' ? 'high' : req.imageReasoningEffort === 'medium' || svg || req.maskImage || req.nanoBananaTask === 'layers' ? 'medium' : 'minimal',
+      thinking_level: (req.imageReasoningEffort ?? map?.imageReasoningEffort) === 'high' ? 'high' : req.imageReasoningEffort === 'medium' || svg || req.maskImage || req.nanoBananaTask === 'layers' ? 'medium' : 'minimal',
       ...(svg || req.nanoBananaTask === 'upscale' || canvas ? { image_config: {
         ...(svg || req.nanoBananaTask === 'upscale' ? { task: svg ? 'svg_layering' : 'upscale' } : {}),
         ...(canvas ? { image_size: size } : {}),

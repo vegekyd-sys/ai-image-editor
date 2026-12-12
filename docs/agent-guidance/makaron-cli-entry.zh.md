@@ -38,6 +38,19 @@ makaron price video --model kling-4-flash --model seedance-2.5-native --duration
 
 带参考视频时传入数量和总时长。编辑图片时把底图计入输入数量。询价不会提交生成。
 
+## Nano Banana 3 深度图与法线图
+
+Chat 可直接说「从这张原图分别生成一张深度图和一张法线图」。直接取 PNG 时用以下命令。每张单独计费，两次都传同一张原图。只需一张就只执行对应命令。
+
+```bash
+makaron edit --image photo.jpg --nano-task depth --out depth.png --json
+makaron edit --image photo.jpg --nano-task normal --out normal.png --json "保留布料褶皱，忽略印刷图案"
+```
+
+默认 2K、high 推理，可选 `--image-resolution 1K`。仅传一张底图，不加遮罩、参考图、比例或透明背景。深度图按 Google 彩虹色标估算米制距离，近黑远白，不能直接按亮度取深度或当作精密测量。法线图为相机空间，右、上、朝向镜头为正，原始 RGB 按 `normalize(1-R/127.5, G/127.5-1, B/127.5-1)` 解码，跳过零向量。合成前核对尺寸和轮廓。
+
+保存请求号。若连接中断，可用 `makaron edit --recover-png <原始请求号> --out recovered.png` 只读取回已保存的单张 PNG。未取回时保留请求号，不自动重提。
+
 ## 图片分层
 
 分层默认输出图片图层，文字也保留图片外观，可移动、缩放、调整顺序和删除/恢复。需要改字且保留原字形风格时，优先通过 `makaron chat` 对选中的图片图层使用图片模型编辑，具体效果仍需检查。只有用户明确需要原生可编辑文字字段时，才使用 `--editable-text`，并说明字体匹配是近似的，排版、纹理和风格可能变化。单纯要求分层或改字，不代表要开启此选项。

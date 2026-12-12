@@ -87,6 +87,11 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(data));
   };
 
+  if (req.method === 'GET' && url.pathname === '/api/mcp/nano-png') {
+    assert.equal(req.headers.authorization, 'Bearer mk_test_smoke');
+    sendJson(200, { status: 'completed', requestId: url.searchParams.get('requestId'), url: 'https://example.com/map.png' });
+    return;
+  }
   if (req.method === 'POST' && url.pathname === '/api/billing/model-prices') {
     assert.equal(req.headers.authorization, 'Bearer mk_test_smoke');
     const observedAt = '2026-11-18T00:00:00.000Z';
@@ -301,6 +306,12 @@ const server = http.createServer(async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer mk_test_smoke');
     if (body?.params?.name === 'makaron_edit_image' && body.params.arguments.model === 'gemini-3') {
       const { outputFormat, imageRequestId, projectId } = body.params.arguments;
+      if (!body.params.arguments.nanoBananaTask && outputFormat === 'png') {
+        sendJson(200, { jsonrpc: '2.0', id: body.id, result: { content: [
+          { type: 'resource_link', uri: 'https://example.com/map.png', mimeType: 'image/png' },
+        ] } });
+        return;
+      }
       const format = outputFormat === 'svg' ? 'svg' : 'png';
       const assets = (format === 'png' ? ['layer_0', 'layer_1'] : ['svg']).map(id => ({
         id, name: `${id}.${format}`, url: `https://example.com/${id}.${format}`, mimeType: format === 'svg' ? 'image/svg+xml' : 'image/png',
@@ -774,6 +785,38 @@ try {
     assert.equal(calls[1].body.params.arguments.projectId, project);
     await expectFailure(['edit', '--image', 'https://example.com/input.png', '--nano-task', 'layers', '--output-format', 'svg']);
     assert.equal(requests.slice(before).filter(r => r.pathname === '/api/mcp').length, 2);
+  }
+  {
+    const source = ['edit', '--image', 'https://example.com/input.png', '--nano-task'];
+    for (const task of ['depth', 'normal']) {
+      const before = requests.length;
+      const result = JSON.parse((await expectSuccess([...source, task, '--json', 'Through glass'])).stdout);
+      const calls = requests.slice(before).filter(r => r.pathname === '/api/mcp');
+      assert.equal(calls.length, 1);
+      const sent = calls[0].body.params.arguments;
+      assert.equal(sent.model, 'gemini-3');
+      assert.equal(sent.nanoBananaTask, undefined);
+      assert.equal(sent.imageResolution, '2K');
+      assert.equal(sent.outputFormat, 'png');
+      assert.equal(sent.imageReasoningEffort, 'high');
+      assert.match(sent.editPrompt, task === 'depth' ? /metric depth/ : /camera-space surface normals/);
+      assert.match(sent.editPrompt, /Through glass/);
+      assert.equal(result.mapTask, task);
+      assert.equal(result.requestId, sent.imageRequestId);
+      assert.equal(result.assets[0].mimeType, 'image/png');
+    }
+    const id = '22222222-2222-4222-8222-222222222222';
+    const before = requests.length;
+    await expectFailure(['edit', '--nano-task', 'depth']);
+    for (const args of [['--output-format','jpeg'], ['--ref','https://example.com/ref.jpg'], ['--aspect','1:1'],
+      ['--nano-task','depth'], ['--image','https://example.com/extra.jpg'], ['--image-model','gemini-2.1'], ['--mask','https://example.com/mask.png'],
+      ['--image-resolution','8K'], ['--background','transparent'], ['--recover-png',id]]) {
+      await expectFailure([...source, 'normal', ...args]);
+    }
+    assert.equal(requests.length, before);
+    const recovered = JSON.parse((await expectSuccess(['edit','--recover-png',id,'--json'])).stdout);
+    assert.equal(recovered.requestId, id);
+    assert.deepEqual(requests.slice(before).map(r => r.method), ['GET']);
   }
   {
     const result = await expectSuccess(['--version']);
