@@ -16,6 +16,7 @@ import {
 import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
 import { resolveAudioUrlsInCode, resolveExportAudioProp, resolveExportProjectAudioProps } from '@/lib/audio-url-resolver'
 import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server'
+import { repairWorkspaceAudioForExport } from '@/lib/remotion-export-workspace-audio'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
 import { normalizeCompositionAnimation } from '@/lib/composition-duration'
@@ -889,7 +890,9 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
     // published editable snapshot and original 4K media retain their source URLs/trims.
     const preparationStart = Date.now()
     const preparedMedia = job.output_type === 'video'
-      ? await prepareRemotionExportMedia(resolvedDesign, {
+      ? await prepareRemotionExportMedia(await repairWorkspaceAudioForExport(resolvedDesign, {
+          projectId: job.project_id, userId: job.user_id, supabase: admin,
+        }, design.props), {
           userId: job.user_id,
           onHeartbeat: async () => {
             const { error } = await admin.from('remotion_export_jobs').update({heartbeat_at: nowIso()}).eq('id', job.id)
