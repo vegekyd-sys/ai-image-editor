@@ -3,6 +3,7 @@
     "deploymentEnabled": {
       "codex/remotion-bind-audio-index": false,
       "codex/remotion-export-probe-fallback": false,
+      "codex/remotion-spring-options": false,
       "codex/soft-compaction-recovery": false,
       "codex/export-project-audio-owner-repair": false,
       "codex/stable-composition-audio": false
