@@ -104,7 +104,7 @@ return {
 
 Every successful render or patch is automatically saved to the recovery `code_path` returned by `run_code`. After visual QA, publish the editable composition with `publish_draft({ design_path: code_path })`. Do not use legacy `write_file({ fromLastRunCode: true })` for durable or resumed composition publishing.
 
-If the change includes transitions, subtitles, overlays, trim timing, cropping, or other visible timeline edits, call `preview_frame` on stable middle frames before telling the user it is complete or publishing it.
+For visible timeline edits, run the frame checks in the verification section before publishing or reporting completion.
 
 When changing trim timing or total sequence length, update `animation.durationInSeconds` to match the final timeline exactly (`totalFrames / fps`). Do not tell the user a clip is 18s while returning a 20s animation.
 
@@ -151,6 +151,15 @@ Available APIs include all exports from `remotion`, `@remotion/media`, `@remotio
   a raw caption, editable mirror, or duplicate subtitle track over the same cue.
   At each cue midpoint, confirm that one glyph silhouette is visible, not two
   slightly offset copies.
+- Every `interpolate` input range must be strictly increasing. Build caption
+  fades from the cue's actual frame duration. For a cue covering `[start, end)`
+  with equal fades, let `n = end - start` and use cue-local frames. For 1–2
+  frames, keep the text fully visible. Otherwise cap a positive integer
+  `fadeFrames` with `f = Math.min(fadeFrames, Math.floor((n - 1) / 2))`, then
+  interpolate `[0, f, n - f, n]` to `[0, 1, 1, 0]` with both sides clamped.
+  For unequal fades, size each ramp to fit or take the minimum of two separate
+  clamped ramps with positive-width ranges. Preserve the cue's text and timing
+  and the existing animation on cues long enough for the intended fades.
 - For narrated compositions, partition each non-empty `subtitleSyncEvidence`
   section's measured words into one or more consecutive semantic micro-cues.
   Each micro-cue gets one visible spoken-caption host and the measured range of
@@ -424,6 +433,7 @@ After render or patch:
 - If `preview_frame` returns an image or no explicit textual error, do not infer a Remotion compatibility failure from missing prose. Continue by patching if needed, then save/publish the composition.
 - If `preview_frame` returns an explicit infrastructure error twice for the same mechanically valid draft, do not rewrite the composition again or stop a requested MP4 delivery. Publish the saved draft, materialize the MP4, and disclose that frame preview was unavailable; the exported file becomes the next QA artifact.
 - For trim edits, verify the final `animation.durationInSeconds` matches the actual total frame count before saving or publishing.
-- Capture stable middle frames for each scene, not transition starts.
+- Capture stable middle frames for each scene. For new or changed animated subtitles, sample the first and last active frames (`start` and `end - 1`) of the shortest cue using each fade formula. Use composition frame numbers including parent Sequence offsets. Pass the exact saved `design_path` and use `frame` for a single sample or `frames` for a contact sheet. Include a readable cue midpoint when it fits in the sheet.
+- If a sampled frame reports an invalid `interpolate` range, patch the failing call in the saved composition, then preview the affected frames on the patched draft before `publish_draft` or `materialize_media`.
 - Check subject cropping, text readability, overlay placement, and final frame content.
 - When the user should receive an editable composition, call `publish_draft` with the exact persisted `design_path` after QA. A draft preview is not a published timeline Snapshot. `materialize_media({ publish: true })` publishes the MP4 only and does not replace this step.
