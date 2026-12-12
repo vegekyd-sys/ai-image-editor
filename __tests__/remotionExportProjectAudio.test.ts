@@ -24,22 +24,32 @@ const oldVoice = `${root}old-owner/project/${voice}`
 const oldMusic = `${root}old-owner/project/${music}`
 const voiceUrl = `${root}owner/project/${voice}`
 const musicUrl = `${root}owner/project/${music}`
+const shortBgm = `${root}owner/audio/fixture-song.mp3`
+const bgmUrl = `${root}owner/project/audio/fixture-song.mp3`
+const workspaceWavs = ['lead.wav', 'reply.wav'].map(name => `${root}owner/workspace/project/media/${name}`)
 const voiceId = '132ac14c-6eda-4fca-9e5e-4f1c9093ee12'
 const props = { narrationSrc: oldVoice, soundtrack: [{ src: oldMusic, volume: 0.35 }] }
 
 const track = (audio_url: string) => ({ project_id: 'project', user_id: 'owner', status: 'completed', audio_url })
 const missing = () => Response.json({ statusCode: '404', code: 'NoSuchKey' }, { status: 400 })
+const audioRange = (bytes: Buffer = Buffer.from('494433040000000000000000', 'hex'), type = 'audio/mpeg') => new Response(Uint8Array.from(bytes), {
+  status: 206, headers: { 'content-type': type, 'content-range': 'bytes 0-11/2000', 'content-length': '12' },
+})
 
 function fixture(options: {
   tracks?: (ReturnType<typeof track> & { id?: string })[]
   owner?: string
-  media?: Record<string, () => Response>
+  queryError?: 'projects' | 'project_music'
+  media?: Record<string, (init?: RequestInit) => Response>
   job?: RemotionExportJob
 } = {}) {
   const patchJob = vi.fn()
   const published = vi.fn()
   const db = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname, searchParams } = new URL(String(input))
+    if (options.queryError && pathname === `/rest/v1/${options.queryError}`) {
+      return Response.json({ message: 'fixture database unavailable' }, { status: 500 })
+    }
     switch (pathname) {
       case '/rest/v1/projects':
         return Response.json(searchParams.get('id') === 'eq.project'
@@ -79,7 +89,7 @@ function fixture(options: {
   const media = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
     const custom = options.media?.[url]
-    if (custom) return custom()
+    if (custom) return custom(init)
     if ([voiceUrl, musicUrl].includes(url)) {
       return new Response(init?.method === 'HEAD' ? null : 'synthetic audio', {
         headers: { 'content-type': url === voiceUrl ? 'audio/wav' : 'audio/mpeg' },
@@ -103,6 +113,55 @@ afterEach(() => {
 })
 
 describe('project audio recovery at the export worker', () => {
+  it('repairs a missing project segment in a workspace design with three audio props', async () => {
+    const design = {
+      code: 'function Design(props) { return <><Audio src={props.lead}/><Audio src={props.reply}/><Audio src={props.bgm}/></>; }',
+      width: 320, height: 180, props: { lead: workspaceWavs[0], reply: workspaceWavs[1], bgm: shortBgm },
+      animation: { fps: 24, durationInSeconds: 1 },
+    }
+    const originalDraft = JSON.stringify(design)
+    const job: RemotionExportJob = {
+      id: 'fixture-bgm', project_id: 'project', user_id: 'owner', status: 'rendering',
+      output_type: 'video', publish: false, design_path: 'project/code/fixture.json',
+    }
+    const { media, patchJob } = fixture({
+      job, tracks: [track(bgmUrl)], media: {
+        [workspaceWavs[0]]: () => new Response('lead fixture', { headers: { 'content-type': 'audio/wav' } }),
+        [workspaceWavs[1]]: () => new Response('reply fixture', { headers: { 'content-type': 'audio/wav' } }),
+        [bgmUrl]: init => init?.headers ? audioRange() : new Response('song fixture', { headers: { 'content-type': 'audio/mpeg' } }),
+      },
+    })
+    vi.stubEnv('REMOTION_RENDERER', 'local')
+    vi.mocked(workspace.readFile).mockResolvedValue({ content: originalDraft } as Awaited<ReturnType<typeof workspace.readFile>>)
+    vi.mocked(workspace.writeFile).mockResolvedValue({ success: true, storageUrl: `${root}owner/output.mp4` })
+    const downloaded: string[] = []
+    vi.mocked(renderDesignVideo).mockImplementation(async ({ props: renderProps }) => {
+      for (const key of ['lead', 'reply', 'bgm']) {
+        const url = String(renderProps?.[key])
+        const response = await fetch(url)
+        if (!response.ok) throw new Error(`Download ${key} failed: ${response.status} ${(await response.json()).code}`)
+        await response.arrayBuffer()
+        downloaded.push(url)
+      }
+      return Buffer.from('fixture output')
+    })
+
+    const result = await runRemotionExportJob(job.id)
+
+    expect(media.mock.calls.filter(([, init]) => init?.headers).map(([url, init]) => [url, init?.headers])).toEqual([
+      [shortBgm, { Range: 'bytes=0-0' }], [bgmUrl, { Range: 'bytes=0-11' }],
+    ])
+    for (const [, init] of media.mock.calls.filter(([, init]) => init?.headers)) {
+      expect(init).toMatchObject({ credentials: 'omit', redirect: 'error' })
+    }
+    expect(result.job.status).toBe('completed')
+    expect(patchJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed' }))
+    expect(downloaded).toEqual([...workspaceWavs, bgmUrl])
+    expect(result.design.props).toEqual({ ...design.props, bgm: bgmUrl })
+    expect(workspace.writeFile).toHaveBeenCalledTimes(1)
+    expect(workspace.writeFile).toHaveBeenCalledWith(expect.stringMatching(/^project\/media\/.+\.mp4$/), expect.any(Buffer), expect.anything(), 'owner', 'video/mp4')
+  })
+
   it.each(['embedded', 'workspace', 'snapshot'])('renders both tracks from the %s design', async source => {
     const design = {
       code: 'function Design({ narrationSrc, soundtrack }) { return <><Audio src={narrationSrc}/><Audio src={soundtrack[0].src}/></>; }',
@@ -214,5 +273,79 @@ describe('project audio recovery at the export worker', () => {
     const { client } = fixture({ media: { [url]: response } })
     const input = { narrationSrc: oldVoice }
     expect(await resolveExportProjectAudioProps(input, 'project', 'owner', client)).toBe(input)
+  })
+})
+
+describe('public project audio URLs missing the project segment', () => {
+  it.each([
+    ['configured storage origin', shortBgm, bgmUrl, undefined, undefined],
+    ['CDN', shortBgm.replace(origin, 'https://cdn.makaron.app'), bgmUrl.replace(origin, 'https://cdn.makaron.app'), undefined, undefined],
+    ['WAV', shortBgm.replace('.mp3', '.wav'), bgmUrl.replace('.mp3', '.wav'), Buffer.from('RIFF\0\0\0\0WAVE'), 'audio/wav'],
+    ['Ogg', shortBgm.replace('.mp3', '.ogg'), bgmUrl.replace('.mp3', '.ogg'), Buffer.from('OggS\0\0\0\0\0\0\0\0'), 'audio/ogg'],
+  ] as const)('recovers the exact readable public object on %s', async (_case, source, target, bytes, mime) => {
+    const { client, media } = fixture({ tracks: [track(target)], media: { [target]: () => audioRange(bytes, mime) } })
+    const input = { bgm: source, unrelated: [voiceUrl, ...workspaceWavs] }
+    expect(await resolveExportProjectAudioProps(input, 'project', 'owner', client)).toEqual({ ...input, bgm: target })
+    expect(media.mock.calls.map(([url]) => url)).toEqual([source, target])
+    expect(input.bgm).toBe(source)
+  })
+
+  it('leaves complete, cross-scope, signed, and untrusted URLs unprobed', async () => {
+    const { client, db, media } = fixture({ tracks: [track(bgmUrl)] })
+    const input = { references: [
+      bgmUrl, `${root}owner/other-project/audio/fixture-song.mp3`, `${root}other-owner/audio/fixture-song.mp3`,
+      `${root}owner/audio/archive/fixture-song.mp3`, `${root}owner/media/fixture-song.mp3`,
+      shortBgm.replace('/images/', '/other-bucket/'), shortBgm.replace('/public/', '/sign/'),
+      `${shortBgm}?token=fixture`, `${shortBgm}#fragment`, shortBgm.replace(origin, 'https://name:pass@storage.example.test'),
+      shortBgm.replace(origin, 'https://cdn.makaron.app.example.test'), shortBgm.replace('https:', 'http:'),
+      shortBgm.replace('fixture-song', '%66ixture-song'), shortBgm.replace('/audio/', '/audio/extra/../'),
+      shortBgm.replace('/audio/', '/Audio/'), shortBgm.replace('.mp3', '.mp4'),
+    ] }
+    expect(await resolveExportProjectAudioProps(input, 'project', 'owner', client)).toBe(input)
+    expect(db).not.toHaveBeenCalled()
+    expect(media).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['project owner mismatch', { owner: 'other-owner' }],
+    ['project authorization query error', { queryError: 'projects' }],
+    ['track query error', { queryError: 'project_music' }],
+    ['duplicate matches', { tracks: [track(bgmUrl), track(bgmUrl)] }],
+    ['different filename', { tracks: [track(bgmUrl.replace('fixture-song', 'other-song'))] }],
+    ['different directory', { tracks: [track(bgmUrl.replace('/audio/', '/media/'))] }],
+    ['different canonical origin', { tracks: [track(bgmUrl.replace(origin, 'https://cdn.makaron.app'))] }],
+    ['other project', { tracks: [{ ...track(bgmUrl), project_id: 'other-project' }] }],
+    ['other owner', { tracks: [{ ...track(bgmUrl), user_id: 'other-owner' }] }],
+    ['still generating', { tracks: [{ ...track(bgmUrl), status: 'streaming' }] }],
+    ['failed generation', { tracks: [{ ...track(bgmUrl), status: 'failed' }] }],
+  ] satisfies [string, NonNullable<Parameters<typeof fixture>[0]>][])('requires a uniquely authorized canonical row (%s)', async (_case, options) => {
+    const { client, media } = fixture(options)
+    const input = { bgm: shortBgm }
+    expect(await resolveExportProjectAudioProps(input, 'project', 'owner', client)).toBe(input)
+    expect(media).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['readable source', shortBgm, () => audioRange()],
+    ['source forbidden', shortBgm, () => new Response(null, { status: 403 })],
+    ['source unavailable', shortBgm, () => new Response(null, { status: 503 })],
+    ['source redirect', shortBgm, () => Response.redirect(bgmUrl)],
+    ['malformed source error', shortBgm, () => new Response('bad request', { status: 400 })],
+    ['target missing', bgmUrl, missing],
+    ['target redirect', bgmUrl, () => Response.redirect(voiceUrl)],
+    ['target ignoring Range', bgmUrl, () => new Response('audio', { headers: { 'content-type': 'audio/mpeg' } })],
+    ['target wrong byte range', bgmUrl, () => new Response(null, {
+      status: 206, headers: { 'content-type': 'audio/mpeg', 'content-range': 'bytes 12-23/2000', 'content-length': '12' },
+    })],
+    ['target invalid MIME', bgmUrl, () => audioRange(undefined, 'text/html')],
+    ['target false audio MIME', bgmUrl, () => audioRange(Buffer.from('<html>wrong!'))],
+    ['target short body', bgmUrl, () => audioRange(Buffer.from('ID3'))],
+    ['target overlong body', bgmUrl, () => audioRange(Buffer.from('ID3-long-prefix'))],
+    ['target fetch failure', bgmUrl, () => { throw new TypeError('Network unavailable') }],
+  ] as const)('preserves the authored URL for %s', async (_case, url, response) => {
+    const { client, media } = fixture({ tracks: [track(bgmUrl)], media: { [bgmUrl]: () => audioRange(), [url]: response } })
+    const input = { bgm: shortBgm }
+    expect(await resolveExportProjectAudioProps(input, 'project', 'owner', client)).toBe(input)
+    expect(media.mock.calls.map(([probed]) => probed)).toEqual(url === shortBgm ? [shortBgm] : [shortBgm, bgmUrl])
   })
 })
