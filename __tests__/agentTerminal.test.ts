@@ -80,6 +80,27 @@ describe('agent terminal semantics', () => {
     if (!retryable) expect(assessment.detail).not.toContain('request_id');
   });
 
+  it.each([
+    ['codex-subscription', 400, 'codex_model_unavailable', false],
+    ['codex-subscription', 503, 'stream_error', true],
+    ['openrouter', 400, 'stream_error', true],
+  ])('handles %s model catalog rejection with status %i', (provider, statusCode, code, retryable) => {
+    const streamError = Object.assign(new Error('Provider rejected the request'), {
+      statusCode,
+      responseBody: JSON.stringify({
+        error: { code: 'model_not_found', subreason: 'model_not_in_accessible_catalog' },
+      }),
+    });
+    expect(classifyModelTermination({
+      sawFinish: false,
+      finalStepTextChars: 0,
+      finalStepToolCalls: 0,
+      finalStepDeliveredArtifact: false,
+      provider,
+      streamError,
+    })).toMatchObject({ ok: false, retryable, code });
+  });
+
   it('accepts a clean model final reply without consulting workflow state', () => {
     expect(classifyModelTermination({
       sawFinish: true,

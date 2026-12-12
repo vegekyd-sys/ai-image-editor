@@ -32,6 +32,7 @@ import {
   setOpenAIDirectStateForTests,
   isOpenAIDirectAvailable,
 } from '@/lib/openai-direct';
+import { gpt63AstraRequestCostUsd } from '@/lib/billing/gpt63-astra-rate';
 import { resolveAgentModelSpecForUser, resolveOpenAIDirectFallbackProvider } from '@/lib/agent-models';
 import { shouldFailoverOpenAIDirectToApi } from '@/lib/agent-execution';
 import { buildOpenAIImage26Request, createImage26Backend } from '@/lib/models/openai-image26';
@@ -51,6 +52,22 @@ beforeEach(() => {
   falGenerate.mockClear();
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); setOpenAIDirectStateForTests(null); });
+
+describe('GPT-6.3 Astra per-request pricing', () => {
+  const rate = { input_per_1m: 8, output_per_1m: 40, cache_read_per_1m: 0.4, cache_write_per_1m: 10 };
+
+  it('applies the direct and routed long-context boundaries to the full request', () => {
+    const usage = { noCacheInput: 200_000, cacheRead: 50_000, cacheWrite: 22_000, output: 1_000 };
+    expect(gpt63AstraRequestCostUsd(rate, usage, 'openai')).toBeCloseTo(1.88, 8);
+    expect(gpt63AstraRequestCostUsd(rate, usage, 'openrouter')).toBeCloseTo(3.74, 8);
+    expect(gpt63AstraRequestCostUsd(rate, { ...usage, noCacheInput: 200_001 }, 'openai')).toBeCloseTo(3.740016, 8);
+  });
+
+  it('records the same cost for Direct Responses terminal usage', () => {
+    const usage = { input_tokens: 272_001, input_tokens_details: { cached_tokens: 50_000, cache_write_tokens: 22_000 }, output_tokens: 1_000 };
+    expect(responsesUsageCostUsd(usage, rate, 'gpt-6.3-astra')).toBeCloseTo(3.740016, 8);
+  });
+});
 
 describe('monthly budget gate', () => {
   it('routes to OpenAI only while the current month is under budget minus reserve', () => {

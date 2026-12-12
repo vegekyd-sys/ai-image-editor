@@ -1,6 +1,7 @@
 import { isOpenAIDirectAvailable } from './openai-direct-state';
 export const AGENT_MODEL_IDS = [
   'gpt-6-luna',
+  'gpt-6.3-astra',
   'gpt-6-sol',
   'gpt-6.1-sol',
   'gpt-5.6-terra',
@@ -23,10 +24,12 @@ export const CODEX_SUBSCRIPTION_AGENT_MODEL_PREFERENCES = [
   'gpt-5.6-terra-codex-subscription',
   'gpt-5.6-sol-codex-subscription',
   'gpt-5.6-luna-codex-subscription',
+  'gpt-6.3-astra-codex-subscription',
 ] as const;
 export type CodexSubscriptionAgentModelPreference =
   | (typeof CODEX_SUBSCRIPTION_AGENT_MODEL_PREFERENCES)[number]
   | `${(typeof ADDITIONAL_GPT_AGENT_MODEL_IDS)[number]}-codex-subscription`;
+export const ASTRA_CODEX_PLAN_PREFERENCE = 'gpt-6.3-astra-codex-subscription' as const;
 export const GROK_SUBSCRIPTION_AGENT_MODEL_PREFERENCE = 'grok-4.7-grok-subscription' as const;
 export type GrokSubscriptionAgentModelPreference = typeof GROK_SUBSCRIPTION_AGENT_MODEL_PREFERENCE;
 export type AgentModelPreference = 'auto' | AgentModelId | CodexSubscriptionAgentModelPreference | GrokSubscriptionAgentModelPreference;
@@ -55,6 +58,7 @@ const GPT56_AGENT_MODEL_IDS = [
   'gpt-6.1-sol',
   'gpt-6.2-sol',
   'gpt-6.2-astra',
+  'gpt-6.3-astra',
   'gpt-6.1-terra',
   'gpt-5.6-terra',
   'gpt-5.6-sol',
@@ -76,6 +80,11 @@ export const GPT56_PROVIDER_MODEL_IDS: Record<
     openrouter: 'openai/gpt-6.2-sol',
     openai: 'gpt-6.2-sol',
     'codex-subscription': 'gpt-6.2-sol',
+  },
+  'gpt-6.3-astra': {
+    openrouter: 'openai/gpt-6.3-astra',
+    openai: 'gpt-6.3-astra',
+    'codex-subscription': 'gpt-6.3-astra',
   },
   'gpt-6.2-astra': {
     openrouter: 'openai/gpt-6.2-astra',
@@ -317,6 +326,15 @@ export const AGENT_MODEL_SPECS: Record<AgentModelId, AgentModelSpec> = {
     supportsImageInput: true,
     defaultReasoningEffort: 'high',
   },
+  'gpt-6.3-astra': {
+    id: 'gpt-6.3-astra',
+    provider: 'openrouter',
+    providerModelId: 'openai/gpt-6.3-astra',
+    billingModelId: 'openai/gpt-6.3-astra',
+    cacheStrategy: 'automatic',
+    supportsImageInput: true,
+    defaultReasoningEffort: 'high',
+  },
   'gpt-6.2-astra': {
     id: 'gpt-6.2-astra',
     provider: 'openrouter',
@@ -422,6 +440,8 @@ export function isAgentModelPreference(value: unknown): value is AgentModelPrefe
 }
 
 const RETIRED_AGENT_MODEL_REPLACEMENTS = new Map<string, AgentModelId>([
+  ['gpt-6.2-astra', 'gpt-6.3-astra'],
+  ['openai/gpt-6.2-astra', 'gpt-6.3-astra'],
   ['grok-4.5', 'grok-4.7'],
   ['x-ai/grok-4.5', 'grok-4.7'],
   ['grok-4.6', 'grok-4.7'],
@@ -429,6 +449,7 @@ const RETIRED_AGENT_MODEL_REPLACEMENTS = new Map<string, AgentModelId>([
 ]);
 
 const RETIRED_AGENT_MODEL_PREFERENCE_REPLACEMENTS = new Map<string, AgentModelPreference>([
+  ['gpt-6.2-astra-codex-subscription', ASTRA_CODEX_PLAN_PREFERENCE],
   ['grok-4.5-grok-subscription', GROK_SUBSCRIPTION_AGENT_MODEL_PREFERENCE],
   ['grok-4.6-grok-subscription', GROK_SUBSCRIPTION_AGENT_MODEL_PREFERENCE],
 ]);
@@ -440,13 +461,7 @@ function getRetiredAgentModelReplacement(value: unknown): AgentModelId | undefin
 }
 
 export function normalizeAgentModelPreference(value: unknown): AgentModelPreference {
-  return isAgentModelPreference(value)
-    ? value
-    : typeof value === 'string'
-      ? RETIRED_AGENT_MODEL_PREFERENCE_REPLACEMENTS.get(value.trim().toLowerCase())
-        ?? getRetiredAgentModelReplacement(value)
-        ?? 'auto'
-      : 'auto';
+  return normalizeRequestedAgentModelPreference(value) ?? 'auto';
 }
 
 const RETIRED_CLAUDE_PRODUCT_IDS = new Set([
@@ -472,13 +487,13 @@ export function normalizeRequestedAgentModelPreference(
   value: unknown,
 ): AgentModelPreference | undefined | null {
   if (value === undefined) return undefined;
-  if (isAgentModelPreference(value)) return value;
   if (typeof value === 'string') {
     const preferenceReplacement = RETIRED_AGENT_MODEL_PREFERENCE_REPLACEMENTS.get(value.trim().toLowerCase());
     if (preferenceReplacement) return preferenceReplacement;
   }
   const replacement = getRetiredAgentModelReplacement(value);
   if (replacement) return replacement;
+  if (isAgentModelPreference(value)) return value;
   if (isRetiredClaudeModel(value)) return 'auto';
   return null;
 }
@@ -486,9 +501,9 @@ export function normalizeRequestedAgentModelPreference(
 function matchConfiguredModel(value: string | undefined): AgentModelId | undefined {
   const normalized = value?.trim().toLowerCase();
   if (!normalized) return undefined;
-  if (isAgentModelId(normalized)) return normalized;
   const replacement = getRetiredAgentModelReplacement(normalized);
   if (replacement) return replacement;
+  if (isAgentModelId(normalized)) return normalized;
 
   return ALL_AGENT_MODEL_IDS.find((id) => {
     const spec = AGENT_MODEL_SPECS[id];

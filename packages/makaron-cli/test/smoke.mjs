@@ -975,7 +975,7 @@ try {
     assert.equal(runRequest?.body?.videoModel, undefined);
   }
 
-  for (const route of ['grok-4.7', 'grok-4.6', 'grok-4.7-grok-subscription', 'grok-4.6-grok-subscription']) {
+  for (const route of ['gpt-6.3-astra', 'gpt-6.3-astra-codex-subscription', 'grok-4.7', 'grok-4.6', 'grok-4.7-grok-subscription', 'grok-4.6-grok-subscription']) {
     const requestStart = requests.length;
     const result = await expectSuccess([
       'chat', '--project', 'project-models-1', '--agent-model', route,

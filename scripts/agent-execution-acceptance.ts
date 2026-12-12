@@ -96,11 +96,12 @@ const snapshot: DurableExecutionSnapshot = {
     },
   },
 };
-const compacted = buildTypedCompactionMessage(snapshot, 'gpt-5.6-sol');
+const compacted = buildTypedCompactionMessage(snapshot, 'gpt-5.6-sol', 'azure-openai');
 assert.ok(compacted);
 assert.match(JSON.stringify(compacted), /openai\.compaction/);
 assert.match(JSON.stringify(compacted), /encrypted-acceptance-state/);
-assert.equal(buildTypedCompactionMessage(snapshot, 'gpt-5.6-terra'), null);
+assert.equal(buildTypedCompactionMessage(snapshot, 'gpt-5.6-sol', 'codex-subscription'), null);
+assert.equal(buildTypedCompactionMessage(snapshot, 'gpt-5.6-terra', 'azure-openai'), null);
 
 assert.equal(shouldScheduleNextAttempt({
   executionStatus: 'running',

@@ -12,6 +12,7 @@
  * and markup. This module only decides which supplier pays.
  */
 import { getSupabaseAdmin } from '@/lib/supabase/service';
+import { gpt63AstraRequestCostUsd, isGpt63AstraBillingId } from './billing/gpt63-astra-rate';
 import {
   addOpenAIDirectPendingSpend,
   getCachedOpenAIDirectState,
@@ -118,7 +119,7 @@ export async function markOpenAIDirectExhausted(detail: string): Promise<void> {
 
 export interface ResponsesUsage {
   input_tokens?: number;
-  input_tokens_details?: { cached_tokens?: number };
+  input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
   output_tokens?: number;
 }
 
@@ -126,12 +127,17 @@ export interface TokenPrice {
   input_per_1m: number;
   output_per_1m: number;
   cache_read_per_1m?: number | null;
+  cache_write_per_1m?: number | null;
 }
 
-export function responsesUsageCostUsd(usage: ResponsesUsage, rate: TokenPrice): number {
+export function responsesUsageCostUsd(usage: ResponsesUsage, rate: TokenPrice, model?: string): number {
   const input = Math.max(0, usage.input_tokens ?? 0);
   const cached = Math.min(input, Math.max(0, usage.input_tokens_details?.cached_tokens ?? 0));
   const output = Math.max(0, usage.output_tokens ?? 0);
+  if (model && isGpt63AstraBillingId(model)) {
+    const cacheWrite = Math.min(input - cached, Math.max(0, usage.input_tokens_details?.cache_write_tokens ?? 0));
+    return gpt63AstraRequestCostUsd(rate, { noCacheInput: input - cached - cacheWrite, cacheRead: cached, cacheWrite, output }, 'openai');
+  }
   const cacheRate = rate.cache_read_per_1m ?? rate.input_per_1m;
   return ((input - cached) * rate.input_per_1m + cached * cacheRate + output * rate.output_per_1m) / 1e6;
 }
@@ -165,7 +171,7 @@ async function recordResponsesUsage(model: string, usage: ResponsesUsage, reques
   await recordOpenAIDirectSpend({
     kind: 'agent',
     model,
-    usd: rate ? responsesUsageCostUsd(usage, rate) : 0,
+    usd: rate ? responsesUsageCostUsd(usage, rate, model) : 0,
     inputTokens: usage.input_tokens,
     cachedInputTokens: usage.input_tokens_details?.cached_tokens,
     outputTokens: usage.output_tokens,

@@ -21,7 +21,7 @@ export interface ModelTerminationObservation {
 export interface ModelTerminationAssessment {
   ok: boolean;
   retryable: boolean;
-  code?: 'context_length_exceeded' | 'reference_image_unavailable' | 'stream_error' | 'missing_finish' | 'truncated' | 'provider_error' | 'content_filter' | 'unfinished_tool_turn' | 'attempt_budget_handoff' | 'non_retryable_tool_failure';
+  code?: 'context_length_exceeded' | 'reference_image_unavailable' | 'codex_model_unavailable' | 'stream_error' | 'missing_finish' | 'truncated' | 'provider_error' | 'content_filter' | 'unfinished_tool_turn' | 'attempt_budget_handoff' | 'non_retryable_tool_failure';
   detail?: string;
 }
 
@@ -63,7 +63,26 @@ export function classifyModelTermination(
   observation: ModelTerminationObservation,
 ): ModelTerminationAssessment {
   if (observation.streamError) {
-    const error = observation.streamError as { statusCode?: unknown; message?: unknown };
+    const error = observation.streamError as { statusCode?: unknown; message?: unknown; responseBody?: unknown };
+    if (observation.provider === 'codex-subscription' && error.statusCode === 400) {
+      let catalogRejected = false;
+      if (typeof error.responseBody === 'string') {
+        try {
+          const body = JSON.parse(error.responseBody);
+          catalogRejected = body?.error?.code === 'model_not_found'
+            && body?.error?.subreason === 'model_not_in_accessible_catalog';
+        } catch { /* Non-JSON errors continue through the usual retry assessment. */ }
+      }
+      if (catalogRejected || (typeof error.message === 'string'
+        && /model is not supported when using Codex with a ChatGPT account/i.test(error.message))) {
+        return {
+          ok: false,
+          retryable: false,
+          code: 'codex_model_unavailable',
+          detail: 'The selected model is unavailable in the Codex plan catalog (HTTP 400).',
+        };
+      }
+    }
     // A definite input rejection is different from a timeout or truncated output.
     // Do not route on arbitrary tool text or an inferred token estimate.
     if (observation.provider === 'deepseek' && error.statusCode === 400 && typeof error.message === 'string') {

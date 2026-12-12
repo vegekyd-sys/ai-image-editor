@@ -13,7 +13,7 @@ describe('OpenRouter GPT health contract', () => {
         modelUrls: [
           'https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints',
           'https://openrouter.ai/api/v1/models/openai/gpt-6.2-sol/endpoints',
-          'https://openrouter.ai/api/v1/models/openai/gpt-6.2-astra/endpoints',
+          'https://openrouter.ai/api/v1/models/openai/gpt-6.3-astra/endpoints',
           'https://openrouter.ai/api/v1/models/openai/gpt-6.1-terra/endpoints',
           'https://openrouter.ai/api/v1/models/openai/gpt-6.1-sol/endpoints',
           'https://openrouter.ai/api/v1/models/openai/gpt-6-sol/endpoints',

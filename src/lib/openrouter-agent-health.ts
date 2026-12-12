@@ -1,7 +1,9 @@
 import { GPT56_PROVIDER_MODEL_IDS } from './agent-models';
 
 export const REQUIRED_OPENROUTER_MODEL_IDS = [
-  ...Object.values(GPT56_PROVIDER_MODEL_IDS).map(models => models.openrouter),
+  ...Object.entries(GPT56_PROVIDER_MODEL_IDS)
+    .filter(([id]) => id !== 'gpt-6.2-astra')
+    .map(([, models]) => models.openrouter),
   'openai/gpt-image-2',
 ];
 
