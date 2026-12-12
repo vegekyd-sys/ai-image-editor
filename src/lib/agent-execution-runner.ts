@@ -11,6 +11,7 @@ import { getSupabaseAdmin } from './supabase/service';
 import { recordAgentTokenUsage, deductWebSearchCalls } from './billing/credits';
 import { billingAttributionFromRunMetadata, enterBillingAttribution } from './billing/attribution';
 import {
+  ASTRA_CODEX_PLAN_PREFERENCE,
   normalizeRequestedAgentModelPreference,
   resolveAgentModelSpec,
   resolveAgentModelSpecForUser,
@@ -634,7 +635,8 @@ export async function runAgentExecutionAttempt(
     const providerFailover = requestedModel.provider === 'codex-subscription'
       ? shouldFailoverCodexSubscriptionToApi({
           requestedProvider: requestedModel.provider,
-          hasApiFallback: hasFailoverCredential && subscriptionFallbackSafe,
+          hasApiFallback: requestedAgentModel !== ASTRA_CODEX_PLAN_PREFERENCE
+            && hasFailoverCredential && subscriptionFallbackSafe,
           previousProviderFailover,
           retryableFailureCount: requestedProviderFailureCount,
           latestFailureDetail,

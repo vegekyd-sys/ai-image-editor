@@ -17,6 +17,7 @@ import { createTextDeltaState, normalizeTextDelta } from './agent-text-delta';
 import { normalizeAgentErrorMessage } from './agent-error';
 import { compositionPartsPrefix } from './composition-parts';
 import {
+  ASTRA_CODEX_PLAN_PREFERENCE,
   resolveCodexSubscriptionFallbackProvider,
   resolveOpenAIDirectFallbackProvider,
   type AgentModelProvider,
@@ -1640,6 +1641,7 @@ export async function* runMakaronAgent(
         || runtime.spec.provider === 'grok-subscription'
         || runtime.spec.provider === 'openai')
         && assessment.code !== 'codex_model_unavailable'
+        && options?.agentModel !== ASTRA_CODEX_PLAN_PREFERENCE
         && !options?.execution
         && !firstContentAt
         && !attemptDeliveredArtifact

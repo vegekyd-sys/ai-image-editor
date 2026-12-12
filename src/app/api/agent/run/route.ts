@@ -12,6 +12,7 @@ import { translate } from '@/lib/locales';
 import { resolvePersistedRunStatus } from '@/lib/agent-terminal';
 import { resolveAgentExecutionWorkerOrigin } from '@/lib/agent-execution-origin';
 import {
+  ASTRA_CODEX_PLAN_PREFERENCE,
   normalizeRequestedAgentModelPreference,
   resolveAgentModelSpecForUser,
   shouldRequireAgentCredits,
@@ -107,6 +108,12 @@ export async function POST(req: NextRequest) {
     const requestedAgentModel = normalizeRequestedAgentModelPreference(agentModel);
     if (requestedAgentModel === null) {
       return NextResponse.json({ error: 'Unsupported agentModel' }, { status: 400 });
+    }
+    if (requestedAgentModel === ASTRA_CODEX_PLAN_PREFERENCE && !codexSubscriptionAllowed) {
+      return NextResponse.json(
+        { error: translate(locale, 'agent.error.codexModelUnavailable') },
+        { status: 403 },
+      );
     }
     await refreshOpenAIDirectBudget();
     const resolvedAgentModel = resolveAgentModelSpecForUser(

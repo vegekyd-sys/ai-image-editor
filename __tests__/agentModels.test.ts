@@ -157,7 +157,13 @@ describe('agent model catalog', () => {
     }
   });
 
-  it.each(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra', 'gpt-6.1-terra'] as const)(
+  it('migrates both Astra 6.2 preferences to the matching 6.3 path', () => {
+    expect(normalizeRequestedAgentModelPreference('gpt-6.2-astra')).toBe('gpt-6.3-astra');
+    expect(normalizeRequestedAgentModelPreference('gpt-6.2-astra-codex-subscription')).toBe('gpt-6.3-astra-codex-subscription');
+    expect(resolveAgentModelSpec('auto', 'openai/gpt-6.2-astra').id).toBe('gpt-6.3-astra');
+  });
+
+  it.each(['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra'] as const)(
     'passes %s through older API and subscription contracts',
     (id) => {
       expect(normalizeRequestedAgentModelPreference(id)).toBe(id);

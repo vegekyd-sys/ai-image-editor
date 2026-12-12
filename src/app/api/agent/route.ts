@@ -1,7 +1,7 @@
 import { resolveAgentTurnInput } from '@/lib/agent-turn-input';
 import { parseSelectedElement } from '@/lib/editor/element-edit';
 import { refreshOpenAIDirectBudget } from '@/lib/openai-direct';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import type { ModelMessage } from 'ai';
 import { authenticateRequest } from '@/lib/api-auth';
 import type { AgentDualWriter as AgentDualWriterType } from '@/lib/agentDualWriter';
@@ -13,6 +13,7 @@ import { resolvePersistedRunStatus } from '@/lib/agent-terminal';
 import { resolveAgentExecutionWorkerOrigin } from '@/lib/agent-execution-origin';
 import { translate } from '@/lib/locales';
 import {
+  ASTRA_CODEX_PLAN_PREFERENCE,
   normalizeRequestedAgentModelPreference,
   resolveAgentModelSpecForUser,
   shouldRequireAgentCredits,
@@ -123,6 +124,12 @@ export async function POST(req: NextRequest) {
       skillLaunchContextPromise,
     ]);
     const activeRun = await activeRunPromise;
+    if (requestedAgentModel === ASTRA_CODEX_PLAN_PREFERENCE && !codexSubscriptionAllowed) {
+      return NextResponse.json(
+        { error: translate(locale, 'agent.error.codexModelUnavailable') },
+        { status: 403 },
+      );
+    }
     await refreshOpenAIDirectBudget();
     const resolvedAgentModel = resolveAgentModelSpecForUser(
       requestedAgentModel,
