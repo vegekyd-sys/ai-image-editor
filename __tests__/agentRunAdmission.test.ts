@@ -13,11 +13,11 @@ describe('Agent Run admission', () => {
     })).toEqual({ kind: 'append', runId: 'agent-run-1' });
   });
 
-  it('creates a new Agent Run only when there is no active execution', () => {
+  it.each(['completed', 'failed'])('creates a new Agent Run when the prior execution is %s', (status) => {
     expect(decideAgentRunAdmission(null)).toEqual({ kind: 'create' });
     expect(decideAgentRunAdmission({
       id: 'agent-run-1',
-      status: 'completed',
+      status,
       execution_policy: { durable: true },
     })).toEqual({ kind: 'create' });
   });

@@ -80,6 +80,26 @@ describe('agent terminal semantics', () => {
     if (!retryable) expect(assessment.detail).not.toContain('request_id');
   });
 
+  it.each([
+    ['deepseek', 400, '.messages[6].content[2]: ', '8192', 'reference_image_unavailable', false],
+    ['deepseek', 400, '.messages[6].content[2]: ', '4,096', 'reference_image_unavailable', false],
+    ['deepseek', 503, '.messages[6].content[2]: ', '8192', 'stream_error', true],
+    ['openrouter', 400, '.messages[6].content[2]: ', '8192', 'stream_error', true],
+    ['deepseek', 400, 'request body: ', '8192', 'stream_error', true],
+  ])('handles %s status %i and prefix %s when the image exceeds %s pixels', (provider, statusCode, prefix, maxSide, code, retryable) => {
+    const message = `${prefix}The image is too large to process: its width and height must each be at most ${maxSide} pixels. (request_id: redacted)`;
+    const assessment = classifyModelTermination({
+      sawFinish: false,
+      finalStepTextChars: 0,
+      finalStepToolCalls: 0,
+      finalStepDeliveredArtifact: false,
+      provider,
+      streamError: Object.assign(new Error(message), { statusCode }),
+    });
+    expect(assessment).toMatchObject({ ok: false, retryable, code });
+    if (!retryable) expect(assessment.detail).not.toContain('request_id');
+  });
+
   it('accepts a clean model final reply without consulting workflow state', () => {
     expect(classifyModelTermination({
       sawFinish: true,

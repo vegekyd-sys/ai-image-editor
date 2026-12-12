@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
-import type { ModelMessage } from 'ai';
+import { APICallError, type ModelMessage } from 'ai';
 import { runMakaronAgent } from '../src/lib/agent';
+import { shouldScheduleNextAttempt } from '../src/lib/agent-execution';
 
 const stream = vi.hoisted(() => vi.fn());
 vi.mock('ai', async importActual => ({ ...await importActual<typeof import('ai')>(), streamText: stream }));
@@ -43,5 +44,30 @@ it('only hands off an overflow when the next durable request can differ, and sto
 it('respects a successful stop on the recovered request', async () => {
   stream.mockReset().mockReturnValue(response({ type: 'finish', finishReason: 'stop' }));
   expect(await attempt(true)).toContainEqual(expect.objectContaining({ type: 'done' }));
+  expect(stream).toHaveBeenCalledTimes(1);
+});
+
+it('ends a durable attempt without handing off a rejected oversized reference image', async () => {
+  const error = new APICallError({
+    url: 'https://example.com/chat/completions',
+    requestBodyValues: {},
+    statusCode: 400,
+    message: '.messages[6].content[2]: The image is too large to process: its width and height must each be at most 8192 pixels. (request_id: redacted)',
+  });
+  stream.mockReset().mockReturnValue(response({ type: 'error', error }));
+
+  const events = await attempt(false);
+  const terminal = events.find(event => event.type === 'error');
+  expect(terminal).toMatchObject({
+    code: 'reference_image_unavailable',
+    recoverable: false,
+    message: expect.stringContaining('smaller'),
+  });
+  expect(shouldScheduleNextAttempt({
+    executionStatus: 'running',
+    attemptNo: 1,
+    terminal: terminal?.recoverable === false ? 'failed' : 'retryable',
+  })).toBe(false);
+  expect(events.some(event => event.type === 'done')).toBe(false);
   expect(stream).toHaveBeenCalledTimes(1);
 });
