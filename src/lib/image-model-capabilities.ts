@@ -1,3 +1,4 @@
+import { nanoMapPreset } from '../../packages/makaron-cli/bin/nano-maps.mjs';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_RESOLUTIONS, nanoBanana3Canvas } from './nano-banana-3-options';
 import type { GenerateImageRequest, ImageBackground, ModelId } from './models/types';
 
@@ -51,7 +52,7 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
     id: NANO_BANANA_3_ID, label: 'Nano Banana 3', autoPriority: 2, maxInputImages: 14,
     aspectRatio: { kind: 'enum', values: PANORAMIC_RATIOS }, resolutions: NANO_BANANA_3_RESOLUTIONS,
     supportsTransparency: true, supportsNsfw: false, promptMode: 'context', provider: 'google',
-    notes: 'Native reference editing, true transparent PNG, original-size presets including 8K, custom WIDTHxHEIGHT, binary mask, native upscale and ordered PNG layers. PNG by default, JPEG at 8K unless alpha is requested. SVG output retains editable text and embedded raster layers and supports references. Use gemini-3 for explicitly requested Nano Banana 3, mask, native upscale, layered SVG and raster layers. A request for an isolated object uses transparent PNG and a precise object description. Continue ordinary edits from the last published image. Default for a new request is 1K. Use imageReasoningEffort only when requested or necessary for the task. Submits directly to Google once.',
+    notes: 'Native reference editing, true transparent PNG, original-size presets including 8K, custom WIDTHxHEIGHT, binary mask, native upscale and ordered PNG layers. PNG by default, JPEG at 8K unless alpha is requested. SVG output retains editable text and embedded raster layers and supports references. Use gemini-3 for explicitly requested Nano Banana 3, mask, native upscale, layered SVG and raster layers. A request for an isolated object uses transparent PNG and a precise object description. Continue ordinary edits from the last published image. Default for ordinary images is 1K. Depth and surface normal maps use 2K PNG by default. Use imageReasoningEffort only when requested or necessary for the task. Submits directly to Google once.',
   },
   'gemini-2.1': {
     id: 'gemini-2.1', label: 'Nano Banana 2.1', maxInputImages: 14,
@@ -176,7 +177,7 @@ export function getImageRequestConflicts(req: GenerateImageRequest, capability: 
   if (req.frameCount !== undefined && (!Number.isInteger(req.frameCount) || req.frameCount < 2 || req.frameCount > 16)) conflicts.push('frameCount must be an integer 2–16');
   if (req.frameDurationMs !== undefined && (!Number.isInteger(req.frameDurationMs) || req.frameDurationMs < 20 || req.frameDurationMs > 2000 || req.frameDurationMs % 10 !== 0)) conflicts.push('frameDurationMs must be 20–2000 in steps of 10');
   const count = Number(Boolean(req.image)) + (req.references?.length ?? 0) + Number(Boolean(req.maskImage));
-  if (!isNano3 && (req.maskImage || req.nanoBananaTask)) conflicts.push('Native masks, layers and upscale require Nano Banana 3');
+  if (!isNano3 && (req.maskImage || req.nanoBananaTask)) conflicts.push('Masks and nanoBananaTask require Nano Banana 3');
   const customCanvas = isNano3 && nanoBanana3Canvas(req.imageResolution);
   if (isNano3) {
     if (customCanvas && req.aspectRatio && req.aspectRatio !== 'auto') conflicts.push('Supply either WIDTHxHEIGHT or aspectRatio');
@@ -184,7 +185,12 @@ export function getImageRequestConflicts(req: GenerateImageRequest, capability: 
       || (req.imageResolution && !['1K', '2K'].includes(req.imageResolution)) || (req.aspectRatio && req.aspectRatio !== 'auto'))) {
       conflicts.push('Binary-mask edits require a base image and PNG output at 1K or 2K. Omit aspect ratio, task and transparent background');
     }
-    if (req.nanoBananaTask && (!req.image || req.references?.length)) conflicts.push('Upscale and layer decomposition require exactly one source image');
+    if (req.nanoBananaTask && (!req.image || req.references?.length)) conflicts.push('Nano Banana tasks require exactly one source image');
+    if ((req.nanoBananaTask === 'depth' || req.nanoBananaTask === 'normal') && (format !== 'png'
+      || req.background === 'transparent' || (req.aspectRatio && req.aspectRatio !== 'auto')
+      || (req.imageResolution && !['1K', '2K'].includes(req.imageResolution)))) {
+      conflicts.push('Depth and normal maps require opaque PNG at 1K or 2K with the original framing. Omit aspect ratio');
+    }
     if (req.nanoBananaTask === 'upscale' && (format === 'svg' || (req.imageResolution && !['2K', '4K', '8K'].includes(req.imageResolution))
       || (req.aspectRatio && req.aspectRatio !== 'auto'))) conflicts.push('Upscale preserves the source ratio and supports 2K, 4K or 8K raster output');
     if (req.nanoBananaTask === 'layers' && (format !== 'png' || req.background === 'transparent'
@@ -278,6 +284,11 @@ export function planImageGeneration(req: GenerateImageRequest): ImageGenerationP
   if ((normalized === NANO_BANANA_3_ID && !req.isNsfw) || req.maskImage || req.nanoBananaTask || exactNanoCanvas) {
     const model = normalized ?? NANO_BANANA_3_ID;
     validateImageModelRequest(req, model);
+    const map = nanoMapPreset(req.nanoBananaTask);
+    if (map) return { model, request: {
+      ...req, model, outputFormat: map.outputFormat, imageResolution: req.imageResolution ?? map.imageResolution,
+      imageReasoningEffort: req.imageReasoningEffort ?? map.imageReasoningEffort,
+    }, adjustments: [] };
     return { model, request: { ...req, model }, adjustments: [] };
   }
   if (normalized === 'kling-image-4.0' || normalized === 'flux-3.1-image' || req.flux31BoundingBoxes) {

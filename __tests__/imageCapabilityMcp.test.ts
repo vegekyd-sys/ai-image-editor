@@ -139,6 +139,20 @@ describe('R16–R19: MCP HTTP → shared image Skill → selected provider → b
     expect(response.headers.get('X-Credits-Charged')).toBe('7');
   });
 
+  it.each(['depth', 'normal'])('delivers one %s PNG on the selected model and settles once', async nanoBananaTask => {
+    state.admin.mockReturnValue({ storage: { from: () => ({}) } });
+    state.upload.mockResolvedValue('https://example.org/map.png');
+    state.generate.mockResolvedValueOnce({ image: 'data:image/png;base64,YQ==', taskId: 'map', provider: 'google',
+      usage: { modelId: 'gemini-nano-banana-3', inputTokens: 200, outputTokens: 2000, providerCostUsd: 0.06 } });
+    const { payload } = await callImage({ image: 'https://example.org/base.jpg', nanoBananaTask, model: 'gemini-3',
+      imageRequestId: 'e31ed197-bdd5-4faf-b34a-0beb2968e4a7' });
+    expect(payload.result.isError).not.toBe(true);
+    expect(state.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nanoBananaTask, model: 'gemini-3',
+      image: 'https://example.org/base.jpg', imageResolution: '2K', imageReasoningEffort: 'high', outputFormat: 'png' }));
+    expect(payload.result.content[1]).toMatchObject({ type: 'resource_link', mimeType: 'image/png', uri: 'https://example.org/map.png' });
+    expect(state.tokenDebit).toHaveBeenCalledTimes(1);
+  });
+
   it('returns ordered PNG layer assets and charges the batch once', async () => {
     state.admin.mockReturnValue({ storage: { from: () => ({}) } });
     state.upload.mockImplementation(async (_db, _user, _folder, name) => `https://example.org/${name}`);

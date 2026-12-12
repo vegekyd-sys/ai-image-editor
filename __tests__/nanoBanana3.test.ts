@@ -18,6 +18,27 @@ describe('Nano Banana 3 native contracts', () => {
     expect(() => planImageGeneration({ prompt, model: 'gemini-3', imageResolution: '1024x768', aspectRatio: '16:9' })).toThrow();
   });
 
+  it.each(['depth', 'normal'] as const)('builds a single source %s PNG with shared defaults', async nanoBananaTask => {
+    const image = pngUrl(await sharp({ create: { width: 8, height: 8, channels: 3, background: 'gray' } }).png().toBuffer());
+    const input = { image, prompt: 'Follow real folds.', nanoBananaTask };
+    const plan = planImageGeneration(input);
+    expect(plan.request).toMatchObject({ model: 'gemini-3', outputFormat: 'png', imageResolution: '2K', imageReasoningEffort: 'high' });
+    const body = await buildNanoBanana3Request(plan.request);
+    expect(body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '2K' });
+    expect(body.generation_config).toEqual({ thinking_level: 'high' });
+    expect(body.input.map(part => part.type)).toEqual(['image', 'text']);
+    expect(body.input[1]).toMatchObject({ text: expect.stringContaining('Follow real folds.') });
+    expect(body.input[1]).toMatchObject({ text: expect.stringContaining(nanoBananaTask === 'normal' ? '1-nx' : '1.83 yellow') });
+    const small = await buildNanoBanana3Request({ ...input, imageResolution: '1K', imageReasoningEffort: 'medium' });
+    expect(small.response_format.image_size).toBe('1K');
+    expect(small.generation_config.thinking_level).toBe('medium');
+    for (const overrides of [{ image: undefined }, { references: [{ role: 'ref', url: image }] },
+      { maskImage: image }, { imageResolution: '8K' }, { outputFormat: 'jpeg' as const }, { outputFormat: 'svg' as const },
+      { aspectRatio: '1:1' }, { background: 'transparent' as const }, { model: 'gemini-2.1' }]) {
+      expect(() => planImageGeneration({ ...input, ...overrides })).toThrow();
+    }
+  });
+
   it('uses the correct native configuration for custom dimensions and input-only upscale', async () => {
     const custom = await buildNanoBanana3Request({ prompt, imageResolution: '1024X768' });
     expect(custom.generation_config.image_config?.image_size).toBe('1024x768');

@@ -37,6 +37,7 @@ FLUX 3.1 Image 用 `model: "flux-3.1-image"` 指定。支持 1K、2K、4K 的 JP
 
 在托管 MCP 中设置 `model: "gemini-3"`，并为本次生成提供唯一的 UUID `imageRequestId`。
 
+- 深度图传 `image`、`nanoBananaTask: "depth"` 和 `editPrompt`，得到彩虹色标的估算米制深度图。相机空间法线图改用 `"normal"`。默认 2K PNG、high 推理。两张都需要时各用独立请求号和同一张原图，分别计费。编码和使用限制见 [Nano Banana 3](docs/models/nano-banana-3.md)。
 - PNG 分层传 `image` 与 `nanoBananaTask: "layers"`。从 `structuredContent.layers` 读取底到顶的顺序和画布坐标。用每层的 `id` 在 `assets` 中查对应原始 PNG。
 - SVG 分层传 `outputFormat: "svg"`。从 `assets` 下载完整 SVG，从 `structuredContent.svg` 读取命名组、父组及可编辑字段。可传 `independentSvgParts: [{ id, label }]` 指定仍从属于父组、同时能独立移动的子图层。
 - 可选 `projectId` 将结果保存到账号自己的项目。保存成功后，`structuredContent.project.url` 打开对应画布。若画布保存失败，`project.status` 为 `failed`，原件仍从 `assets` 读取。

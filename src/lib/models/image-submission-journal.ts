@@ -3,6 +3,11 @@ import { getSupabaseAdmin } from '../supabase/service';
 
 type Receipt = { taskId: string; status: string };
 
+export function imageSubmissionRoot(folder: string, userId: string, requestId: string) {
+  const id = createHash('sha256').update(`${userId}\0${requestId}`).digest('hex');
+  return `workspace/${userId}/${folder}/${id}`;
+}
+
 /** Atomically claim a stable server-side request. Keep hashes and provider receipts only. */
 export function createImageSubmissionJournal<T extends Receipt>(
   folder: 'kling-image4' | 'flux31-image' | 'nano-banana-3',
@@ -11,8 +16,7 @@ export function createImageSubmissionJournal<T extends Receipt>(
   makeError: (message: string, taskId?: string) => Error,
 ) {
   if (!userId || !requestId || requestId.length > 200) throw makeError('A stable authenticated request ID is required; nothing was submitted.');
-  const id = createHash('sha256').update(`${userId}\0${requestId}`).digest('hex');
-  const root = `workspace/${userId}/${folder}/${id}`;
+  const root = imageSubmissionRoot(folder, userId, requestId);
   const bucket = getSupabaseAdmin().storage.from('images');
   return {
     claim: async (request: { endpoint: string; body: unknown }) => {

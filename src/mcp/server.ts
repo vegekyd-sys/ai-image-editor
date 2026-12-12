@@ -179,7 +179,7 @@ Nano Banana 3 layer requests return structuredContent plus the original media li
       }).nullish().describe('Only for explicit mj-v8.2. Fast 4 / Draft 24 / HD 4 candidates. Style references require public HTTPS URLs. HD regenerates, not lossless upscaling. The natural-language brief is converted automatically.'),
       aspectRatio: z.string().nullish().describe('Target aspect ratio e.g. "4:5", "1:1", "16:9"'),
       flux31BoundingBoxes: flux31BoundingBoxesSchema.optional().describe('FLUX 3.1 Image layout for explicit model flux-3.1-image. Add at most 32 boxes with normalized 0–1 edges. Use box for placement. To move or remove a reference object use its zero-based source_image_index, source_box and optional target_box. Refer to a labeled object as <label> in editPrompt.'),
-      nanoBananaTask: z.enum(NANO_BANANA_3_TASKS).optional().describe('Nano Banana 3 native upscale or ordered PNG layers. Requires one source image.'),
+      nanoBananaTask: z.enum(NANO_BANANA_3_TASKS).optional().describe('Nano Banana 3, one source image. Use upscale, ordered PNG layers, depth (estimated metric rainbow) or normal (camera-space RGB). Maps default to 2K PNG and high reasoning. Omit masks, references and aspect ratio.'),
       projectId: z.string().uuid().optional().describe('Optional owned Makaron project for a Nano Banana 3 PNG stack or SVG editable canvas. Omit for standalone assets.'),
       independentSvgParts: independentSvgPartsSchema.optional().describe('Nano Banana 3 SVG only. Give exact layer-... group IDs and display labels for children that must move independently inside a parent.'),
       maskImage: z.string().optional().describe('Nano Banana 3 binary PNG mask, same dimensions as the opaque base. White is edited and black is preserved.'),
