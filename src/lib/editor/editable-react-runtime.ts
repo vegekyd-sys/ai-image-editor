@@ -59,6 +59,56 @@ function readEditableSourcePath(
   return consumed === suffix.length ? value : undefined;
 }
 
+export function resolveEditableId(
+  renderedValue: unknown,
+  candidates: readonly (string | EditableIdCandidate)[],
+  currentProps: Record<string, unknown>,
+): string | undefined {
+  const normalizedCandidates = candidates.map(candidate => (
+    typeof candidate === 'string' ? { id: candidate } : candidate
+  ));
+  const candidateIds = normalizedCandidates.map(candidate => candidate.id);
+  if (candidateIds.length === 1) return candidateIds[0];
+  const candidateValues = (candidate: EditableIdCandidate): unknown[] => [
+    currentProps[candidate.id],
+    ...(candidate.paths ?? []).map(path => readEditableSourcePath(currentProps, path)),
+  ];
+  const exactMatches = normalizedCandidates.filter(candidate => (
+    candidateValues(candidate).some(value => Object.is(value, renderedValue))
+  ));
+  if (exactMatches.length === 1) return exactMatches[0].id;
+
+  const normalizedRendered = normalizedEditableValue(renderedValue);
+  if (normalizedRendered == null) return undefined;
+  const normalizedMatches = normalizedCandidates.filter(candidate => (
+    candidateValues(candidate).some(value => (
+      normalizedEditableValue(value) === normalizedRendered
+    ))
+  ));
+  if (normalizedMatches.length === 1) return normalizedMatches[0].id;
+
+  if (typeof normalizedRendered !== 'string') return undefined;
+  const caseFolded = normalizedRendered.toLocaleLowerCase();
+  const caseInsensitiveMatches = normalizedCandidates.filter(candidate => {
+    return candidateValues(candidate).some(value => {
+      const normalized = normalizedEditableValue(value);
+      return typeof normalized === 'string'
+        && normalized.toLocaleLowerCase() === caseFolded;
+    });
+  });
+  if (caseInsensitiveMatches.length === 1) return caseInsensitiveMatches[0].id;
+
+  const containedMatches = normalizedCandidates.filter(candidate => (
+    candidateValues(candidate).some(value => {
+      const normalized = normalizedEditableValue(value);
+      return typeof normalized === 'string'
+        && normalized.length > 0
+        && caseFolded.includes(normalized.toLocaleLowerCase());
+    })
+  ));
+  return containedMatches.length === 1 ? containedMatches[0].id : undefined;
+}
+
 const RENDERED_LINE_BREAK_RE = /(\\r\\n|\\n|\\r|\r\n|\n|\r)/g;
 
 /**
@@ -102,55 +152,9 @@ export function createEditableReactRuntime(
   let currentProps: Record<string, unknown> = {};
   let currentTransformMode: EditableTransformMode = 'proxy';
   const originalCreateElement = react.createElement;
-
-  const resolveEditableId = (
-    renderedValue: unknown,
-    candidates: readonly (string | EditableIdCandidate)[],
-  ): string | undefined => {
-    const normalizedCandidates = candidates.map(candidate => (
-      typeof candidate === 'string' ? { id: candidate } : candidate
-    ));
-    const candidateIds = normalizedCandidates.map(candidate => candidate.id);
-    if (candidateIds.length === 1) return candidateIds[0];
-    const candidateValues = (candidate: EditableIdCandidate): unknown[] => [
-      currentProps[candidate.id],
-      ...(candidate.paths ?? []).map(path => readEditableSourcePath(currentProps, path)),
-    ];
-    const exactMatches = normalizedCandidates.filter(candidate => (
-      candidateValues(candidate).some(value => Object.is(value, renderedValue))
-    ));
-    if (exactMatches.length === 1) return exactMatches[0].id;
-
-    const normalizedRendered = normalizedEditableValue(renderedValue);
-    if (normalizedRendered == null) return undefined;
-    const normalizedMatches = normalizedCandidates.filter(candidate => (
-      candidateValues(candidate).some(value => (
-        normalizedEditableValue(value) === normalizedRendered
-      ))
-    ));
-    if (normalizedMatches.length === 1) return normalizedMatches[0].id;
-
-    if (typeof normalizedRendered !== 'string') return undefined;
-    const caseFolded = normalizedRendered.toLocaleLowerCase();
-    const caseInsensitiveMatches = normalizedCandidates.filter(candidate => {
-      return candidateValues(candidate).some(value => {
-        const normalized = normalizedEditableValue(value);
-        return typeof normalized === 'string'
-          && normalized.toLocaleLowerCase() === caseFolded;
-      });
-    });
-    if (caseInsensitiveMatches.length === 1) return caseInsensitiveMatches[0].id;
-
-    const containedMatches = normalizedCandidates.filter(candidate => (
-      candidateValues(candidate).some(value => {
-        const normalized = normalizedEditableValue(value);
-        return typeof normalized === 'string'
-          && normalized.length > 0
-          && caseFolded.includes(normalized.toLocaleLowerCase());
-      })
-    ));
-    return containedMatches.length === 1 ? containedMatches[0].id : undefined;
-  };
+  const resolveCurrentEditableId = (value: unknown, candidates: readonly (string | EditableIdCandidate)[]) => (
+    resolveEditableId(value, candidates, currentProps)
+  );
 
   const readFrameProp = (key: string): number | undefined => {
     const value = currentProps[key];
@@ -411,7 +415,7 @@ export function createEditableReactRuntime(
   const patchedReact = new Proxy(react, {
     get(target, prop) {
       if (prop === 'createElement') return patchedCreateElement;
-      if (prop === '__makaronEditableId') return resolveEditableId;
+      if (prop === '__makaronEditableId') return resolveCurrentEditableId;
       return Reflect.get(target, prop);
     },
   });

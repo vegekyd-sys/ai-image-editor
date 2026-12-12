@@ -9,6 +9,8 @@ import { resolveRemotionLambdaEncodingSettings } from '@/lib/remotion-encoding'
 import { REMOTION_EDITABLE_RUNTIME_VERSION } from '@/lib/editor/editable-react-runtime'
 import { REMOTION_FONT_CATALOG_VERSION, REMOTION_FONT_RUNTIME_VERSION } from '@/remotion/font-catalog'
 import {
+  normalizeRemotionServerCode,
+  pickRemotionServerComponentName,
   prepareRemotionCodeForSandbox,
   renderDesignFrame,
   renderDesignVideo,
@@ -26,6 +28,7 @@ import {
   estimateRemotionExportLambdaSlots,
   resolveRemotionExportCapacityLimit,
 } from '@/lib/remotion-export-capacity'
+import { findMissingRemotionVideoSources, MissingRemotionVideoSourceError } from '@/lib/remotion-missing-video-source'
 
 export type RemotionExportStatus = 'queued' | 'rendering' | 'completed' | 'failed'
 export type RemotionExportOutputType = 'video' | 'image'
@@ -96,25 +99,27 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
+function parseDesignAnimation(code: string, animation: unknown): DesignPayload['animation'] {
+  if (!isObject(animation)) return undefined
+  return normalizeCompositionAnimation(code, {
+    fps: Number(animation.fps) || 30,
+    durationInSeconds: Number(animation.durationInSeconds) || Number(animation.duration) || undefined,
+    durationInFrames: Number(animation.durationInFrames) || undefined,
+    ...(typeof animation.format === 'string' ? { format: animation.format } : {}),
+  })
+}
+
 function parseDesignPayload(content: string): DesignPayload {
   const parsed = JSON.parse(content) as unknown
   if (!isObject(parsed) || typeof parsed.code !== 'string') {
     throw new Error('Workspace design file is not a valid Remotion composition payload')
   }
-  const animation = isObject(parsed.animation)
-    ? normalizeCompositionAnimation(parsed.code, {
-        fps: Number(parsed.animation.fps) || 30,
-        durationInSeconds: Number(parsed.animation.durationInSeconds) || Number(parsed.animation.duration) || undefined,
-        durationInFrames: Number(parsed.animation.durationInFrames) || undefined,
-        ...(typeof parsed.animation.format === 'string' ? { format: parsed.animation.format } : {}),
-      })
-    : undefined
   return {
     code: parsed.code,
     width: Number(parsed.width) || 1080,
     height: Number(parsed.height) || 1920,
     props: isObject(parsed.props) ? parsed.props : undefined,
-    animation,
+    animation: parseDesignAnimation(parsed.code, parsed.animation),
     editables: Array.isArray(parsed.editables) ? parsed.editables as DesignPayload['editables'] : undefined,
     fontSubstitutions: isObject(parsed.fontSubstitutions)
       ? Object.fromEntries(Object.entries(parsed.fontSubstitutions).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
@@ -524,6 +529,16 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
   const reusable = (reusableRows || []).find((row) => row.status === 'completed')
     || (reusableRows || []).find((row) => row.status === 'rendering')
     || (reusableRows || [])[0]
+  if (outputType === 'video' && reusable?.status !== 'completed' && typeof fingerprintSource.code === 'string') {
+    const code = normalizeRemotionServerCode(fingerprintSource.code)
+    // Embedded inputs are normalized when the worker reads them. Check the
+    // same frame range here, without altering the design or its fingerprint.
+    const animation = input.design ? parseDesignAnimation(fingerprintSource.code, fingerprintSource.animation) : fingerprintSource.animation
+    const missing = findMissingRemotionVideoSources(
+      code, pickRemotionServerComponentName(code), animation, fingerprintSource.props,
+    )
+    if (missing.length) throw new MissingRemotionVideoSourceError(missing)
+  }
   if (reusable) {
     let job = await addPublishSnapshotId(reusable as RemotionExportJob, input.publishSnapshotId)
     job = await attachStudioRunId(job, input.studioRunId)
