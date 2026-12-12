@@ -215,11 +215,16 @@ export async function GET(
             .maybeSingle();
       const lastActivityAt = Date.parse(lastEvent?.created_at || run.started_at || '') || 0;
       latestActivityAt = lastEvent?.created_at || run.started_at;
-      if (lastActivityAt > 0 && Date.now() - lastActivityAt > getAgentRunStaleMs()) {
+      const now = Date.now();
+      const stale = lastActivityAt > 0 && now - lastActivityAt > getAgentRunStaleMs();
+      const lastHandoff = (run.metadata as { lastHandoff?: { providerOutageRetry?: boolean } } | null)?.lastHandoff;
+      const attemptDue = !run.next_attempt_at || Date.parse(run.next_attempt_at) <= now;
+      const outageRetryDue = lastHandoff?.providerOutageRetry === true && Boolean(run.next_attempt_at) && attemptDue;
+      if (stale || outageRetryDue) {
         const executionPolicy = run.execution_policy as Record<string, unknown> | null;
         const durable = executionPolicy?.durable === true;
-        const leaseExpired = !run.lease_expires_at || Date.parse(run.lease_expires_at) <= Date.now();
-        if (durable && leaseExpired) {
+        const leaseExpired = !run.lease_expires_at || Date.parse(run.lease_expires_at) <= now;
+        if (durable && leaseExpired && attemptDue) {
           // Do not clear an expired lease here. Several CLI/CUI pollers may
           // observe the same stale row; the runner's claim RPC is the single
           // atomic gate and prevents a late poller from erasing a fresh lease.
@@ -230,7 +235,7 @@ export async function GET(
               console.error(`[agent/run] durable reconciliation failed for ${runId}:`, error);
             }
           });
-        } else if (!durable) {
+        } else if (!durable && stale) {
         const { data: draftRows } = await admin
           .from('agent_tool_history')
           .select('output')

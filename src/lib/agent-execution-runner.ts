@@ -22,6 +22,7 @@ import {
   AgentExecutionStore,
   buildRecoverablePreflightInstruction,
   countConsecutiveRetryableProviderFailures,
+  deepSeekOutageRetryDelayMs,
   DEFAULT_ATTEMPT_BUDGET_MS,
   DEFAULT_ATTEMPT_LEASE_SECONDS,
   countConsecutiveInterruptedAttempts,
@@ -1174,6 +1175,11 @@ export async function runAgentExecutionAttempt(
         snapshot,
       });
       if (totalInputTokens < policy.maxTotalInputTokens) {
+        const providerOutageStatus = resolvedModel.provider === 'deepseek' && terminal?.code === 'stream_error'
+          ? terminal.checkpoint?.providerOutageStatus : undefined;
+        const retryDelayMs = providerOutageStatus
+          ? deepSeekOutageRetryDelayMs(typedPreviousAttempts, resolvedModel.id)
+          : 0;
         await writer.processAndEnqueue({
           type: 'status',
           text: request.locale === 'en'
@@ -1194,11 +1200,12 @@ export async function runAgentExecutionAttempt(
             ...(terminal?.checkpoint?.errorDetail
               ? { terminalDetail: terminal.checkpoint.errorDetail }
               : {}),
+            ...(providerOutageStatus ? { providerOutageStatus } : {}),
           },
         });
-        await admin.from('agent_runs').update({
+        const { data: releasedRun, error: releaseError } = await admin.from('agent_runs').update({
           current_work_unit: 'agent',
-          next_attempt_at: new Date().toISOString(),
+          next_attempt_at: new Date(Date.now() + retryDelayMs).toISOString(),
           lease_token: null,
           lease_owner: null,
           lease_expires_at: null,
@@ -1209,12 +1216,16 @@ export async function runAgentExecutionAttempt(
               attemptNo: claim.attempt_no,
               terminalCode: terminal?.code || 'missing_terminal_event',
               nextAction: snapshot.nextAction,
+              ...(providerOutageStatus ? { providerOutageRetry: true } : {}),
             },
           },
-        }).eq('id', runId).eq('status', 'running').eq('lease_token', claim.lease_token);
-        // Keep the dispatch alive until the next request acknowledges scheduling.
-        // A fire-and-forget fetch can be frozen when this serverless attempt ends.
-        await dispatchAgentExecutionAttempt(runId, workerOrigin!);
+        }).eq('id', runId).eq('status', 'running').eq('lease_token', claim.lease_token)
+          .select('id').maybeSingle();
+        if (releaseError) throw new Error(`Failed to schedule Agent handoff: ${releaseError.message}`);
+        if (!releasedRun) return { claimed: true, runId, attemptId, attemptNo: claim.attempt_no, status: 'aborted' };
+        // The recovery cron or status poll wakes delayed work. Immediate handoffs
+        // await dispatch acknowledgment before the serverless worker can exit.
+        if (!retryDelayMs) await dispatchAgentExecutionAttempt(runId, workerOrigin!);
         return {
           claimed: true,
           runId,

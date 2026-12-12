@@ -31,6 +31,7 @@ import {
   classifyModelTermination,
   describeModelStreamError,
   shouldStopAfterTerminalToolFailure,
+  type ModelTerminationAssessment,
 } from './agent-terminal';
 import {
   isCodexSubscriptionTerminalFailure,
@@ -1561,7 +1562,7 @@ export async function* runMakaronAgent(
 
       if (streamError) await persistStreamedCodeCheckpoint(true);
 
-      let assessment = nonRetryableToolFailure
+      let assessment: ModelTerminationAssessment = nonRetryableToolFailure
         ? {
             ok: true,
             retryable: false,
@@ -1724,6 +1725,7 @@ export async function* runMakaronAgent(
           ? { compositionPartPaths: (ctx as any).__compositionPartPaths as string[] }
           : {}),
         ...(assessment.detail ? { errorDetail: assessment.detail } : {}),
+        ...(assessment.providerOutageStatus ? { providerOutageStatus: assessment.providerOutageStatus } : {}),
       };
       const contextOverflow = assessment.code === 'context_length_exceeded';
       // Only hand off a rejected input when a changed request is available.
