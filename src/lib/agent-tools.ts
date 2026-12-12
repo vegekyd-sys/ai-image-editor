@@ -21,7 +21,7 @@ import { authorizeImageRecovery } from './billing/image-recovery';
 import { fixedImageBillingSku, imageAdmissionCredits } from './billing/image-pricing';
 import { imagePricingInput } from './billing/image-pricing-policy';
 import { rotateCamera } from './skills/rotate-camera';
-import { createVideo } from './skills/create-video';
+import { createVideo, findAudioMarkers, validateVideoAudioPromptReferences } from './skills/create-video';
 import { submitMcpVideo } from './billing/mcp-video';
 import { createInspectedRetakeVideoTool } from './agent-retake-tool';
 import { RETAKE_MODELS, DEFAULT_RETAKE_MODEL, planRetake, validateRetakeRange } from './video-retake-contract';
@@ -2315,6 +2315,13 @@ function createGenerateAnimationTool(
           if (modelError) {
             return invalidRequest(videoModel, modelError);
           }
+          // Sync's explicit replacement audio is validated by its createVideo path.
+          if (resolvedAudioRefs.audioUrls.length > 0 && !isMagi2 && videoRoute.provider !== 'fal-sync') {
+            const audioMarkers = findAudioMarkers(effectiveStoryPrompt);
+            const audioPromptError = validateVideoAudioPromptReferences(audioMarkers, resolvedAudioRefs.audioUrls);
+            if (audioPromptError) return invalidRequest(videoModel, audioPromptError);
+          }
+
           const effectiveDuration = resolveVideoOutputDuration({
             requestedDuration: isSeedance25Edit ? undefined : duration,
             referenceVideoDuration,
