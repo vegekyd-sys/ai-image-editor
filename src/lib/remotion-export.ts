@@ -19,6 +19,7 @@ import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
 import { normalizeCompositionAnimation } from '@/lib/composition-duration'
+import { MissingCompositionArrayPropsError, missingCompositionArrayProps } from '@/lib/remotion-required-array-props'
 import { measureAudioLoudness } from '@/lib/ffmpeg-runtime'
 import { EXPORT_MEDIA_RECIPE, prepareRemotionExportMedia } from '@/lib/remotion-export-media'
 import {
@@ -508,6 +509,8 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
     fingerprintSource = await loadDesignFromPath(admin, input.userId, input.designPath)
   }
   if (!fingerprintSource) throw new Error('Could not load Remotion composition for export')
+  const missingArrayProps = missingCompositionArrayProps(fingerprintSource.code, fingerprintSource.props)
+  if (missingArrayProps) throw new MissingCompositionArrayPropsError(missingArrayProps)
   const fingerprint = fingerprintDesign(fingerprintSource, outputType, renderProfile)
 
   const { data: reusableRows, error: reusableError } = await admin

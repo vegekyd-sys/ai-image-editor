@@ -21,14 +21,17 @@ const source = [
   'function Composition(props) { return <AbsoluteFill><EndScene /></AbsoluteFill>; }',
 ].join('\n');
 
-function makeTools() {
+function makeRegistry() {
   const query = { select: () => query, eq: () => query, order: async () => ({ data: [] }) };
   const ctx = {
     userId: 'owner', projectId: 'project', snapshotImages: [], currentSnapshotIndex: -1,
     supabase: { from: () => query },
   } as unknown as AgentContext;
-  const tools = createTools(ctx, { spec: { provider: 'test', supportsImageInput: true } } as never);
-  const execute = tools.run_code.execute!;
+  return createTools(ctx, { spec: { provider: 'test', supportsImageInput: true } } as never);
+}
+
+function makeTools() {
+  const execute = makeRegistry().run_code.execute!;
   return async (input: Parameters<typeof execute>[0]) =>
     await execute(input, { toolCallId: 'run', messages: [], context: {} }) as { code_path?: string; content: string };
 }
@@ -134,5 +137,30 @@ describe('run_code patches a write_code_file source', () => {
     const base = resolveCompositionPatchBase('project/media-code/probe.js', 'const x = 1;\nreturn { type: "text", content: x };');
     expect(base).toHaveProperty('error');
     expect((base as { error: string }).error).toContain('is not a saved composition draft, a Remotion component source file, or a script');
+  });
+});
+
+describe('missing array props at Agent draft boundaries', () => {
+  it('returns a repair instruction from run_code and refuses to publish an older draft with the same defect', async () => {
+    files.clear();
+    const design = {
+      code: 'function Composition(props) { return <AbsoluteFill>{props.captions.map(String)}</AbsoluteFill>; }',
+      width: 480, height: 270, props: {},
+    };
+
+    const result = await makeTools()({ runtime: 'composition', composition: design });
+    expect(result.code_path).toBeUndefined();
+    expect(result.content).toContain('missing required array data for "captions"');
+    expect(files.size).toBe(0);
+
+    const designPath = 'project/code/old-draft.json';
+    const saved = JSON.stringify(design);
+    files.set(designPath, saved);
+    const publish = makeRegistry().publish_draft.execute!;
+    expect(await publish({ design_path: designPath }, { toolCallId: 'publish', messages: [], context: {} })).toMatchObject({
+      success: false,
+      error: expect.stringContaining('missing required array data for "captions"'),
+    });
+    expect([...files]).toEqual([[designPath, saved]]);
   });
 });

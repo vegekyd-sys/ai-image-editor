@@ -22,7 +22,8 @@ import { Audio, Video } from '@remotion/media';
 import * as RemotionPaths from '@remotion/paths';
 import * as RemotionNoise from '@remotion/noise';
 import { threeScope, threeModules } from '../remotion/three-canvas';
-import { buildRemotionEvaluatorBody } from './remotion-code-normalization';
+import { buildRemotionEvaluatorBody, pickRemotionComponentName } from './remotion-code-normalization';
+export { pickRemotionComponentName } from './remotion-code-normalization';
 import {
   createEditableReactRuntime,
   type EditableTransformMode,
@@ -913,26 +914,6 @@ export function normalizeRemotionScopeDeclarations(code: string): string {
     .replace(/\bwindow\.Remotion\./g, '')
     .replace(/\bRemotion\./g, '')
     .trim();
-}
-
-export function pickRemotionComponentName(code: string): string {
-  const names = [
-    ...Array.from(code.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g), m => m[1]),
-    ...Array.from(code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g), m => m[1]),
-  ];
-
-  const preferred = ['Composition', 'Design', 'AgentDesign', 'DevLog', 'App', 'Main', 'Scene'];
-  for (const name of preferred) {
-    if (names.includes(name)) return name;
-  }
-
-  const descriptive = [...names].reverse().find(name =>
-    /(?:Composition|Design)$/i.test(name) &&
-    !/(?:Caption|Badge|Label|Title|Subtitle|Overlay)$/i.test(name)
-  );
-  if (descriptive) return descriptive;
-
-  return names[names.length - 1] || 'Design';
 }
 
 /**

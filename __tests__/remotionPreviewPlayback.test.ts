@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'fs'
 import path from 'path'
+import { pickRemotionComponentName } from '@/lib/remotion-code-normalization'
 import { prepareRemotionCodeForSandbox } from '@/lib/remotion-server'
 
 const root = path.resolve(__dirname, '..')
@@ -224,16 +225,12 @@ describe('Remotion preview playback contract', () => {
   })
 
   it('prefers the primary composition instead of the first helper function', () => {
-    const evalSource = read('src/lib/evalRemotionJSX.ts')
     const sandboxSource = read('src/remotion/DynamicDesign.tsx')
     const serverSource = read('src/lib/remotion-server.ts')
 
-    expect(evalSource).toContain("const preferred = ['Composition', 'Design', 'AgentDesign', 'DevLog', 'App', 'Main', 'Scene']")
-    expect(evalSource).toContain("return names[names.length - 1] || 'Design'")
-
-    expect(sandboxSource).toContain("const preferred = ['Composition', 'Design', 'AgentDesign', 'DevLog', 'App', 'Main', 'Scene']")
-    expect(sandboxSource).toContain("return names[names.length - 1] || 'Design'")
-
+    expect(pickRemotionComponentName('function Caption() {} function Composition() {} function Outro() {}')).toBe('Composition')
+    expect(pickRemotionComponentName('function Caption() {} function Promo() {}')).toBe('Promo')
+    expect(sandboxSource).toContain('pickRemotionComponentName(src)')
     expect(serverSource).toContain('prepareRemotionCodeForSandbox(design.code)')
     expect(serverSource).toContain('designProps: normalizeRemotionTextValue(design.props || {})')
     expect(serverSource).not.toContain('remoteImageToDataUrl')
