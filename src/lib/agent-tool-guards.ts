@@ -3,6 +3,7 @@ import type { AgentContext } from './agent-tools';
 import { normalizeImageModelId } from './image-model-capabilities';
 import { NANO_BANANA_3_ID } from './nano-banana-3-options';
 import { refreshMaterializeStatus } from './agent-materialize-status';
+import { hasLiveVideoStatus, isSettledVideoStatus, locateSnapshotMediaIndex, refreshAsyncVideoStatus, withCurrentMediaIndex } from './agent-async-video-status';
 
 export const DURABLE_IDEMPOTENT_TOOLS = new Set([
   'generate_image',
@@ -145,6 +146,23 @@ export function wrapDurableIdempotentTools(
               if (!job || job.user_id !== ctx.userId || job.project_id !== ctx.projectId) return null;
               return { ...job, storage_url: await resolveRemotionExportDownloadUrl(job) };
             });
+          } else if (hasLiveVideoStatus(result)) {
+            const { getVideoStatus } = await import('./skills/get-video-status');
+            result = await refreshAsyncVideoStatus(result, taskId => getVideoStatus({ taskId, userId: ctx.userId! }));
+            // Persist the final state so later replays neither re-advance nor
+            // re-publish a finished task (publishing replaces its video_meta).
+            if (isSettledVideoStatus(result) && claim.operation_id) {
+              const { data: settled, error: settleError } = await ctx.supabase.from('agent_operations')
+                .update({ result, updated_at: new Date().toISOString() })
+                .eq('id', claim.operation_id).eq('user_id', ctx.userId)
+                .select('id');
+              if (settleError || !settled?.length) {
+                console.warn(`[agent-execution] could not persist settled ${toolName} status: ${settleError?.message ?? 'no row updated'}`);
+              }
+            }
+          }
+          if (toolName === 'retake_video') {
+            result = await withCurrentMediaIndex(result, snapshotId => locateSnapshotMediaIndex(ctx, snapshotId));
           }
           return {
             ...result,

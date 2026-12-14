@@ -885,6 +885,18 @@ async function refreshSnapshotUrls(ctx: AgentContext): Promise<AgentSnapshotInde
   return [];
 }
 
+/**
+ * Validate a Media Index, refreshing the timeline from the database once when
+ * it is missing. Server-side tasks (Retake, upscale pipelines) publish new
+ * snapshots without touching this run's in-memory list.
+ */
+async function validateFreshMediaIndex(ctx: AgentContext, index: number): Promise<{ idx: number; error?: string }> {
+  const first = validateImageIndex(ctx.snapshotImages, index);
+  if (!first.error || !ctx.supabase || !ctx.projectId || !Number.isInteger(index) || index < 1) return first;
+  await refreshSnapshotUrls(ctx);
+  return validateImageIndex(ctx.snapshotImages, index);
+}
+
 function isVideoUrl(url?: string): boolean {
   return /\.(mp4|mov|webm)(?:\?|$)/i.test(url || '');
 }
@@ -897,7 +909,7 @@ async function resolveVideoUrlForMediaIndex(ctx: AgentContext, mediaIndex: numbe
   sourceRange?: VideoSourceRange;
   error?: string;
 }> {
-  const v = validateImageIndex(ctx.snapshotImages, mediaIndex);
+  const v = await validateFreshMediaIndex(ctx, mediaIndex);
   if (v.error) return { idx: -1, error: v.error };
 
   const directUrl = ctx.snapshotImages[v.idx];
@@ -1027,7 +1039,7 @@ async function resolveImageForAnalysis(ctx: AgentContext, options: {
   }
 
   if (options.imageMediaIndex !== undefined) {
-    const v = validateImageIndex(ctx.snapshotImages, options.imageMediaIndex);
+    const v = await validateFreshMediaIndex(ctx, options.imageMediaIndex);
     if (v.error) return { error: v.error };
     const image = ctx.snapshotImages[v.idx];
     if (isVideoUrl(image)) return { error: `<<<media_${options.imageMediaIndex}>>> is a video. Use an image snapshot, screenshot URL, or workspace_path as the frame anchor.` };
@@ -1607,7 +1619,7 @@ function createGenerateImageTool(
         let editTarget: string | undefined;
         let retakeSourcePreviewBase64: string | undefined;
         if (resolvedMediaIndex !== undefined) {
-          const v = validateImageIndex(ctx.snapshotImages, resolvedMediaIndex);
+          const v = await validateFreshMediaIndex(ctx, resolvedMediaIndex);
           if (v.error) return { success: false as const, message: v.error };
           editTarget = ctx.snapshotImages[v.idx];
         } else if (ctx.currentImage && !ctx.snapshotImages.includes(ctx.currentImage)) {
@@ -1634,7 +1646,7 @@ function createGenerateImageTool(
         console.log(`🎯 [generate_image] skill="${skill || 'none'}" refs=${resolvedRefs.length}`);
         if (reference_media_indices?.length) {
           for (const refIdx of reference_media_indices) {
-            const v = validateImageIndex(ctx.snapshotImages, refIdx);
+            const v = await validateFreshMediaIndex(ctx, refIdx);
             if (!v.error) resolvedRefs.push(ctx.snapshotImages[v.idx]);
           }
         }
@@ -1649,13 +1661,13 @@ function createGenerateImageTool(
           : requestedNanoBananaTask;
         let maskImage: string | undefined;
         if (mask_media_index != null && mask_media_index !== 0) {
-          const v = validateImageIndex(ctx.snapshotImages, mask_media_index);
+          const v = await validateFreshMediaIndex(ctx, mask_media_index);
           if (v.error) return { success: false, message: v.error };
           maskImage = ctx.snapshotImages[v.idx];
         }
         const styleReferences: string[] = [];
         for (const index of style_reference_media_indices ?? []) {
-          const v = validateImageIndex(ctx.snapshotImages, index);
+          const v = await validateFreshMediaIndex(ctx, index);
           if (v.error) return { success: false, message: v.error };
           styleReferences.push(ctx.snapshotImages[v.idx]);
         }
@@ -2802,7 +2814,7 @@ function createAnalyzeImageTool(
         // Resolve which image to analyze
         let imageSource = ctx.currentImage;
         if (media_index !== undefined) {
-          const v = validateImageIndex(ctx.snapshotImages, media_index);
+          const v = await validateFreshMediaIndex(ctx, media_index);
           if (!v.error) imageSource = ctx.snapshotImages[v.idx];
         }
 
@@ -3077,7 +3089,7 @@ For timeline videos, pass media_index. For external audio/video URLs, pass media
         let videoMeta: Record<string, unknown> | undefined;
         let sourceRange: VideoSourceRange | undefined;
         if (!resolvedUrl && media_index !== undefined) {
-          const v = validateImageIndex(ctx.snapshotImages, media_index);
+          const v = await validateFreshMediaIndex(ctx, media_index);
           if (v.error) return { error: v.error };
 
           const mediaUrl = ctx.snapshotImages[v.idx];
@@ -4305,7 +4317,7 @@ Returns the rendered image so you can see it with your vision.`,
 
         // Load composition payload from a specific snapshot if media_index provided.
         if (targetMediaIndex !== undefined && ctx.supabase && ctx.userId) {
-          const v = validateImageIndex(ctx.snapshotImages, targetMediaIndex);
+          const v = await validateFreshMediaIndex(ctx, targetMediaIndex);
           if (v.error) return { error: v.error };
           try {
             const { data: snaps } = await ctx.supabase
@@ -5611,7 +5623,7 @@ function createRunCodeTool(
           let preloadedImages: Buffer[] = [];
           if (media_refs?.length) {
             for (const ref of media_refs) {
-              const v = validateImageIndex(ctx.snapshotImages, ref);
+              const v = await validateFreshMediaIndex(ctx, ref);
               if (v.error) return { type: 'text' as const, content: v.error };
             }
             const snapshotRows = await refreshSnapshotUrls(ctx);
@@ -6074,7 +6086,7 @@ ${formatAudioCapabilitiesForAgent()}`,
               message: `Source voice extraction only accepts media introduced or explicitly referenced in the current user turn. Ask the user to attach the video or name it as @${source_voice.media_index} / <<<media_${source_voice.media_index}>>>.`,
             };
           }
-          const validated = validateImageIndex(ctx.snapshotImages, source_voice.media_index);
+          const validated = await validateFreshMediaIndex(ctx, source_voice.media_index);
           if (validated.error) return { success: false as const, message: validated.error };
           const mediaUrl = toPublicStorageUrl(ctx.snapshotImages[validated.idx]);
           if (!/^https:\/\//i.test(mediaUrl) || !isVideoUrl(mediaUrl)) {
@@ -6113,7 +6125,7 @@ ${formatAudioCapabilitiesForAgent()}`,
               message: `Image conditioning only accepts media introduced or explicitly referenced in the current user turn. Ask the user to attach the still image or name it as @${imageMediaIndex} / <<<media_${imageMediaIndex}>>>; selected Timeline state is never inherited.`,
             };
           }
-          const validated = validateImageIndex(ctx.snapshotImages, imageMediaIndex);
+          const validated = await validateFreshMediaIndex(ctx, imageMediaIndex);
           if (validated.error) return { success: false as const, message: validated.error };
           const imageUrl = toPublicStorageUrl(ctx.snapshotImages[validated.idx]);
           if (!/^https:\/\//i.test(imageUrl) || isVideoUrl(imageUrl)) {
