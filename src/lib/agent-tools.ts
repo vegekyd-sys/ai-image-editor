@@ -79,7 +79,7 @@ import {
 import { mergePatchProps } from './patch-props';
 import { parseSelectedElement, applyElementEdit, rebaseElementEdit, elementLayoutReceipt, type SelectedElement } from './editor/element-edit';
 import { loadSelectedElement, prepareElementImage, finishElementImage } from './selected-element';
-import { persistCompositionDraft } from './composition-draft';
+import { parsePersistedCompositionDraft, persistCompositionDraft } from './composition-draft';
 import {
   assembleCompositionParts,
   COMPOSITION_PART_FILENAME_PATTERN,
@@ -5314,9 +5314,8 @@ function createDeleteFileTool(
 function createRunCodeTool(
   { ctx }: AgentToolFactoryScope,
 ) {
-  return tool({
-      description: "Execute JavaScript. Before writing or executing code, read prompts/agent-coding.md once; it returns the full execution, persistence, runtime, and verification contracts. For editable Remotion also read prompts/remotion-composition.md and, for new or major visuals, skills/_shared/remotion-director-contract.md. For file-level MP4 work read skills/video-ffmpeg-lab/SKILL.md. Substantial code: write_code_file then run_code(code_path). Short patches/utilities may use inline code. Use composition for editable work (design is its legacy alias); node for file operations. Pass timeline indices in media_refs and workspace files in workspace_paths. Return one supported result object as documented by the coding guide. Do not fall back to node for imperfect editable previews; repair the saved composition.",
-      inputSchema: z.object({
+  const inputSchema = z
+      .object({
         code: z.string().optional().describe('JavaScript code to execute. Required for node, patch, image, and legacy calls. For a first Remotion draft prefer the direct composition input instead.'),
         code_path: z.string().optional().describe('Workspace code file created by write_code_file. Preferred for substantial normal Agent Run coding; run_code reads and executes the saved source without repeating it in tool history. When inline code is also given, the inline code runs and code_path is the file it works on: a returned patch without its own code_path edits this file, and patching a source file updates the file too.'),
         composition: z.object({
@@ -5373,9 +5372,21 @@ function createRunCodeTool(
         runtime: z.enum(['composition', 'design', 'node']).optional().describe('composition = safe Remotion/editable composition runtime. design = legacy alias for composition. node = fully open backend Node runtime with fs/child_process/ffmpeg for real MP4 editing.'),
       }).refine(value => Boolean(value.code || value.code_path || value.composition?.code || value.composition_parts), {
         message: 'Provide executable code, a code_path, a direct composition payload, or durable composition parts.',
-      }),
+      });
+  const replaySchema = inputSchema.shape.composition.unwrap().extend({
+    description: inputSchema.shape.description,
+    videoLayout: inputSchema.shape.video_layout,
+    __makaronDraft: z.object({ sourceDesignPath: z.string().optional() }),
+    __makaronScaffold: z.boolean().optional(),
+  });
+
+  return tool({
+      description: "Execute JavaScript. Before writing or executing code, read prompts/agent-coding.md once; it returns the full execution, persistence, runtime, and verification contracts. For editable Remotion also read prompts/remotion-composition.md and, for new or major visuals, skills/_shared/remotion-director-contract.md. For file-level MP4 work read skills/video-ffmpeg-lab/SKILL.md. Substantial code: write_code_file then run_code(code_path). Short patches/utilities may use inline code. Use composition for editable work (design is its legacy alias); node for file operations. Pass timeline indices in media_refs and workspace files in workspace_paths. Return one supported result object as documented by the coding guide. Do not fall back to node for imperfect editable previews; repair the saved composition.",
+      inputSchema,
       execute: async ({ code, code_path, composition, composition_parts, description: desc, media_refs, workspace_paths, runtime, target_aspect_ratio, video_layout }) => {
         let executableCode = code || '';
+        let resolvedComposition = composition;
+        let replayedDraft: z.infer<typeof replaySchema> | undefined;
         // Inline code is what this call asked to run; code_path alone means "run the saved file".
         // With both, the inline code runs and code_path is the file it works on (e.g. a patch base).
         if (code_path && !executableCode.trim()) {
@@ -5387,11 +5398,27 @@ function createRunCodeTool(
           if (!executableCode.trim()) {
             return { type: 'text' as const, content: `Code file not found or empty: ${code_path}` };
           }
+          // The JSON envelope can itself match the JSX heuristic. Decode before
+          // source detection and let only composition fields reach render dispatch.
+          if (runtime !== 'node' && !composition?.code && !composition_parts && /\.json$/i.test(code_path)) {
+            let saved: unknown;
+            try {
+              saved = JSON.parse(executableCode);
+            } catch {
+              return { type: 'text' as const, content: 'Invalid JSON at code_path. Provide an autosaved composition draft.' };
+            }
+            const parsed = replaySchema.safeParse(parsePersistedCompositionDraft(saved));
+            if (!parsed.success) {
+              return { type: 'text' as const, content: 'Invalid composition draft at code_path. Use the autosaved JSON returned by run_code.' };
+            }
+            replayedDraft = parsed.data;
+            resolvedComposition = { ...replayedDraft, ...composition, code: replayedDraft.code };
+            video_layout ??= replayedDraft.videoLayout;
+          }
         }
-        if (code_path) (ctx as any).__lastCodeFilePath = code_path;
+        if (code_path && !replayedDraft) (ctx as any).__lastCodeFilePath = code_path;
         console.log(`🔧 [run_code] ${desc || 'executing code'}...`);
         const startTime = Date.now();
-        let resolvedComposition = composition;
         if (resolvedComposition && !resolvedComposition.code && executableCode.trim()) {
           resolvedComposition = { ...resolvedComposition, code: executableCode };
         }
@@ -5452,8 +5479,10 @@ function createRunCodeTool(
             return { type: 'text' as const, content: `Composition parts failed: ${error instanceof Error ? error.message : String(error)}` };
           }
         }
-        // Store raw code for write_file({ fromLastRunCode: true })
-        (ctx as any).__lastRunCode = resolvedComposition ? JSON.stringify(resolvedComposition, null, 2) : executableCode;
+        // A replay only replaces the previous write_file payload after a successful autosave.
+        if (!replayedDraft) {
+          (ctx as any).__lastRunCode = resolvedComposition ? JSON.stringify(resolvedComposition, null, 2) : executableCode;
+        }
 
         // Refresh snapshotImages URLs from DB — ensures URLs are valid
         if (ctx.supabase && ctx.projectId) {
@@ -5852,7 +5881,7 @@ function createRunCodeTool(
 
             // ── Harness passed — store composition ──
             // Auto-generate description if Agent didn't provide one
-            const autoDesc = desc || (() => {
+            const autoDesc = desc || replayedDraft?.description || (() => {
               const type = animation ? `${animation.durationInSeconds}s video` : 'still composition';
               // Extract text content from code (string literals in JSX)
               const textMatches = result.code.match(/>([^<>{}\n]{3,60})</g)?.slice(0, 5).map((m: string) => m.slice(1).trim()).filter(Boolean);
@@ -5861,6 +5890,7 @@ function createRunCodeTool(
             })();
             animation = normalizeCompositionAnimation(normalizedComposition.code, animation);
             const designPayload = {
+              ...(replayedDraft?.__makaronScaffold ? { __makaronScaffold: true } : {}),
               code: normalizedComposition.code,
               width: result.width || 1080,
               height: result.height || 1350,
@@ -5881,7 +5911,7 @@ function createRunCodeTool(
               userId: ctx.userId,
               supabase: ctx.supabase,
               design: designPayload,
-              sourceDesignPath: ctx.currentDesignPath,
+              sourceDesignPath: replayedDraft ? replayedDraft.__makaronDraft.sourceDesignPath : ctx.currentDesignPath,
             });
             if (!autosave.success) {
               return { type: 'text' as const, content: `Composition passed validation but autosave failed after 3 attempts: ${autosave.error}. Retry run_code before ending the turn.` };
