@@ -96,7 +96,7 @@ describe('project image imports', () => {
   });
 
   it.each([400, 403, 429, 503, 'timeout'])('keeps %s distinct from a missing key', async status => {
-    if (status === 'timeout') vi.mocked(fetch).mockRejectedValueOnce(new Error('timeout'));
+    if (typeof status === 'string') vi.mocked(fetch).mockRejectedValueOnce(new Error('timeout'));
     else vi.mocked(fetch).mockResolvedValueOnce(Response.json({ message: 'unavailable' }, { status }));
     const res = await post({ imageUrl: missing });
     expect(res.status).toBe(503);
