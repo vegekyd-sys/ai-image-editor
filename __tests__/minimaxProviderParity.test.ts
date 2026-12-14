@@ -14,7 +14,7 @@ describe('MiniMax H3 provider parity', () => {
       'src/app/api/agent/run/[id]/route.ts',
       'src/app/api/animate/[taskId]/route.ts',
       'src/app/api/cron/video-poll/route.ts',
-      'src/app/api/video-snapshot/[snapshotId]/route.ts',
+      'src/lib/video-snapshot-status.ts',
       'src/hooks/useProject.ts',
       'src/lib/skills/get-video-status.ts',
     ]) {

@@ -24,6 +24,7 @@ import { rotateCamera } from './skills/rotate-camera';
 import { createVideo } from './skills/create-video';
 import { submitMcpVideo } from './billing/mcp-video';
 import { createInspectedRetakeVideoTool } from './agent-retake-tool';
+import { createGetVideoStatusTool } from './agent-video-status-tool';
 import { RETAKE_MODELS, DEFAULT_RETAKE_MODEL, planRetake, validateRetakeRange } from './video-retake-contract';
 import { signRetakeInspection, verifyRetakeInspection, resolveRetakeInspectionReceipt, retakeInspectionScope, retakeOutputTime, retakeInspectionProofPath } from './video-retake-inspection';
 import { RETAKE_SCENE_READING, retakePromptPlanning } from './video-retake-prompt-planning';
@@ -174,6 +175,7 @@ function runGoogleOmniVideoSnapshotAfterResponse(options: {
       const finalMeta: VideoMeta = {
         ...options.videoMeta,
         taskId: result.taskId || options.taskId,
+        ...(result.taskId && result.taskId !== options.taskId ? { submittedTaskId: options.videoMeta.submittedTaskId ?? options.taskId } : {}),
         status: 'completed',
         videoUrl: finalUrl,
         providerUrl: providerVideoUrl,
@@ -2648,7 +2650,7 @@ function createGenerateAnimationTool(
           const receipt = {
             success: true as const,
             taskId,
-            message: `Video generation task created with ${actualVideoRoute.label} ${actualVideoRoute.resolution.toUpperCase()}. ${renderTimeMessage} The result will appear here when done.`,
+            message: `Video generation task created with ${actualVideoRoute.label} ${actualVideoRoute.resolution.toUpperCase()}. ${renderTimeMessage} The result will appear here when done. Do not wait unless this request needs the finished video for a later step; then use get_video_status.`,
           };
           if (protectedSubmission) protectedVideoReceipts.set(protectedVideoRequestKey, receipt);
           return receipt;
@@ -2777,7 +2779,7 @@ function createRetakeVideoTool(scope: AgentToolFactoryScope) {
 function createUpscaleVideoTool(scope: AgentToolFactoryScope) {
   const submit = createGenerateAnimationTool(scope, true);
   return tool({
-    description: 'Enhance an existing video with ByteDance Fast. Use for requests such as upscale this video to 4K; this preserves source motion, frame rate and original audio and creates a separate timeline result. Never generate a new video or use a regeneration prompt to perform super resolution. Requires one ready source video (Media Index or hosted URL). Default 1080p; supports 720p/2K/4K, up to 60 seconds. 6K/8K are unavailable until pricing is verified. Poll the returned root task; do not submit again while it is processing.',
+    description: 'Enhance an existing video with ByteDance Fast. Use for requests such as upscale this video to 4K; this preserves source motion, frame rate and original audio and creates a separate timeline result. Never generate a new video or use a regeneration prompt to perform super resolution. Requires one ready source video (Media Index or hosted URL). Default 1080p; supports 720p/2K/4K, up to 60 seconds. 6K/8K are unavailable until pricing is verified. It renders in the background; use get_video_status only when a later step needs the result, and do not submit again while it is processing.',
     inputSchema: z.object({
       media_index: z.number().int().positive().optional().describe('Media Index of the source video. Provide exactly one of media_index or video_url.'),
       video_url: z.string().url().optional().describe('Hosted source video outside the Media Index.'),
@@ -6243,6 +6245,7 @@ const tools = preserveOptionalToolFields({
     retake_video: createRetakeVideoTool(scope),
 
     upscale_video: createUpscaleVideoTool(scope),
+    get_video_status: createGetVideoStatusTool(scope),
 
     analyze_image: createAnalyzeImageTool(scope),
 

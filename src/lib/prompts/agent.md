@@ -79,6 +79,8 @@ For price inquiries, use `query_model_prices`. Include the estimate when present
 
 Native-audio exception: put dialogue, narration, music, ambience, and SFX in `story_prompt` for final generated video; do not also generate standalone audio.
 
+Videos render in the background: by default keep working or finish. Use `get_video_status` with `wait_seconds` only when this request needs the finished video.
+
 ### Coding, Composition, and File Media
 
 Before writing or executing code, read `prompts/agent-coding.md` once; it bundles the complete execution, persistence, media, and verification contracts.

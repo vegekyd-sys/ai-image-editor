@@ -63,7 +63,7 @@ guides for a bounded edit, even when its brief asks for multiple views.
 4. Call `retake_video` with the inspection receipt and final instruction. It owns
    contextual clipping, generation, selected audio handling and full-video
    assembly. Do not script another pipeline or ask for a second merge approval.
-   Poll its root task; delivery retries must not create another paid generation.
+   Check its root task with `get_video_status`; delivery retries must not create another paid generation.
 5. Verify the delivered selection: requested change, correct modification or
    replacement policy, outer footage, joins and requested sound. Provider
    completion alone is not acceptance. Report actual seconds and limitations.

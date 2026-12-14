@@ -42,6 +42,7 @@ describe('Agent tool registry contract', () => {
       'inspect_retake',
       'retake_video',
       'upscale_video',
+      'get_video_status',
       'analyze_image',
       'analyze_video',
       'transcribe_audio',

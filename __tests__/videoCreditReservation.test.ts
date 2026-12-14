@@ -93,7 +93,7 @@ describe('video credit reservation contract', () => {
   })
 
   it('keeps stale Google Omni placeholders terminal and cron polling isolated', () => {
-    const snapshotRoute = read('src/app/api/video-snapshot/[snapshotId]/route.ts')
+    const snapshotRoute = read('src/lib/video-snapshot-status.ts')
     const videoPollCron = read('src/app/api/cron/video-poll/route.ts')
     const googleOmni = read('src/lib/google-omni-video.ts')
 
