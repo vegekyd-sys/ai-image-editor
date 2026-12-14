@@ -1,41 +1,36 @@
 import type { GetVideoStatusResult } from './skills/get-video-status';
+import { findSnapshotMediaIndex, rebuildAgentSnapshotUrls, type AgentSnapshotIndexRow } from './agent-media-index';
 
-// Root tasks whose status lookup advances delivery and publishes the timeline
-// snapshot. A replayed submission must report their live state, not the
+// Retake root tasks publish their timeline snapshot while their status is
+// read, so a replayed submission can report the live state instead of the
 // "processing" receipt stored when the task was first submitted.
-const LIVE_TASK_PREFIXES = ['video-retake-', 'video-pipeline-'];
+const LIVE_TASK_PREFIX = 'video-retake-';
 
 export function hasLiveVideoStatus(result: Record<string, unknown>): boolean {
   const taskId = result.taskId;
   return typeof taskId === 'string'
-    && LIVE_TASK_PREFIXES.some(prefix => taskId.startsWith(prefix))
+    && taskId.startsWith(LIVE_TASK_PREFIX)
     && result.status !== 'completed'
     && result.status !== 'failed';
+}
+
+/** A refreshed result that later replays may return as-is. */
+export function isSettledVideoStatus(result: Record<string, unknown>): boolean {
+  return (result.status === 'completed' || result.status === 'failed')
+    && !result.queryFailed
+    && !result.statusRefreshFailed;
 }
 
 export async function refreshAsyncVideoStatus(
   cached: Record<string, unknown>,
   lookup: (taskId: string) => Promise<GetVideoStatusResult>,
+  locate?: (snapshotId: string) => Promise<number | undefined>,
 ): Promise<Record<string, unknown>> {
   if (!hasLiveVideoStatus(cached)) return cached;
   const taskId = cached.taskId as string;
+  let live: GetVideoStatusResult;
   try {
-    const live = await lookup(taskId);
-    return {
-      ...cached,
-      success: live.success,
-      status: live.status,
-      videoUrl: live.videoUrl ?? null,
-      error: live.error ?? null,
-      ...(live.stage ? { stage: live.stage } : {}),
-      ...(live.queryFailed ? { queryFailed: true } : {}),
-      message: live.status === 'completed'
-        ? `${live.message} The finished video is on the timeline; use its Media Index to preview or deliver it.`
-        : live.status === 'failed'
-          ? live.message
-          : `${live.message} Live status checked; still ${live.stage || live.status}. Do not submit another generation.`,
-      statusCheckedAt: new Date().toISOString(),
-    };
+    live = await lookup(taskId);
   } catch (error) {
     return {
       ...cached,
@@ -43,4 +38,44 @@ export async function refreshAsyncVideoStatus(
       message: `Could not read the live status of ${taskId}: ${error instanceof Error ? error.message : String(error)}. Do not submit another generation.`,
     };
   }
+  let mediaIndex: number | undefined;
+  if (live.status === 'completed' && typeof cached.snapshotId === 'string' && locate) {
+    mediaIndex = await locate(cached.snapshotId).catch(() => undefined);
+  }
+  return {
+    ...cached,
+    success: live.success,
+    status: live.status,
+    videoUrl: live.videoUrl ?? null,
+    error: live.error ?? null,
+    ...(live.stage ? { stage: live.stage } : {}),
+    ...(live.queryFailed ? { queryFailed: true } : {}),
+    ...(mediaIndex ? { mediaIndex } : {}),
+    message: live.status === 'completed'
+      ? `${live.message} ${mediaIndex ? `The finished video is <<<media_${mediaIndex}>>> (Media Index ${mediaIndex}).` : 'The finished video is on the timeline.'}`
+      : live.status === 'failed'
+        ? live.message
+        : `${live.message} Live status checked; still ${live.stage || live.status}. Do not submit another generation.`,
+    statusCheckedAt: new Date().toISOString(),
+  };
+}
+
+interface SnapshotReader {
+  supabase?: { from: (table: string) => any } | null;
+  projectId?: string | null;
+  snapshotImages: string[];
+}
+
+/** Re-read the timeline, sync the run's Media Index and locate one snapshot. */
+export async function locateSnapshotMediaIndex(ctx: SnapshotReader, snapshotId: string): Promise<number | undefined> {
+  if (!ctx.supabase || !ctx.projectId) return undefined;
+  const { data, error } = await ctx.supabase
+    .from('snapshots')
+    .select('id, image_url, sort_order, type, video_meta')
+    .eq('project_id', ctx.projectId)
+    .order('sort_order');
+  if (error || !data?.length) return undefined;
+  const rows = data as AgentSnapshotIndexRow[];
+  ctx.snapshotImages.splice(0, ctx.snapshotImages.length, ...rebuildAgentSnapshotUrls(rows, ctx.snapshotImages));
+  return findSnapshotMediaIndex(rows, snapshotId);
 }

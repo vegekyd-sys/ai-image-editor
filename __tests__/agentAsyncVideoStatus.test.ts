@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { hasLiveVideoStatus, refreshAsyncVideoStatus } from '@/lib/agent-async-video-status';
+import { hasLiveVideoStatus, isSettledVideoStatus, locateSnapshotMediaIndex, refreshAsyncVideoStatus } from '@/lib/agent-async-video-status';
 
 const getVideoStatus = vi.fn();
 vi.mock('@/lib/skills/get-video-status', () => ({ getVideoStatus: (...args: unknown[]) => getVideoStatus(...args) }));
@@ -17,7 +17,8 @@ const cached = {
 describe('replayed async video submissions', () => {
   it('only refreshes unfinished root tasks that own delivery', () => {
     expect(hasLiveVideoStatus(cached)).toBe(true);
-    expect(hasLiveVideoStatus({ ...cached, taskId: 'video-pipeline-abc' })).toBe(true);
+    // Upscale pipelines do not publish their snapshot on status reads.
+    expect(hasLiveVideoStatus({ ...cached, taskId: 'video-pipeline-abc' })).toBe(false);
     expect(hasLiveVideoStatus({ ...cached, status: 'completed' })).toBe(false);
     expect(hasLiveVideoStatus({ ...cached, status: 'failed' })).toBe(false);
     expect(hasLiveVideoStatus({ ...cached, taskId: 'task-unified-123' })).toBe(false);
@@ -26,15 +27,19 @@ describe('replayed async video submissions', () => {
 
   it('replaces a stale processing receipt with the completed task', async () => {
     const lookup = vi.fn(async () => ({ success: true, status: 'completed' as const, stage: 'completed', videoUrl: 'https://cdn.example/final.mp4', message: 'Retake completed.' }));
-    const result = await refreshAsyncVideoStatus(cached, lookup);
+    const locate = vi.fn(async () => 3);
+    const result = await refreshAsyncVideoStatus(cached, lookup, locate);
     expect(lookup).toHaveBeenCalledWith(cached.taskId);
-    expect(result).toMatchObject({ success: true, status: 'completed', videoUrl: 'https://cdn.example/final.mp4', snapshotId: cached.snapshotId, retryable: false });
-    expect(result.message).toMatch(/on the timeline/);
+    expect(locate).toHaveBeenCalledWith(cached.snapshotId);
+    expect(result).toMatchObject({ success: true, status: 'completed', videoUrl: 'https://cdn.example/final.mp4', snapshotId: cached.snapshotId, retryable: false, mediaIndex: 3 });
+    expect(result.message).toMatch(/<<<media_3>>>/);
+    expect(isSettledVideoStatus(result)).toBe(true);
   });
 
   it('keeps polling guidance while the task is still assembling', async () => {
     const result = await refreshAsyncVideoStatus(cached, async () => ({ success: true, status: 'processing', stage: 'assembling', message: 'Putting the new interval back.' }));
     expect(result).toMatchObject({ status: 'processing', stage: 'assembling', videoUrl: null });
+    expect(isSettledVideoStatus(result)).toBe(false);
     expect(result.message).toMatch(/Do not submit another generation/);
   });
 
@@ -42,22 +47,74 @@ describe('replayed async video submissions', () => {
     const result = await refreshAsyncVideoStatus(cached, async () => { throw new Error('DB unavailable'); });
     expect(result).toMatchObject({ status: 'processing', statusRefreshFailed: true });
     expect(result.message).toMatch(/DB unavailable/);
+    expect(isSettledVideoStatus(result)).toBe(false);
   });
 
-  it('reads live status when the durable ledger replays retake_video', async () => {
-    getVideoStatus.mockResolvedValueOnce({ success: true, status: 'completed', stage: 'completed', videoUrl: 'https://cdn.example/final.mp4', message: 'Retake completed.' });
+  it('does not settle a completed status whose delivery read failed', () => {
+    expect(isSettledVideoStatus({ status: 'completed', queryFailed: true })).toBe(false);
+    expect(isSettledVideoStatus({ status: 'failed' })).toBe(true);
+  });
+
+  it('locates the published snapshot and syncs the run Media Index', async () => {
+    const rows = [
+      { id: 'a', type: null, image_url: 'https://cdn.example/a.jpg', video_meta: null },
+      { id: 'b', type: 'video', image_url: 'https://cdn.example/b.jpg', video_meta: { videoUrl: 'https://cdn.example/b.mp4' } },
+      { id: cached.snapshotId, type: 'video', image_url: 'https://cdn.example/poster.jpg', video_meta: { videoUrl: 'https://cdn.example/final.mp4', status: 'completed' } },
+    ];
+    const query: any = { select: () => query, eq: () => query, order: async () => ({ data: rows, error: null }) };
+    const ctx = { supabase: { from: () => query }, projectId: 'p', snapshotImages: ['https://cdn.example/a.jpg', 'https://cdn.example/b.mp4'] };
+    expect(await locateSnapshotMediaIndex(ctx, cached.snapshotId)).toBe(3);
+    expect(ctx.snapshotImages).toEqual(['https://cdn.example/a.jpg', 'https://cdn.example/b.mp4', 'https://cdn.example/final.mp4']);
+  });
+
+  it('reads live status when the durable ledger replays retake_video and persists the final state', async () => {
+    getVideoStatus.mockReset().mockResolvedValueOnce({ success: true, status: 'completed', stage: 'completed', videoUrl: 'https://cdn.example/final.mp4', message: 'Retake completed.' });
     const { wrapDurableIdempotentTools } = await import('@/lib/agent-tool-guards');
+    const updates: Array<{ value: any; filters: unknown[] }> = [];
+    const rows = [{ id: 'a', image_url: 'https://cdn.example/a.jpg' }, { id: cached.snapshotId, type: 'video', image_url: 'x', video_meta: { videoUrl: 'https://cdn.example/final.mp4' } }];
     const supabase = {
-      rpc: vi.fn(async () => ({ data: [{ claimed: false, operation_status: 'completed', operation_result: cached }], error: null })),
+      rpc: vi.fn(async () => ({ data: [{ claimed: false, operation_id: 'op-1', operation_status: 'completed', operation_result: cached }], error: null })),
+      from: (table: string) => {
+        if (table === 'snapshots') {
+          const query: any = { select: () => query, eq: () => query, order: async () => ({ data: rows, error: null }) };
+          return query;
+        }
+        const call = { value: undefined as any, filters: [] as unknown[] };
+        const query: any = {
+          update(value: unknown) { call.value = value; updates.push(call); return query; },
+          eq(key: string, value: unknown) { call.filters.push([key, value]); return query; },
+          then: (resolve: any) => Promise.resolve({ error: null }).then(resolve),
+        };
+        return query;
+      },
     };
     const execute = vi.fn();
-    const tools = wrapDurableIdempotentTools({ retake_video: { execute } }, {
-      supabase, userId: 'u', projectId: 'p',
+    const ctx: any = {
+      supabase, userId: 'u', projectId: 'p', snapshotImages: ['https://cdn.example/a.jpg'],
       execution: { runId: 'r', attemptId: 'a', attemptNo: 2, inputEpoch: 0 },
-    } as any);
+    };
+    const tools = wrapDurableIdempotentTools({ retake_video: { execute } }, ctx);
     const result = await tools.retake_video.execute({ media_index: 2, start: 3.05, end: 4.465 });
     expect(execute).not.toHaveBeenCalled();
     expect(getVideoStatus).toHaveBeenCalledWith({ taskId: cached.taskId, userId: 'u' });
-    expect(result).toMatchObject({ reused: true, status: 'completed', videoUrl: 'https://cdn.example/final.mp4' });
+    expect(result).toMatchObject({ reused: true, status: 'completed', videoUrl: 'https://cdn.example/final.mp4', mediaIndex: 2 });
+    expect(ctx.snapshotImages).toEqual(['https://cdn.example/a.jpg', 'https://cdn.example/final.mp4']);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].value.result).toMatchObject({ status: 'completed', mediaIndex: 2 });
+    expect(updates[0].value.result.reused).toBeUndefined();
+    expect(updates[0].filters).toEqual([['id', 'op-1'], ['user_id', 'u']]);
+  });
+
+  it('does not persist a replay that is still processing', async () => {
+    getVideoStatus.mockReset().mockResolvedValueOnce({ success: true, status: 'processing', stage: 'generating', message: 'Retaking.' });
+    const { wrapDurableIdempotentTools } = await import('@/lib/agent-tool-guards');
+    const from = vi.fn();
+    const supabase = { rpc: vi.fn(async () => ({ data: [{ claimed: false, operation_id: 'op-1', operation_status: 'completed', operation_result: cached }], error: null })), from };
+    const tools = wrapDurableIdempotentTools({ retake_video: { execute: vi.fn() } }, {
+      supabase, userId: 'u', projectId: 'p', snapshotImages: [],
+      execution: { runId: 'r', attemptId: 'a', attemptNo: 2, inputEpoch: 0 },
+    } as any);
+    expect(await tools.retake_video.execute({ media_index: 2 })).toMatchObject({ reused: true, status: 'processing', stage: 'generating' });
+    expect(from).not.toHaveBeenCalled();
   });
 });

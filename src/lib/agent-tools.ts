@@ -5623,7 +5623,7 @@ function createRunCodeTool(
           let preloadedImages: Buffer[] = [];
           if (media_refs?.length) {
             for (const ref of media_refs) {
-              const v = validateImageIndex(ctx.snapshotImages, ref);
+              const v = await validateFreshMediaIndex(ctx, ref);
               if (v.error) return { type: 'text' as const, content: v.error };
             }
             const snapshotRows = await refreshSnapshotUrls(ctx);
