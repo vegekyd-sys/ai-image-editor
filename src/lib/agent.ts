@@ -1188,6 +1188,8 @@ export async function* runMakaronAgent(
           yield { type: 'status', text: translate(responseLocale, 'status.submittingVideo') };
         } else if (event.toolName === 'upscale_video') {
           yield { type: 'status', text: translate(responseLocale, 'status.videoUpscaling') };
+        } else if (event.toolName === 'get_video_status') {
+          yield { type: 'status', text: translate(responseLocale, 'status.videoRenderingEllipsis') };
         } else if (event.toolName === 'list_files') {
           yield { type: 'status', text: translate(responseLocale, 'agent.status.browsingWorkspace') };
         } else if (event.toolName === 'read_file') {

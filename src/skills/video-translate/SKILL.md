@@ -126,7 +126,7 @@ delivery, ask for their natural cadence and light non-native accent without
 naming the source language as the desired accent; naming it can cause the model
 to repeat the source-language audio.
 
-Poll every actual chunk MP4 and transcribe its audio. Reject omitted, added,
+Wait for every actual chunk MP4 with `get_video_status` and transcribe its audio. Reject omitted, added,
 garbled, or source-language words. Retry only the failed chunk once with shorter
 quoted phrases when wording drifts; do not switch to Seed Audio inside this
 route. Do not assemble or package while any chunk is unverified. Review

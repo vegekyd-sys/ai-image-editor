@@ -165,7 +165,8 @@ describe('Remotion export worker contract', () => {
     const cli = read('packages/makaron-cli/bin/makaron.mjs')
     const agent = readAgentRuntimeSource()
     const worker = read('workers/remotion-export-worker.ts')
-    const videoSnapshotRoute = read('src/app/api/video-snapshot/[snapshotId]/route.ts')
+    // The App poll route delegates per-snapshot reconciliation to this module.
+    const videoSnapshotRoute = read('src/lib/video-snapshot-status.ts')
     const videoPollCron = read('src/app/api/cron/video-poll/route.ts')
     const remotionExportCron = read('src/app/api/cron/remotion-export/route.ts')
     const capacityMigration = read('supabase/migrations/20260901140000_remotion_export_capacity_queue.sql')

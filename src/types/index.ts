@@ -236,6 +236,8 @@ export interface VideoMeta {
   /** Explicit provenance for source uploads vs agent/provider outputs. */
   origin?: 'source-upload' | 'external-range' | 'generated';
   taskId: string | null;
+  /** Task ID returned at submission when the provider later assigns another one. */
+  submittedTaskId?: string;
   videoUrl: string | null;
   providerUrl?: string;
   videoPath?: string;

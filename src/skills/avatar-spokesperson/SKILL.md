@@ -55,7 +55,7 @@ instead follows `skills/talking-head/SKILL.md` or `skills/video-edit/SKILL.md`.
 
 ## Failure And Delivery
 
-Retain the accepted task ID and poll that task. A failed generation is not a
+Retain the accepted task ID; when delivery needs the result, check that task with `get_video_status`. A failed generation is not a
 deliverable. On moderation failure, inspect the actual inputs and exact error;
 remove unnecessary prompt constraints or try another compatible model when the
 user has authorized recovery. Do not blame ordinary clothing, faces or products
