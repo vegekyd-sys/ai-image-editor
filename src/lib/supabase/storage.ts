@@ -13,6 +13,17 @@ export function isPermanentUrl(url: string): boolean {
     || url.includes('makaron.app/storage/')
 }
 
+/* isPermanentUrl is a persistence hint, not an allowlist for server fetches. */
+export function parseOwnedStorageObject(source: string): URL | undefined {
+  try {
+    const url = new URL(source)
+    if (url.protocol !== 'https:' || url.username || url.password
+      || !url.pathname.startsWith('/storage/v1/object/')) return
+    const origins = ['https://cdn.makaron.app', 'https://www.makaron.app', 'https://makaron.app', LEGACY_HOST]
+    if (origins.includes(url.origin) || url.origin === new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || LEGACY_HOST).origin) return url
+  } catch { /* Not a managed storage object. */ }
+}
+
 export function normalizeDomain(url: string): string {
   if (url.startsWith(LEGACY_HOST) && CDN_HOST !== LEGACY_HOST) {
     return url.replace(LEGACY_HOST, CDN_HOST)

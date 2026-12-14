@@ -2,13 +2,14 @@ import { convertHeicToJpeg, isHeicImage } from '@/lib/external-image';
 import { convertIcoToPng, isIcoImage, normalizeInlineIcon } from '@/lib/ico-image';
 import { after, NextRequest, NextResponse } from 'next/server';
 import { authenticateRequest } from '@/lib/api-auth';
-import { uploadImage, uploadVideo, isPermanentUrl } from '@/lib/supabase/storage';
+import { uploadImage, uploadVideo, isPermanentUrl, parseOwnedStorageObject } from '@/lib/supabase/storage';
 import { readAttributionCookie, sendMetaCapiEvent } from '@/lib/marketing/meta-capi';
 import sharp from 'sharp';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { VideoMeta } from '@/types';
 import { probeVideoMetadata, probeVideoMetadataFromUrl } from '@/lib/video-metadata';
 
+const IMAGE_PROBE_CONCURRENCY = 8;
 const MAX_VIDEO_DURATION = 900;
 const MAX_VIDEO_DURATION_TOLERANCE = 1;
 const MAX_VIDEO_FRAME_PIXELS = 2_086_876;
@@ -40,6 +41,57 @@ async function findOwnedProject(
 
 function formatSeconds(seconds: number): string {
   return Number.isInteger(seconds) ? String(seconds) : seconds.toFixed(1).replace(/\.0$/, '');
+}
+
+// Supabase can return HTTP 400 for missing keys. A HEAD request loses that distinction.
+async function probeStoredImage(url: string, signal: AbortSignal) {
+  try {
+    const res = await fetch(url, {
+      headers: { Range: 'bytes=0-0' }, redirect: 'error', cache: 'no-store', signal,
+    });
+    if (res.status === 400) {
+      const body = await res.json();
+      if (body?.code === 'NoSuchKey' || (String(body?.statusCode) === '404' && body?.message === 'Object not found')) {
+        return 'missing';
+      }
+    } else {
+      await res.body?.cancel();
+      if (res.status === 404) return 'missing';
+      if (res.status === 200 || res.status === 206) return 'available';
+    }
+  } catch { /* Timeout, redirect, network error or invalid error payload. */ }
+  return 'unverified';
+}
+
+async function checkStoredImages(urls: (string | undefined)[]) {
+  const positions = new Map<string, number>();
+  for (const [index, url] of urls.entries()) {
+    if (!url || positions.has(url)) continue;
+    const owned = parseOwnedStorageObject(url);
+    if (owned?.pathname.startsWith('/storage/v1/object/public/images/')) positions.set(url, index + 1);
+  }
+  if (!positions.size) return;
+  const signal = AbortSignal.timeout(5000);
+  const entries = [...positions].map(([url, position]) => ({ url, position }));
+  // Bound concurrency and the whole batch's wait, even for repeated or very large imports.
+  for (let i = 0; i < entries.length; i += IMAGE_PROBE_CONCURRENCY) {
+    const batch = entries.slice(i, i + IMAGE_PROBE_CONCURRENCY);
+    const results = await Promise.all(batch.map(({ url }) => probeStoredImage(url, signal)));
+    const missing = results.indexOf('missing');
+    if (missing !== -1) {
+      return NextResponse.json({
+        code: 'IMAGE_NOT_FOUND',
+        error: `Image ${batch[missing].position} was not found. Re-upload it or replace its URL and try again.`,
+      }, { status: 400 });
+    }
+    const failed = results.indexOf('unverified');
+    if (failed !== -1) {
+      return NextResponse.json({
+        code: 'IMAGE_CHECK_FAILED',
+        error: `Image ${batch[failed].position} could not be verified. Please try again later.`,
+      }, { status: 503 });
+    }
+  }
 }
 
 async function resolveImageUrl(
@@ -193,6 +245,8 @@ export async function POST(req: NextRequest) {
       if (!ownedProject) {
         return NextResponse.json({ error: 'Project not found' }, { status: 404 });
       }
+      const imageError = await checkStoredImages(urls);
+      if (imageError) return imageError;
       // Atomic sort_order allocation
       const { data: startSort, error: sortError } = await supabase.rpc('next_sort_order', { p_project_id: existingProjectId });
       if (sortError) throw sortError;
@@ -327,6 +381,9 @@ export async function POST(req: NextRequest) {
         idempotent: false,
       });
     }
+
+    const imageError = await checkStoredImages(urls);
+    if (imageError) return imageError;
 
     // Create project
     const projectId = clientProjectId || crypto.randomUUID();
