@@ -47,6 +47,7 @@ function setup(provider = 'azure') {
     createKlingImage4Journal: () => ({ beforeKlingImage4Submit: async () => {}, onKlingImage4Receipt: async () => {} }),
     generateImageToolPrompt: '', describeIndependentSvgParts, independentSvgPartsSchema, normalizeGenerateImageMediaIndex, formatImageCapabilitiesForAgent, ImageCapabilityError, planImageGeneration,
     validateImageIndex: (images: string[], index: number) => images[index - 1] ? { idx: index - 1 } : { error: 'Invalid media index' }, getToolPrice, isBillingEnabled,
+    validateFreshMediaIndex: async (current: { snapshotImages: string[] }, index: number) => current.snapshotImages[index - 1] ? { idx: index - 1 } : { error: 'Invalid media index' },
     editImage, requireCredits, deductCredits, refreshSnapshotUrls: vi.fn(), console, crypto: webcrypto,
     require: (name: string) => {
       if (name === './billing/credits') return { deductByTokens };
