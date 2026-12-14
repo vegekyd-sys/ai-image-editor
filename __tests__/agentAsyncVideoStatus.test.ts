@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { hasLiveVideoStatus, isSettledVideoStatus, locateSnapshotMediaIndex, refreshAsyncVideoStatus } from '@/lib/agent-async-video-status';
+import { hasLiveVideoStatus, isSettledVideoStatus, locateSnapshotMediaIndex, refreshAsyncVideoStatus, withCurrentMediaIndex } from '@/lib/agent-async-video-status';
 
 const getVideoStatus = vi.fn();
 vi.mock('@/lib/skills/get-video-status', () => ({ getVideoStatus: (...args: unknown[]) => getVideoStatus(...args) }));
@@ -27,13 +27,23 @@ describe('replayed async video submissions', () => {
 
   it('replaces a stale processing receipt with the completed task', async () => {
     const lookup = vi.fn(async () => ({ success: true, status: 'completed' as const, stage: 'completed', videoUrl: 'https://cdn.example/final.mp4', message: 'Retake completed.' }));
-    const locate = vi.fn(async () => 3);
-    const result = await refreshAsyncVideoStatus(cached, lookup, locate);
+    const result = await refreshAsyncVideoStatus(cached, lookup);
     expect(lookup).toHaveBeenCalledWith(cached.taskId);
-    expect(locate).toHaveBeenCalledWith(cached.snapshotId);
-    expect(result).toMatchObject({ success: true, status: 'completed', videoUrl: 'https://cdn.example/final.mp4', snapshotId: cached.snapshotId, retryable: false, mediaIndex: 3 });
-    expect(result.message).toMatch(/<<<media_3>>>/);
+    expect(result).toMatchObject({ success: true, status: 'completed', videoUrl: 'https://cdn.example/final.mp4', snapshotId: cached.snapshotId, retryable: false, message: 'Retake completed.' });
+    expect(result.mediaIndex).toBeUndefined();
     expect(isSettledVideoStatus(result)).toBe(true);
+  });
+
+  it('points a completed Retake at its current Media Index without storing it', async () => {
+    const completed = { ...cached, status: 'completed', message: 'Retake completed.' };
+    expect(await withCurrentMediaIndex(completed, async () => 3)).toMatchObject({ mediaIndex: 3, message: 'Retake completed. The finished video is <<<media_3>>> (Media Index 3).' });
+    const missing = await withCurrentMediaIndex(completed, async () => { throw new Error('DB unavailable'); });
+    expect(missing.mediaIndex).toBeUndefined();
+    expect(missing.message).toMatch(/on the timeline/);
+    const locate = vi.fn();
+    expect(await withCurrentMediaIndex(cached, locate)).toBe(cached);
+    expect(await withCurrentMediaIndex({ ...completed, taskId: 'task-unified-1' }, locate)).toMatchObject({ taskId: 'task-unified-1' });
+    expect(locate).not.toHaveBeenCalled();
   });
 
   it('keeps polling guidance while the task is still assembling', async () => {
@@ -83,7 +93,7 @@ describe('replayed async video submissions', () => {
         const query: any = {
           update(value: unknown) { call.value = value; updates.push(call); return query; },
           eq(key: string, value: unknown) { call.filters.push([key, value]); return query; },
-          then: (resolve: any) => Promise.resolve({ error: null }).then(resolve),
+          select: async () => ({ data: [{ id: 'op-1' }], error: null }),
         };
         return query;
       },
@@ -100,9 +110,29 @@ describe('replayed async video submissions', () => {
     expect(result).toMatchObject({ reused: true, status: 'completed', videoUrl: 'https://cdn.example/final.mp4', mediaIndex: 2 });
     expect(ctx.snapshotImages).toEqual(['https://cdn.example/a.jpg', 'https://cdn.example/final.mp4']);
     expect(updates).toHaveLength(1);
-    expect(updates[0].value.result).toMatchObject({ status: 'completed', mediaIndex: 2 });
+    expect(updates[0].value.result).toMatchObject({ status: 'completed' });
+    expect(updates[0].value.result.mediaIndex).toBeUndefined();
     expect(updates[0].value.result.reused).toBeUndefined();
     expect(updates[0].filters).toEqual([['id', 'op-1'], ['user_id', 'u']]);
+  });
+
+  it('returns a stored completed Retake without advancing it, at its current Media Index', async () => {
+    getVideoStatus.mockReset();
+    const { wrapDurableIdempotentTools } = await import('@/lib/agent-tool-guards');
+    const stored = { ...cached, status: 'completed', stage: 'completed', videoUrl: 'https://cdn.example/final.mp4', message: 'Retake completed.', statusCheckedAt: '2026-12-14T16:33:11.329Z' };
+    // The user removed the clip that used to precede the Retake.
+    const rows = [{ id: cached.snapshotId, type: 'video', image_url: 'x', video_meta: { videoUrl: 'https://cdn.example/final.mp4' } }];
+    const query: any = { select: () => query, eq: () => query, order: async () => ({ data: rows, error: null }) };
+    const from = vi.fn((table: string) => { if (table !== 'snapshots') throw new Error(`unexpected ${table}`); return query; });
+    const supabase = { rpc: vi.fn(async () => ({ data: [{ claimed: false, operation_id: 'op-1', operation_status: 'completed', operation_result: stored }], error: null })), from };
+    const tools = wrapDurableIdempotentTools({ retake_video: { execute: vi.fn() } }, {
+      supabase, userId: 'u', projectId: 'p', snapshotImages: [],
+      execution: { runId: 'r', attemptId: 'a', attemptNo: 2, inputEpoch: 0 },
+    } as any);
+    const result = await tools.retake_video.execute({ media_index: 2 });
+    expect(getVideoStatus).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ reused: true, status: 'completed', mediaIndex: 1, statusCheckedAt: stored.statusCheckedAt });
+    expect(result.message).toMatch(/<<<media_1>>>/);
   });
 
   it('does not persist a replay that is still processing', async () => {

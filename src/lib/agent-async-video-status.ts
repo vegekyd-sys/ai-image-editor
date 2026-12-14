@@ -24,7 +24,6 @@ export function isSettledVideoStatus(result: Record<string, unknown>): boolean {
 export async function refreshAsyncVideoStatus(
   cached: Record<string, unknown>,
   lookup: (taskId: string) => Promise<GetVideoStatusResult>,
-  locate?: (snapshotId: string) => Promise<number | undefined>,
 ): Promise<Record<string, unknown>> {
   if (!hasLiveVideoStatus(cached)) return cached;
   const taskId = cached.taskId as string;
@@ -38,10 +37,6 @@ export async function refreshAsyncVideoStatus(
       message: `Could not read the live status of ${taskId}: ${error instanceof Error ? error.message : String(error)}. Do not submit another generation.`,
     };
   }
-  let mediaIndex: number | undefined;
-  if (live.status === 'completed' && typeof cached.snapshotId === 'string' && locate) {
-    mediaIndex = await locate(cached.snapshotId).catch(() => undefined);
-  }
   return {
     ...cached,
     success: live.success,
@@ -50,13 +45,31 @@ export async function refreshAsyncVideoStatus(
     error: live.error ?? null,
     ...(live.stage ? { stage: live.stage } : {}),
     ...(live.queryFailed ? { queryFailed: true } : {}),
-    ...(mediaIndex ? { mediaIndex } : {}),
-    message: live.status === 'completed'
-      ? `${live.message} ${mediaIndex ? `The finished video is <<<media_${mediaIndex}>>> (Media Index ${mediaIndex}).` : 'The finished video is on the timeline.'}`
-      : live.status === 'failed'
-        ? live.message
-        : `${live.message} Live status checked; still ${live.stage || live.status}. Do not submit another generation.`,
+    message: live.status === 'processing' || live.status === 'pending'
+      ? `${live.message} Live status checked; still ${live.stage || live.status}. Do not submit another generation.`
+      : live.message,
     statusCheckedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Point a completed Retake at its current Media Index. The index is looked up
+ * on every return and never stored: timeline edits can move the snapshot.
+ */
+export async function withCurrentMediaIndex(
+  result: Record<string, unknown>,
+  locate: (snapshotId: string) => Promise<number | undefined>,
+): Promise<Record<string, unknown>> {
+  const taskId = result.taskId;
+  if (typeof taskId !== 'string' || !taskId.startsWith(LIVE_TASK_PREFIX)
+    || result.status !== 'completed' || typeof result.snapshotId !== 'string') return result;
+  const mediaIndex = await locate(result.snapshotId).catch(() => undefined);
+  return {
+    ...result,
+    ...(mediaIndex ? { mediaIndex } : {}),
+    message: `${result.message ?? 'Retake completed.'} ${mediaIndex
+      ? `The finished video is <<<media_${mediaIndex}>>> (Media Index ${mediaIndex}).`
+      : 'The finished video is on the timeline.'}`,
   };
 }
 
