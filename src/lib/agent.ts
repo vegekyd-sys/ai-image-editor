@@ -441,7 +441,7 @@ export async function* runMakaronAgent(
       ? animImages.map((source) => ({ source }))
       : (options?.nativeVisionImages ?? []);
 
-  // Start vision transport before system-prompt preparation. Edits still use the original media.
+  // Start CDN reads before system-prompt preparation; preserve full original pixels.
   const imageTransport = runtime.spec.id === 'deepseek-flash' && !tipReactionOnly && directVisionImages.length
     ? (() => {
         const end = perf?.span('prepare_image_transport', { imageCount: directVisionImages.length });
