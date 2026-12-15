@@ -1,6 +1,6 @@
 import { parse } from '@babel/parser'
 import traverse, { type Binding, type NodePath } from '@babel/traverse'
-import type { MemberExpression, Node, StringLiteral } from '@babel/types'
+import type { CallExpression, ConditionalExpression, MemberExpression, Node, StringLiteral } from '@babel/types'
 import { compositionAudioMarkerPattern, resolveCompositionAudioMarker, type ResolvableAudioReference } from './audio-reference-resolver'
 
 const audioComponents = new Set(['Audio', 'Html5Audio'])
@@ -98,26 +98,51 @@ function isLocalObjectRead(reference: NodePath): boolean {
   return isStaticPropertyRead(reference) || reference.parentPath?.isBinaryExpression({ operator: '===' }) === true
 }
 
-function defaultObjectMarker(node: MemberExpression, path: NodePath) {
-  const key = memberName(node)
-  if (!key) return
-  const selected = constInitializer(node.object, path)
-  if (selected?.node?.type !== 'ConditionalExpression') return
-  const { test, consequent, alternate } = selected.node
+function hasShadowedJSXFactory(path: NodePath): boolean {
+  // The dynamic compiler uses classic JSX and can see a local React binding.
+  const react = path.isJSXOpeningElement() && path.scope.getBinding('React')
+  return !!react && !isModuleNamespace(react, 'react')
+}
+
+function mergedDefaults(node: CallExpression, path: NodePath) {
+  const { callee, arguments: args } = node
+  if (callee.type !== 'MemberExpression' || callee.computed || nameOf(callee.property) !== 'assign'
+    || callee.object.type !== 'Identifier' || callee.object.name !== 'Object' || path.scope.getBinding('Object')
+    || args.length !== 3) return
+  const [target, defaults, overrides] = args
+  if (target.type !== 'ObjectExpression' || target.properties.length || defaults.type !== 'Identifier') return
+  // Only a fresh merge with a lexical props parameter and an optional empty fallback.
+  const props = overrides.type === 'LogicalExpression' && (overrides.operator === '||' || overrides.operator === '??')
+    && overrides.right.type === 'ObjectExpression' && !overrides.right.properties.length ? overrides.left : overrides
+  if (props.type !== 'Identifier') return
+  const parameter = path.scope.getBinding(props.name)
+  if (parameter?.kind === 'param' && parameter.constant) return defaults
+}
+
+function conditionalDefaults(node: ConditionalExpression, path: NodePath) {
+  const { test, consequent, alternate } = node
   // Recognize `props && props.field ? props : defaults` only for a lexical parameter.
   if (consequent.type !== 'Identifier' || test.type !== 'LogicalExpression' || test.operator !== '&&'
     || test.left.type !== 'Identifier' || test.left.name !== consequent.name
     || test.right.type !== 'MemberExpression' || memberName(test.right) == null
     || test.right.object.type !== 'Identifier' || test.right.object.name !== consequent.name) return
-  const parameter = selected.path.scope.getBinding(consequent.name)
-  if (parameter?.kind !== 'param' || !parameter.constant) return
+  const parameter = path.scope.getBinding(consequent.name)
+  if (parameter?.kind === 'param' && parameter.constant && alternate.type === 'Identifier') return alternate
+}
 
+function defaultObjectMarker(node: MemberExpression, path: NodePath) {
+  const key = memberName(node)
+  if (!key) return
+  const selected = constInitializer(node.object, path)
+  if (!selected?.node) return
+  const alternate = selected.node.type === 'ConditionalExpression' ? conditionalDefaults(selected.node, selected.path)
+    : selected.node.type === 'CallExpression' ? mergedDefaults(selected.node, selected.path) : undefined
+  if (!alternate) return
   const defaults = constInitializer(alternate, selected.path)
-  if (alternate.type !== 'Identifier' || defaults?.node?.type !== 'ObjectExpression'
+  if (defaults?.node?.type !== 'ObjectExpression'
     || !defaults.path.parentPath.parentPath?.isProgram()
     || path.scope.getBinding(alternate.name) !== defaults.binding) return
-  // Track both names for the same object. Only the selected fallback use may
-  // alias it, and both bindings must be used solely for local reads.
+  // Allow only the recognized selection or merge and local reads of either object.
   if (!defaults.binding.referencePaths.every(ref => ref.node === alternate || isLocalObjectRead(ref))
     || !selected.binding.referencePaths.every(isLocalObjectRead)) return
 
@@ -131,7 +156,10 @@ function defaultObjectMarker(node: MemberExpression, path: NodePath) {
     marker = staticString(prop.value, defaults.path)
     if (!marker || !compositionAudioMarkerPattern.test(marker)) return
   }
-  if (marker) return { marker, defaultsName: alternate.name, selectedName: selected.binding.identifier.name }
+  if (!marker) return
+  const identity = selected.node.type === 'ConditionalExpression'
+    ? { defaultsName: alternate.name, selectedName: selected.binding.identifier.name } : undefined
+  return { defaultMarker: marker, identity }
 }
 
 function sectionMapRows(binding: Binding): Binding[] | undefined {
@@ -179,7 +207,7 @@ function staticSectionMarkers(binding: Binding): Set<string> | undefined {
 
 type AudioMarkerSite = { start: number; end: number } & (
   { marker: string; jsxLiteral: boolean; projectOnly?: boolean } | { sectionMarkers: Set<string> } |
-  { defaultMarker: string; defaultsName: string; selectedName: string; sourceName: string }
+  { defaultMarker: string; identity?: { defaultsName: string; selectedName: string }; sourceName: string }
 )
 
 function audioMarkerSites(code: string) {
@@ -203,9 +231,7 @@ function audioMarkerSites(code: string) {
     if (marker && compositionAudioMarkerPattern.test(marker)) {
       sites.push({ start, end, marker, jsxLiteral })
     } else if (node.type === 'Identifier') {
-      // The dynamic compiler uses classic JSX and can see a local React binding.
-      const react = path.isJSXOpeningElement() && path.scope.getBinding('React')
-      if (react && !isModuleNamespace(react, 'react')) return
+      if (hasShadowedJSXFactory(path)) return
       const init = constInitializer(node, path)
       const expression = init?.node
       if (!init || expression?.type !== 'LogicalExpression' || (expression.operator !== '||' && expression.operator !== '??')) return
@@ -219,12 +245,10 @@ function audioMarkerSites(code: string) {
       if (sectionMarkers) {
         sites.push({ start, end, sectionMarkers })
       } else {
+        if (hasShadowedJSXFactory(path)) return
         const fallback = defaultObjectMarker(node, path)
         if (fallback) sites.push({
-          start, end,
-          defaultMarker: fallback.marker,
-          defaultsName: fallback.defaultsName,
-          selectedName: fallback.selectedName,
+          start, end, ...fallback,
           sourceName: path.scope.generateUidIdentifier('audioSource').name,
         })
       }
@@ -308,12 +332,19 @@ export function bindCompositionAudioMarkers(
       // Evaluate the original source once and leave all unmatched values alone.
       replacement = `((source) => { switch (source) { ${cases.join(' ')} default: return source; } })(${code.slice(start, end)})`
     } else if ('defaultMarker' in site) {
-      const { defaultMarker, defaultsName, selectedName, sourceName } = site
+      const { defaultMarker, identity, sourceName } = site
       const ref = boundRef(defaultMarker, { projectOnly: true })
       if (!ref) continue
-      // The props branch can run before a hoisted composition's defaults are
-      // initialized. In that case the identity check must preserve the source.
-      replacement = `((${sourceName}) => { if (${sourceName} === ${JSON.stringify(defaultMarker)}) { try { if (${selectedName} === ${defaultsName}) return ${ref}; } catch {} } return ${sourceName}; })(${code.slice(start, end)})`
+      if (identity) {
+        const { defaultsName, selectedName } = identity
+        // The props branch can run before a hoisted composition's defaults are
+        // initialized. In that case the identity check must preserve the source.
+        replacement = `((${sourceName}) => { if (${sourceName} === ${JSON.stringify(defaultMarker)}) { try { if (${selectedName} === ${defaultsName}) return ${ref}; } catch {} } return ${sourceName}; })(${code.slice(start, end)})`
+      } else {
+        // Object.assign creates a fresh object. Read the merged source once and
+        // preserve every override that differs from the exact default marker.
+        replacement = `((${sourceName}) => ${sourceName} === ${JSON.stringify(defaultMarker)} ? ${ref} : ${sourceName})(${code.slice(start, end)})`
+      }
     } else {
       const ref = boundRef(site.marker, { projectOnly: site.projectOnly })
       if (!ref) continue

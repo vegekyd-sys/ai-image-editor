@@ -40,6 +40,12 @@ function Composition(props) {
   return <><Audio src={p.bgm} volume={p.bgmVolume} /><div>{CONTENT.bgm}</div></>;
 }`;
 
+const mergedAudioSource = `const DEFAULTS = { audio: '<<<audio_1>>>', other: 1 };
+function Composition(props) {
+  const d = Object.assign({}, DEFAULTS, props || {});
+  return <><Audio src={d.audio} volume={d.other} /><div>{d.audio}</div></>;
+}`;
+
 const musicFallbackSource = `function Composition(props) {
   const vol = props.vol;
   const musicSrc = props.music || '<<<audio_1>>>';
@@ -73,6 +79,9 @@ function makeTools(options: { audioAttachments?: AudioAttachmentContext[]; rows?
     scope: { supabase: ctx.supabase!, projectId: ctx.projectId, userId: ctx.userId! },
     async run(input: Parameters<typeof execute>[0]) {
       return await execute(input, { toolCallId: 'composition', messages: [], context: {} }) as { code_path?: string; content: string };
+    },
+    async publish(path: string) {
+      return await tools.publish_draft.execute!({ design_path: path }, { toolCallId: 'publish', messages: [], context: {} });
     },
     async write(content: string) {
       return await tools.write_code_file.execute!({ content }, { toolCallId: 'write-code', messages: [], context: {} }) as {
@@ -291,6 +300,89 @@ describe('composition audio props', () => {
     }));
     expect(bgm).toHaveBeenCalledTimes(1);
     expect(Audio.mock.calls.at(-1)?.[0]).toEqual({ src: '<<<audio_1>>>', volume: 0.8 });
+  });
+
+  it('binds Object.assign defaults only at the audio source when saving without props', async () => {
+    const track = { audioUrl: managedBed, trackIndex: 3, compositionAudioId: bedId };
+    const { run, scope } = makeTools({ audioAttachments: [track] });
+    const saved = await run({ runtime: 'composition', composition: { code: mergedAudioSource, width: 320, height: 180 } });
+    expect(saved.content).toContain('Composition ready');
+    const { draft } = (await loadCompositionDraft(scope))!;
+    expect(draft.code).toContain(projectAudioRef(bedId));
+    expect(draft.code).toContain("const DEFAULTS = { audio: '<<<audio_1>>>', other: 1 };");
+    expect(draft.code).toContain('>{d.audio}</div>');
+    expect(draft.code.split(' volume=')[0].match(/d\.audio/g)).toHaveLength(1);
+    const render = await resolveCompositionAudioForRender(draft, scope);
+    const Audio = vi.fn((_props: { src: unknown; volume: number }) => null);
+    const Component = compileDynamicDesignComponent(render.code, { React, Audio }) as React.FC<Record<string, unknown>>;
+    expect(renderToStaticMarkup(React.createElement(Component, render.props))).toContain('&lt;&lt;&lt;audio_1&gt;&gt;&gt;</div>');
+    expect(Audio.mock.calls.at(-1)?.[0]).toEqual({ src: managedBed, volume: 1 });
+
+    for (const value of ['explicit.mp3', '<<<audio_2>>>', '', null, false, undefined]) {
+      const audio = vi.fn(() => value);
+      const props = { get audio() { return audio(); }, other: 0 };
+      renderToStaticMarkup(React.createElement(() => Component(props)));
+      expect(audio).toHaveBeenCalledTimes(1);
+      expect(Audio.mock.calls.at(-1)?.[0]).toEqual({ src: value, volume: 0 });
+    }
+  });
+
+  it('binds Object.assign on write_code_file and keeps one binding through run_code and publish_draft', async () => {
+    const track = { audioUrl: managedBed, trackIndex: 3, compositionAudioId: bedId };
+    const { ctx, write, run, publish, scope } = makeTools({ audioAttachments: [track] });
+    const written = await write(mergedAudioSource.replace('<div>{d.audio}</div>', ''));
+    expect(written.success).toBe(true);
+    const bound = files.get(written.path!)!;
+    expect(bound.split(projectAudioRef(bedId))).toHaveLength(2);
+    const input = { runtime: 'composition' as const, code_path: written.path, composition: { width: 320, height: 180 } };
+    const saved = await run(input);
+    expect(saved.content).toContain('Composition ready');
+    expect((await loadCompositionDraft(scope))!.draft.code).toBe(bound);
+    expect(await publish(saved.code_path!)).toMatchObject({ success: true, published: true, designPath: saved.code_path });
+    expect(ctx).toMatchObject({ __pendingDesign: { code: bound }, __pendingDesignPublished: true });
+    expect(files.get(written.path!)).toBe(bound);
+
+    const reopened = makeTools({ audioAttachments: [{ audioUrl: managedVoice, trackIndex: 8, compositionAudioId: voiceId }] });
+    expect((await reopened.run(input)).content).toContain('Composition ready');
+    expect((await loadCompositionDraft(reopened.scope))!.draft.code).toBe(bound);
+  });
+
+  it.each(['props', 'props ?? {}'])('binds Object.assign with %s via React.createElement', overrides => {
+    const source = mergedAudioSource.replace('props || {}', overrides)
+      .replace('<Audio src={d.audio} volume={d.other} />', '{React.createElement(Html5Audio, {src: d.audio})}');
+    const bound = bindCompositionAudioMarkers(source, [{ audioUrl: managedBed, compositionAudioId: bedId }]);
+    expect(bound).toContain(projectAudioRef(bedId));
+    expect(bound).toContain('<div>{d.audio}</div>');
+  });
+
+  it.each([
+    ['a shadowed Object', 'Composition(props)', 'Composition(props, Object)'],
+    ['a shadowed Audio', 'Composition(props)', 'Composition(props, Audio)'],
+    ['a shadowed JSX factory', 'Composition(props)', 'Composition(props, React)'],
+    ['an unknown source', 'props || {}', 'getProps()'],
+    ['a non-empty fallback', 'props || {}', 'props || {audio: null}'],
+    ['a reassigned parameter', 'const d =', 'props = other; const d ='],
+    ['a non-empty target', 'assign({},', 'assign({audio: props.audio},'],
+    ['an extra source', 'props || {}', 'props || {}, extra'],
+    ['a dynamic default', 'other: 1', '...extra'],
+    ['a duplicate key', 'other: 1', 'audio: null'],
+    ['a computed key', 'other: 1', '[key]: 1'],
+    ['a mutated default', 'const d =', 'DEFAULTS.audio = props.audio; const d ='],
+    ['a mutated result', 'return <>', 'd.audio = props.audio; return <>'],
+    ['an escaped result', 'return <>', 'mutate(d); return <>'],
+    ['a dynamic read', 'src={d.audio}', 'src={d[props.key]}'],
+    ['an overridden src', 'src={d.audio}', 'src={d.audio} {...props}'],
+    ['an unknown marker', 'audio_1', 'audio_9'],
+    ['dynamic scope', 'return <>', 'eval!(props.expression); return <>'],
+  ])('leaves Object.assign audio untouched with %s', (_, from, to) => {
+    const source = mergedAudioSource.replace(from, to);
+    expect(bindCompositionAudioMarkers(source, [{ audioUrl: managedBed, compositionAudioId: bedId }])).toBe(source);
+  });
+
+  it('leaves Object.assign legacy and inherited labels untouched', () => {
+    expect(bindCompositionAudioMarkers(mergedAudioSource, attachments)).toBe(mergedAudioSource);
+    const track = [{ audioUrl: managedBed, compositionAudioId: bedId }];
+    expect(bindCompositionAudioMarkers(mergedAudioSource, track, "const old = '<<<audio_1>>>';")).toBe(mergedAudioSource);
   });
 
   it('preserves a default marker from an earlier turn on a patch and when reopening source', async () => {
