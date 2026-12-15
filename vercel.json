@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "codex/remotion-missing-video-source": false,
       "codex/remotion-bind-audio-index": false,
       "codex/remotion-export-probe-fallback": false,
       "codex/soft-compaction-recovery": false,
