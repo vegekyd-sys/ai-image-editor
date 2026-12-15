@@ -352,6 +352,7 @@ export async function getStudioRunCheckpoint(ctx: AgentContext): Promise<StudioR
 
 export interface AudioAttachment {
   audioUrl: string;
+  compositionAudioId?: string;
   title?: string;
   duration?: number;
   trackIndex?: number;
@@ -483,6 +484,19 @@ function resolveSeedAudioReferences(
     };
   }
   return { references };
+}
+
+// Newly generated audio has not passed through the next turn's project context yet.
+async function generatedTrackIds(ctx: AgentContext, urls: string[]) {
+  const { supabase, projectId, userId } = ctx;
+  if (!supabase || !projectId || !userId || !urls.length) return;
+  try {
+    const { readProjectAudioIds } = await import('./composition-audio.server');
+    return await readProjectAudioIds({ supabase, projectId, userId }, urls);
+  } catch {
+    // A lookup failure must never turn a completed, billable generation into a retry.
+    console.warn('[audio] Project track lookup unavailable after generation');
+  }
 }
 
 function addAudioAttachment(ctx: AgentContext, audio: AudioAttachment | null | undefined): number {
@@ -6176,17 +6190,20 @@ ${formatAudioCapabilitiesForAgent()}`,
         });
         if (!result.success) return result;
         const assetLabel = kind === 'voiceover' ? 'voiceover master' : kind === 'translation' ? 'translated voice master' : kind === 'mixed' ? 'unified soundtrack' : kind === 'music' ? 'music' : 'audio';
-        const takes = (result.takes?.length ? result.takes : result.audioUrl ? [{
+        const generated = result.takes?.length ? result.takes : result.audioUrl ? [{
           audioUrl: result.audioUrl,
           providerAudioUrl: result.providerAudioUrl || result.audioUrl,
           duration: result.duration ?? 0,
           title: result.title || title || 'Generated audio',
           tags: '',
           trackIndex: result.trackIndex,
-        }] : []).map(take => ({
+        }] : [];
+        const ids = await generatedTrackIds(ctx, generated.map(take => take.audioUrl));
+        const takes = generated.map(take => ({
           ...take,
           audioIndex: addAudioAttachment(ctx, {
             audioUrl: take.audioUrl,
+            compositionAudioId: ids?.get(take.audioUrl) ?? undefined,
             title: take.title,
             duration: take.duration,
             trackIndex: take.trackIndex,
@@ -6305,7 +6322,9 @@ const tools = preserveOptionalToolFields({
         const job = await getSeed15({ userId: ctx.userId, projectId: ctx.projectId }, request_id);
         const track = job.tracks?.[0];
         if (!track || job.status !== 'completed') return job;
+        const ids = await generatedTrackIds(ctx, [track.audioUrl]);
         const audioIndex = addAudioAttachment(ctx, {
+          compositionAudioId: ids?.get(track.audioUrl) ?? undefined,
           audioUrl: track.audioUrl, title: track.title, duration: track.duration, trackIndex: job.firstTrackIndex,
         });
         return { ...job, ...track, success: true, trackIndex: job.firstTrackIndex, audioIndex };

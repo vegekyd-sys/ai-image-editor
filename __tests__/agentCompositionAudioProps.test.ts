@@ -10,6 +10,9 @@ import { projectAudioRef } from '@/lib/composition-audio';
 import { bindCompositionAudioMarkers } from '@/lib/composition-audio-markers';
 import { compileDynamicDesignComponent } from '@/remotion/DynamicDesign';
 
+const seed = vi.hoisted(() => ({ start: vi.fn(), wait: vi.fn(), get: vi.fn() }));
+vi.mock('@/lib/seed-audio15-jobs', () => ({ startSeed15: seed.start, waitSeed15: seed.wait, getSeed15: seed.get }));
+
 const files = vi.hoisted(() => new Map<string, string>());
 vi.mock('@/lib/workspace', () => ({
   readFile: vi.fn(async (path: string) => files.has(path) ? { content: files.get(path) } : null),
@@ -75,7 +78,7 @@ function makeTools(options: { audioAttachments?: AudioAttachmentContext[]; rows?
   const tools = createTools(ctx, { spec: { provider: 'test', supportsImageInput: true } } as never);
   const execute = tools.run_code.execute!;
   return {
-    ctx,
+    ctx, tools,
     scope: { supabase: ctx.supabase!, projectId: ctx.projectId, userId: ctx.userId! },
     async run(input: Parameters<typeof execute>[0]) {
       return await execute(input, { toolCallId: 'composition', messages: [], context: {} }) as { code_path?: string; content: string };
@@ -325,6 +328,56 @@ describe('composition audio props', () => {
       expect(audio).toHaveBeenCalledTimes(1);
       expect(Audio.mock.calls.at(-1)?.[0]).toEqual({ src: value, volume: 0 });
     }
+  });
+
+  it.each(['generate_audio', 'get_audio_status'] as const)('binds the track from %s in the same run', async tool => {
+    const { tools, write, run, publish, scope, ctx } = makeTools({ audioAttachments: [] });
+    const job = {
+      status: 'completed', model: 'evolink-seed-audio-1.5', firstTrackIndex: 0,
+      tracks: [{ audioUrl: managedVoice, duration: 2, format: 'wav', sampleRate: 48000 }],
+    };
+    const options = { toolCallId: 'audio', messages: [], context: {} };
+    seed.start.mockClear().mockResolvedValue({ status: 'processing', taskId: 'test' });
+    seed.wait.mockResolvedValue(job);
+    seed.get.mockResolvedValue(job);
+    const generated = tool === 'generate_audio'
+      ? await tools.generate_audio.execute!({ prompt: 'Synthetic test', model: 'evolink-seed-audio-1.5', kind: 'mixed' }, options)
+      : await tools.get_audio_status.execute!({ request_id: bedId }, options);
+    expect(generated).toMatchObject({ success: true });
+    expect(ctx.audioAttachments).toMatchObject([{ audioUrl: managedVoice, compositionAudioId: voiceId }]);
+    const written = await write(mergedAudioSource);
+    const saved = await run({ runtime: 'composition', code_path: written.path, composition: { width: 320, height: 180 } });
+    expect(await publish(saved.code_path!)).toMatchObject({ success: true, published: true });
+    const { draft } = (await loadCompositionDraft(scope))!;
+    expect(draft.code.split(projectAudioRef(voiceId))).toHaveLength(2);
+    expect((await resolveCompositionAudioForRender(draft, scope)).code).toContain(managedVoice);
+    expect(seed.start).toHaveBeenCalledTimes(tool === 'generate_audio' ? 1 : 0);
+  });
+
+  it.each([
+    ['ambiguous', [managedRows[0], { ...managedRows[0], id: bedId }]],
+    ['other project', [{ ...managedRows[0], project_id: 'other' }]],
+    ['other owner', [{ ...managedRows[0], user_id: 'other' }]],
+    ['incomplete', [{ ...managedRows[0], status: 'processing' }]],
+    ['unavailable', []],
+  ] as const)('does not guess an ID or repeat generation when the track is %s', async (reason, rows) => {
+    const { tools, write, ctx } = makeTools({ audioAttachments: [], rows: [...rows] });
+    if (reason === 'unavailable') vi.mocked(ctx.supabase!.from).mockImplementationOnce(() => { throw new Error('offline'); });
+    seed.start.mockClear().mockResolvedValue({ status: 'processing', taskId: 'test' });
+    seed.wait.mockResolvedValue({
+      status: 'completed', model: 'evolink-seed-audio-1.5', firstTrackIndex: 0,
+      tracks: [{ audioUrl: managedVoice, duration: 2, format: 'wav', sampleRate: 48000 }],
+    });
+    const generated = await tools.generate_audio.execute!(
+      { prompt: 'Synthetic test', model: 'evolink-seed-audio-1.5', kind: 'mixed' },
+      { toolCallId: 'audio', messages: [], context: {} },
+    );
+    expect(generated).toMatchObject({ success: true });
+    expect(ctx.audioAttachments?.[0].audioUrl).toBe(managedVoice);
+    expect(ctx.audioAttachments?.[0].compositionAudioId).toBeUndefined();
+    const written = await write(mergedAudioSource);
+    expect(files.get(written.path!)).toBe(mergedAudioSource);
+    expect(seed.start).toHaveBeenCalledTimes(1);
   });
 
   it('binds Object.assign on write_code_file and keeps one binding through run_code and publish_draft', async () => {
