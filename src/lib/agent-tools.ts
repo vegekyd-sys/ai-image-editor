@@ -65,7 +65,7 @@ import generateImageToolPrompt from './prompts/generate_image_tool.md';
 import { formatImageCapabilitiesForAgent, ImageCapabilityError, normalizeImageModelId, planImageGeneration, type ImageGenerationPlan } from './image-model-capabilities';
 import { normalizeGenerateImageMediaIndex } from './generate-image-input';
 import type { DesignPayload, VideoMeta, VideoModel, VideoSourceRange } from '@/types';
-import { isPermanentUrl, toPublicStorageUrl, uploadVideo } from '@/lib/supabase/storage';
+import { isPermanentUrl, toPublicStorageUrl } from '@/lib/supabase/storage';
 import { formatAspectRatio } from './media-aspect';
 import { filterWorkspaceFilesForAgentScope } from './agent-workspace-scope';
 import { normalizeCompositionAnimation } from './composition-duration';
@@ -164,43 +164,29 @@ function runGoogleOmniVideoSnapshotAfterResponse(options: {
         return;
       }
 
-      const { probeMP4Dimensions } = await import('@/lib/mp4-probe');
       const providerVideoUrl = result.videoUrl;
-      const buffer = providerVideoUrl.startsWith('https://generativelanguage.googleapis.com/') || providerVideoUrl.startsWith('data:')
-        ? await (await import('@/lib/google-omni-video')).fetchGoogleOmniVideoBytes(providerVideoUrl)
-        : new Uint8Array(await (await fetch(providerVideoUrl)).arrayBuffer());
-      const dims = probeMP4Dimensions(buffer);
-      const permanentUrl = await uploadVideo(admin, options.userId, options.projectId, options.snapshotId, buffer);
-      const finalUrl = permanentUrl || providerVideoUrl;
+      const { saveProviderVideo } = await import('@/lib/video-persist');
+      const saved = await saveProviderVideo({ admin, ownerUserId: options.userId, projectId: options.projectId, videoId: options.snapshotId, providerUrl: providerVideoUrl });
       const finalMeta: VideoMeta = {
         ...options.videoMeta,
         taskId: result.taskId || options.taskId,
         ...(result.taskId && result.taskId !== options.taskId ? { submittedTaskId: options.videoMeta.submittedTaskId ?? options.taskId } : {}),
         status: 'completed',
-        videoUrl: finalUrl,
+        videoUrl: saved?.url || providerVideoUrl,
         providerUrl: providerVideoUrl,
-        videoPath: permanentUrl ? `${options.userId}/${options.projectId}/videos/${options.snapshotId}.mp4` : options.videoMeta.videoPath,
-        ...(dims?.width ? { width: dims.width } : {}),
-        ...(dims?.height ? { height: dims.height } : {}),
+        videoPath: saved?.path ?? options.videoMeta.videoPath,
+        ...(saved?.width ? { width: saved.width } : {}),
+        ...(saved?.height ? { height: saved.height } : {}),
       };
       await admin.from('snapshots').update({ video_meta: finalMeta }).eq('id', options.snapshotId);
       console.log(`[google-omni] snapshot job completed: ${options.snapshotId} (${result.taskId || options.taskId})`);
 
-      if (permanentUrl) {
-        try {
-          const { extractVideoPoster } = await import('@/lib/video-poster');
-          const posterBuffer = await extractVideoPoster(permanentUrl);
-          const posterPath = `${options.userId}/${options.projectId}/posters/${options.snapshotId}.jpg`;
-          const { error: posterErr } = await admin.storage.from('images').upload(posterPath, posterBuffer, { contentType: 'image/jpeg', upsert: true });
-          if (!posterErr) {
-            const { data: urlData } = admin.storage.from('images').getPublicUrl(posterPath);
-            if (urlData?.publicUrl) {
-              await admin.from('snapshots').update({ image_url: urlData.publicUrl }).eq('id', options.snapshotId);
-            }
-          }
-        } catch (posterErr) {
-          console.warn('[google-omni] poster extraction failed:', posterErr);
-        }
+      if (saved) {
+        const { ensureVideoPosterForSnapshot } = await import('@/lib/video-poster-repair');
+        await ensureVideoPosterForSnapshot({
+          admin, ownerUserId: options.userId, projectId: options.projectId, snapshotId: options.snapshotId,
+          videoUrl: saved.url, videoBuffer: saved.buffer,
+        });
       }
     } catch (error) {
       console.error(`[google-omni] snapshot job crashed: ${options.snapshotId}:`, error);
@@ -2589,18 +2575,14 @@ function createGenerateAnimationTool(
 
           if (!isGoogleOmniAsync && skillResult.status === 'completed' && skillResult.videoUrl && ctx.userId && !isPermanentUrl(skillResult.videoUrl)) {
             try {
-              const { probeMP4Dimensions } = await import('@/lib/mp4-probe');
-              const buffer = skillResult.videoUrl.startsWith('https://generativelanguage.googleapis.com/') || skillResult.videoUrl.startsWith('data:')
-                ? await (await import('@/lib/google-omni-video')).fetchGoogleOmniVideoBytes(skillResult.videoUrl)
-                : new Uint8Array(await (await fetch(skillResult.videoUrl)).arrayBuffer());
-              const permanentUrl = await uploadVideo(supabase, ctx.userId, ctx.projectId, snapshotId, buffer);
-              if (permanentUrl) {
-                const dims = probeMP4Dimensions(buffer);
-                videoMeta.videoUrl = permanentUrl;
+              const { saveProviderVideo } = await import('@/lib/video-persist');
+              const saved = await saveProviderVideo({ admin: supabase, ownerUserId: ctx.userId, projectId: ctx.projectId, videoId: snapshotId, providerUrl: skillResult.videoUrl });
+              if (saved) {
+                videoMeta.videoUrl = saved.url;
                 videoMeta.providerUrl = skillResult.videoUrl;
-                videoMeta.videoPath = `${ctx.userId}/${ctx.projectId}/videos/${snapshotId}.mp4`;
-                if (dims?.width) videoMeta.width = dims.width;
-                if (dims?.height) videoMeta.height = dims.height;
+                videoMeta.videoPath = saved.path;
+                if (saved.width) videoMeta.width = saved.width;
+                if (saved.height) videoMeta.height = saved.height;
               }
             } catch (persistError) {
               console.warn('[generate_animation] provider video persistence failed:', persistError);

@@ -1,21 +1,25 @@
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import type { getSupabaseAdmin } from '@/lib/supabase/service'
-import { queryVideoTask, videoProviderFor } from '@/lib/video-providers'
-import { uploadVideo, isPermanentUrl } from '@/lib/supabase/storage'
+import { isPermanentUrl } from '@/lib/supabase/storage'
 import type { VideoMeta } from '@/types'
 import { buildVideoFailureActions } from '@/lib/artifact-actions'
-import {
-  drainRemotionExportQueue,
-  getRemotionExportJob,
-  shouldRunRemotionExportInline,
-} from '@/lib/remotion-export'
+import { isRemotionExportTaskId, remotionExportJobId } from '@/lib/remotion-export-flags'
+import { queryVideoTask, videoProviderFor, type VideoTaskResult } from '@/lib/video-providers'
+import { saveProviderVideo } from '@/lib/video-persist'
+
+/**
+ * The one place an async video snapshot moves forward. The App poll, the
+ * Agent run poll, the Agent's get_video_status tool and the cron sweep all
+ * call resolveVideoSnapshotStatus; each only maps the result to its own
+ * response format.
+ */
 
 type SupabaseAdmin = ReturnType<typeof getSupabaseAdmin>
 
 /**
- * Work that may run after the status is known. The HTTP route hands it to
- * Next's after(); the Agent awaits it so a reported completion is already
- * saved on the timeline.
+ * Work that may run after the status is known. The HTTP routes hand it to
+ * Next's after(); the Agent and cron await it so a reported completion is
+ * already saved on the timeline.
  */
 export type DeferVideoWork = (kind: 'persist' | 'poster' | 'remotion-drain', task: () => Promise<void>) => void
 
@@ -26,108 +30,154 @@ export interface VideoSnapshotRow {
   image_url?: string | null
 }
 
+export interface VideoSnapshotOutcome {
+  /** `unknown`: the snapshot has no task to advance. */
+  status: 'completed' | 'failed' | 'processing' | 'abandoned' | 'unknown'
+  videoUrl?: string
+  error?: string
+  /** The completed video is in Makaron storage (not a provider URL being copied). */
+  stored?: boolean
+  /** Stored metadata behind a settled outcome. */
+  meta?: VideoMeta
+}
+
 export interface VideoSnapshotStatusResult {
   body: Record<string, unknown>
   httpStatus?: number
+  outcome: VideoSnapshotOutcome
 }
 
-function runRemotionExportAfterResponse(defer: DeferVideoWork, jobId: string) {
-  defer('remotion-drain', async () => {
-    try {
-      if (!shouldRunRemotionExportInline()) return
-      await drainRemotionExportQueue({ source: `video-snapshot:${jobId}` })
-    } catch (err) {
-      console.error(`[video-snapshot] Remotion export queue drain failed after ${jobId}:`, err)
-    }
-  })
+/** MAGI-2 and HappyWan stay processing until their permanent copy exists. */
+export function keepsProcessingUntilStored(meta: VideoMeta): boolean {
+  return ['magi-2', 'happywan'].includes(meta.model ?? '')
 }
 
-function repairVideoPosterAfterResponse(defer: DeferVideoWork, options: {
-  admin: SupabaseAdmin
-  ownerUserId: string
-  projectId: string
-  snapshotId: string
-  videoUrl: string | null | undefined
-  currentImageUrl?: string | null
-}) {
+/** The snapshot fields a provider completion records. */
+export function completedVideoMeta(meta: VideoMeta, result: VideoTaskResult & { videoUrl: string }): VideoMeta {
+  return {
+    ...meta,
+    status: 'completed',
+    videoUrl: result.videoUrl,
+    providerUrl: result.videoUrl,
+    ...(result.stage ? {
+      pipelineStage: result.stage,
+      baseVideoUrl: result.baseVideoUrl,
+      enhancementStatus: result.enhancementStatus,
+      requestedResolution: result.requestedResolution,
+      resolution: result.actualResolution ?? meta.resolution,
+    } : {}),
+  }
+}
+
+function repairPoster(defer: DeferVideoWork, admin: SupabaseAdmin, ownerUserId: string, snap: VideoSnapshotRow, videoUrl: string) {
   defer('poster', async () => {
     const { ensureVideoPosterForSnapshot } = await import('@/lib/video-poster-repair')
-    await ensureVideoPosterForSnapshot(options)
+    await ensureVideoPosterForSnapshot({ admin, ownerUserId, projectId: snap.project_id, snapshotId: snap.id, videoUrl, currentImageUrl: snap.image_url })
   })
 }
 
-async function fetchProviderVideoBuffer(videoUrl: string): Promise<Uint8Array | null> {
-  if (videoUrl.startsWith('https://generativelanguage.googleapis.com/') || videoUrl.startsWith('data:')) {
-    const { fetchGoogleOmniVideoBytes } = await import('@/lib/google-omni-video')
-    return fetchGoogleOmniVideoBytes(videoUrl)
-  }
-  const res = await fetch(videoUrl)
-  if (!res.ok) return null
-  return new Uint8Array(await res.arrayBuffer())
-}
-
-function persistProviderVideoAfterResponse(defer: DeferVideoWork, options: {
+/**
+ * Copy a completed provider video into storage and point the snapshot at it.
+ * Returns whether the permanent copy was recorded.
+ */
+export async function storeSnapshotVideo(options: {
   admin: SupabaseAdmin
   ownerUserId: string
-  projectId: string
-  snapshotId: string
-  videoMeta: VideoMeta
-  providerVideoUrl: string
-  currentImageUrl?: string | null
-}) {
+  snap: VideoSnapshotRow
+  /** The completed metadata to finish (already carries providerUrl and stage fields). */
+  meta: VideoMeta
+  providerUrl: string
+  timeoutMs?: number
+}): Promise<boolean> {
+  const { admin, ownerUserId, snap, meta, providerUrl } = options
+  const keepsProcessing = keepsProcessingUntilStored(meta)
+  const saved = await saveProviderVideo({
+    admin, ownerUserId, projectId: snap.project_id, videoId: snap.id, providerUrl,
+    requireMp4: keepsProcessing, timeoutMs: options.timeoutMs,
+  })
+  if (!saved) return false
+
+  const finalMeta: VideoMeta = {
+    ...meta,
+    status: 'completed',
+    videoUrl: saved.url,
+    providerUrl,
+    videoPath: saved.path,
+    ...(meta.model === 'happywan' ? { duration: saved.duration ?? meta.duration } : {}),
+    width: saved.width ?? 1080,
+    height: saved.height ?? 1920,
+  }
+  // Only finish the task this copy belongs to; a processing-only model also
+  // requires that nothing else finished it meanwhile.
+  let update = admin.from('snapshots').update({ video_meta: finalMeta }).eq('id', snap.id)
+  if (meta.taskId) update = update.eq('video_meta->>taskId', meta.taskId)
+  if (keepsProcessing) update = update.eq('video_meta->>status', 'processing')
+  await update
+  console.log(`Video snapshot ${snap.id} persisted (${finalMeta.width}x${finalMeta.height})`)
+
+  const { ensureVideoPosterForSnapshot } = await import('@/lib/video-poster-repair')
+  await ensureVideoPosterForSnapshot({
+    admin, ownerUserId, projectId: snap.project_id, snapshotId: snap.id,
+    videoUrl: saved.url, currentImageUrl: snap.image_url, videoBuffer: saved.buffer,
+  })
+  return true
+}
+
+function persistAfterStatus(defer: DeferVideoWork, options: Parameters<typeof storeSnapshotVideo>[0]) {
   defer('persist', async () => {
     try {
-      const buffer = await fetchProviderVideoBuffer(options.providerVideoUrl)
-      if (!buffer) return
-
-      const { probeMP4Dimensions, probeMP4Duration } = await import('@/lib/mp4-probe')
-      const needsPermanentSource = ['magi-2', 'happywan'].includes(options.videoMeta.model ?? '')
-      const measured = probeMP4Dimensions(buffer)
-      if (needsPermanentSource && !measured) return
-      const dims = measured || { width: 1080, height: 1920 }
-
-      const permanentUrl = await uploadVideo(options.admin, options.ownerUserId, options.projectId, options.snapshotId, buffer)
-      if (permanentUrl) {
-        const finalMeta: VideoMeta = {
-          ...options.videoMeta,
-          status: 'completed',
-          videoUrl: permanentUrl,
-          providerUrl: options.providerVideoUrl,
-          videoPath: needsPermanentSource
-            ? `${options.ownerUserId}/${options.projectId}/videos/${options.snapshotId}.mp4`
-            : `${options.ownerUserId}/projects/${options.projectId}/animation/${options.snapshotId}.mp4`,
-          ...(options.videoMeta.model === 'happywan' ? { duration: probeMP4Duration(buffer) ?? options.videoMeta.duration } : {}),
-          width: dims.width,
-          height: dims.height,
-        }
-        const update = options.admin
-          .from('snapshots')
-          .update({ video_meta: finalMeta })
-          .eq('id', options.snapshotId)
-        if (needsPermanentSource) update.eq('video_meta->>taskId', options.videoMeta.taskId)
-        await update
-        console.log(`Video snapshot ${options.snapshotId} persisted (${dims.width}x${dims.height})`)
-
-        const { ensureVideoPosterForSnapshot } = await import('@/lib/video-poster-repair')
-        await ensureVideoPosterForSnapshot({
-          admin: options.admin,
-          ownerUserId: options.ownerUserId,
-          projectId: options.projectId,
-          snapshotId: options.snapshotId,
-          videoUrl: permanentUrl,
-          currentImageUrl: options.currentImageUrl,
-          videoBuffer: buffer,
-        })
-      }
+      await storeSnapshotVideo(options)
     } catch (err) {
       console.error('Video snapshot persist error:', err)
     }
   })
 }
 
+export interface RemotionExportJobRow {
+  id: string
+  status: string
+  project_id?: string | null
+  user_id?: string | null
+  storage_url?: string | null
+  workspace_path?: string | null
+  duration_seconds?: number | null
+  width?: number | null
+  height?: number | null
+  error?: string | null
+}
+
+/**
+ * Record a finished Remotion export on its snapshot. Returns null while the
+ * export is still running; `changed` is false when another caller settled it.
+ */
+export async function settleRemotionExportSnapshot(admin: SupabaseAdmin, snap: VideoSnapshotRow, job: RemotionExportJobRow): Promise<{ meta: VideoMeta; changed: boolean } | null> {
+  const meta = snap.video_meta as VideoMeta
+  const taskId = `remotion-export-${job.id}`
+  let settled: VideoMeta
+  if (job.status === 'completed' && job.storage_url) {
+    settled = {
+      ...meta, taskId, status: 'completed',
+      videoUrl: job.storage_url, providerUrl: job.storage_url,
+      videoPath: job.workspace_path || meta.videoPath,
+      duration: job.duration_seconds || meta.duration,
+      width: job.width || meta.width,
+      height: job.height || meta.height,
+    }
+  } else if (job.status === 'failed') {
+    settled = { ...meta, taskId, status: 'failed', error: job.error || 'Remotion export failed' }
+  } else {
+    return null
+  }
+  const { data: changed, error } = await admin.from('snapshots').update({ video_meta: settled })
+    .eq('id', snap.id).eq('project_id', snap.project_id)
+    .eq('video_meta->>taskId', meta.taskId as string).eq('video_meta->>status', 'processing')
+    .select('id').maybeSingle()
+  if (error) console.error('[video-snapshot] Remotion snapshot update failed:', error.message)
+  return { meta: settled, changed: Boolean(changed) }
+}
+
 /**
  * Advance one video snapshot from its provider or job and persist the result.
- * Shared by the App poll route and the Agent's get_video_status tool.
  */
 export async function resolveVideoSnapshotStatus(options: {
   admin: SupabaseAdmin
@@ -135,176 +185,175 @@ export async function resolveVideoSnapshotStatus(options: {
   ownerUserId: string
   locale: Parameters<typeof buildVideoFailureActions>[1]
   defer: DeferVideoWork
+  /** Hold the request open briefly for providers that usually finish within it. */
+  waitBriefly?: boolean
+  /** Bound the provider download when the copy runs inline. */
+  persistTimeoutMs?: number
 }): Promise<VideoSnapshotStatusResult> {
-  const { admin, snap, ownerUserId, locale, defer } = options
+  const { admin, snap, ownerUserId, locale, defer, waitBriefly = true, persistTimeoutMs } = options
   const snapshotId = snap.id
   const videoMeta = snap.video_meta as VideoMeta
+  const where = { snapshotId, imageUrl: snap.image_url || undefined }
+  const failed = (error: string | undefined, meta: VideoMeta): VideoSnapshotStatusResult => ({
+    body: { status: 'failed', ...where, error, completionActions: buildVideoFailureActions(meta, locale) },
+    outcome: { status: 'failed', error, meta },
+  })
 
-  // If already completed with permanent URL, return immediately (no provider call)
-  const needsPermanentSource = ['magi-2', 'happywan'].includes(videoMeta.model ?? '')
-  if (videoMeta.status === 'completed' && videoMeta.videoUrl && (!needsPermanentSource || isPermanentUrl(videoMeta.videoUrl))) {
-    const isPermanent = isPermanentUrl(videoMeta.videoUrl)
-    const isRemotionExport = videoMeta.taskId?.startsWith('remotion-export-') === true
-    if (isPermanent || isRemotionExport) {
-      repairVideoPosterAfterResponse(defer, {
-        admin,
-        ownerUserId,
-        projectId: snap.project_id,
-        snapshotId,
-        videoUrl: videoMeta.videoUrl,
-        currentImageUrl: snap.image_url,
-      })
-      return { body: { status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId, imageUrl: snap.image_url || undefined, stage: videoMeta.pipelineStage, baseVideoUrl: videoMeta.baseVideoUrl, enhancementStatus: videoMeta.enhancementStatus, actualResolution: videoMeta.resolution, requestedResolution: videoMeta.requestedResolution } }
+  // Settled states answer from storage without a provider call.
+  const keepsProcessing = keepsProcessingUntilStored(videoMeta)
+  if (videoMeta.status === 'completed' && videoMeta.videoUrl && (!keepsProcessing || isPermanentUrl(videoMeta.videoUrl))) {
+    const stored = isPermanentUrl(videoMeta.videoUrl) || isRemotionExportTaskId(videoMeta.taskId)
+    if (stored) {
+      repairPoster(defer, admin, ownerUserId, snap, videoMeta.videoUrl)
+    } else {
+      // The provider asset is already playable; return it while the copy runs.
+      persistAfterStatus(defer, { admin, ownerUserId, snap, meta: videoMeta, providerUrl: videoMeta.videoUrl, timeoutMs: persistTimeoutMs })
     }
-    persistProviderVideoAfterResponse(defer, {
-      admin,
-      ownerUserId,
-      projectId: snap.project_id,
-      snapshotId,
-      videoMeta,
-      providerVideoUrl: videoMeta.videoUrl,
-      currentImageUrl: snap.image_url,
-    })
-    // The provider asset is already playable. Return it while Makaron Storage
-    // persistence continues in after(), matching the provider-first App contract.
-    return { body: { status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId, imageUrl: snap.image_url || undefined, stage: videoMeta.pipelineStage, baseVideoUrl: videoMeta.baseVideoUrl, enhancementStatus: videoMeta.enhancementStatus, actualResolution: videoMeta.resolution, requestedResolution: videoMeta.requestedResolution } }
+    return {
+      body: { status: 'completed', videoUrl: videoMeta.videoUrl, ...where, stage: videoMeta.pipelineStage, baseVideoUrl: videoMeta.baseVideoUrl, enhancementStatus: videoMeta.enhancementStatus, actualResolution: videoMeta.resolution, requestedResolution: videoMeta.requestedResolution },
+      outcome: { status: 'completed', videoUrl: videoMeta.videoUrl, stored, meta: videoMeta },
+    }
   }
-  if (videoMeta.status === 'failed') {
-    return { body: {
-      status: 'failed',
-      snapshotId,
-      imageUrl: snap.image_url || undefined,
-      error: videoMeta.error,
-      completionActions: buildVideoFailureActions(videoMeta, locale),
-    } }
+  if (videoMeta.status === 'failed') return failed(videoMeta.error, videoMeta)
+  // A cancelled video never moves again, even if its provider later finishes.
+  if (videoMeta.status === 'abandoned') {
+    return { body: { status: 'abandoned', ...where }, outcome: { status: 'abandoned', meta: videoMeta } }
   }
-
   if (!videoMeta.taskId) {
-    return { body: { error: 'No task ID' }, httpStatus: 400 }
+    return { body: { error: 'No task ID' }, httpStatus: 400, outcome: { status: 'unknown' } }
   }
 
-  if (videoMeta.taskId.startsWith('remotion-export-pending-') || videoMeta.taskId.startsWith('remotion-export-')) {
-    const isPendingSnapshot = videoMeta.taskId.startsWith('remotion-export-pending-')
-    const jobId = videoMeta.taskId.slice(
-      isPendingSnapshot ? 'remotion-export-pending-'.length : 'remotion-export-'.length,
-    )
-    const job = await getRemotionExportJob(jobId)
-    if (!job) return { body: { status: 'processing', snapshotId, imageUrl: snap.image_url || undefined } }
-    if (job.status === 'completed' && job.storage_url) {
-      const updatedMeta: VideoMeta = {
-        ...videoMeta,
-        taskId: `remotion-export-${job.id}`,
-        status: 'completed',
-        videoUrl: job.storage_url,
-        providerUrl: job.storage_url,
-        videoPath: job.workspace_path || videoMeta.videoPath,
-        duration: job.duration_seconds || videoMeta.duration,
-        width: job.width || videoMeta.width,
-        height: job.height || videoMeta.height,
+  if (isRemotionExportTaskId(videoMeta.taskId)) {
+    const jobId = remotionExportJobId(videoMeta.taskId)
+    const { getRemotionExportJob, drainRemotionExportQueue, shouldRunRemotionExportInline } = await import('@/lib/remotion-export')
+    const job = jobId ? await getRemotionExportJob(jobId) : null
+    const owned = job && job.project_id === snap.project_id && job.user_id === ownerUserId
+    const settled = owned ? await settleRemotionExportSnapshot(admin, snap, job) : null
+    if (settled?.meta.status === 'completed' && settled.meta.videoUrl) {
+      repairPoster(defer, admin, ownerUserId, snap, settled.meta.videoUrl)
+      return {
+        body: { status: 'completed', videoUrl: settled.meta.videoUrl, ...where },
+        outcome: { status: 'completed', videoUrl: settled.meta.videoUrl, stored: true, meta: settled.meta },
       }
-      await admin.from('snapshots').update({ video_meta: updatedMeta }).eq('id', snapshotId)
-      repairVideoPosterAfterResponse(defer, {
-        admin,
-        ownerUserId,
-        projectId: snap.project_id,
-        snapshotId,
-        videoUrl: job.storage_url,
-        currentImageUrl: snap.image_url,
+    }
+    if (settled) return failed(settled.meta.error, settled.meta)
+    if (job) {
+      defer('remotion-drain', async () => {
+        try {
+          if (!shouldRunRemotionExportInline()) return
+          await drainRemotionExportQueue({ source: `video-snapshot:${job.id}` })
+        } catch (err) {
+          console.error(`[video-snapshot] Remotion export queue drain failed after ${job.id}:`, err)
+        }
       })
-      return { body: { status: 'completed', videoUrl: job.storage_url, snapshotId, imageUrl: snap.image_url || undefined } }
     }
-    if (job.status === 'failed') {
-      const updatedMeta: VideoMeta = {
-        ...videoMeta,
-        taskId: `remotion-export-${job.id}`,
-        status: 'failed',
-        error: job.error || 'Remotion export failed',
-      }
-      await admin.from('snapshots').update({ video_meta: updatedMeta }).eq('id', snapshotId)
-      return { body: {
-        status: 'failed',
-        snapshotId,
-        imageUrl: snap.image_url || undefined,
-        error: updatedMeta.error,
-        completionActions: buildVideoFailureActions(updatedMeta, locale),
-      } }
-    }
-    runRemotionExportAfterResponse(defer, job.id)
-    return { body: { status: 'processing', snapshotId, imageUrl: snap.image_url || undefined } }
+    return { body: { status: 'processing', ...where }, outcome: { status: 'processing' } }
   }
 
+  // Gemini Omni runs inside a background job until it writes its output.
   if (videoMeta.taskId.startsWith('google-omni-job-') && !videoMeta.videoUrl && !videoMeta.providerUrl) {
-    const {
-      GOOGLE_OMNI_TIMEOUT_ERROR,
-      isGoogleOmniPlaceholderExpired,
-    } = await import('@/lib/google-omni-video')
-    if (isGoogleOmniPlaceholderExpired(videoMeta.createdAt)) {
-      const { handleVideoFailure } = await import('@/lib/video-lifecycle')
-      await handleVideoFailure(snapshotId, GOOGLE_OMNI_TIMEOUT_ERROR)
-      const failedMeta: VideoMeta = {
-        ...videoMeta,
-        status: 'failed',
-        error: GOOGLE_OMNI_TIMEOUT_ERROR,
-      }
-      return { body: {
-        status: 'failed',
-        snapshotId,
-        imageUrl: snap.image_url || undefined,
-        error: GOOGLE_OMNI_TIMEOUT_ERROR,
-        completionActions: buildVideoFailureActions(failedMeta, locale),
-      } }
+    const { GOOGLE_OMNI_TIMEOUT_ERROR, isGoogleOmniPlaceholderExpired } = await import('@/lib/google-omni-video')
+    if (!isGoogleOmniPlaceholderExpired(videoMeta.createdAt)) {
+      return { body: { status: 'processing', ...where }, outcome: { status: 'processing' } }
     }
-    return { body: { status: 'processing', snapshotId, imageUrl: snap.image_url || undefined } }
+    const { handleVideoFailure } = await import('@/lib/video-lifecycle')
+    await handleVideoFailure(snapshotId, GOOGLE_OMNI_TIMEOUT_ERROR)
+    return failed(GOOGLE_OMNI_TIMEOUT_ERROR, { ...videoMeta, status: 'failed', error: GOOGLE_OMNI_TIMEOUT_ERROR })
   }
 
+  const provider = videoProviderFor(videoMeta.taskId)
   const result = await queryVideoTask(videoMeta.taskId, {
     userId: ownerUserId,
     storedVideoUrl: videoMeta.videoUrl || videoMeta.providerUrl,
-    waitBriefly: true,
+    waitBriefly,
   })
-  if (videoProviderFor(videoMeta.taskId).ownsSnapshot) {
-    if (result.status === 'completed' && result.videoUrl) repairVideoPosterAfterResponse(defer, { admin, ownerUserId, projectId: snap.project_id, snapshotId, videoUrl: result.videoUrl, currentImageUrl: snap.image_url })
-    return { body: { ...result, snapshotId, imageUrl: snap.image_url || undefined } }
+  const body = { ...result, ...where }
+
+  // Retake publishes its own snapshot, poster, failure and billing.
+  if (provider.ownsSnapshot) {
+    const status = result.queryFailed ? 'processing' : result.status
+    return {
+      body,
+      outcome: status === 'completed' && result.videoUrl
+        ? { status: 'completed', videoUrl: result.videoUrl, stored: isPermanentUrl(result.videoUrl) }
+        : status === 'failed' ? { status: 'failed', error: result.error } : { status: 'processing' },
+    }
   }
 
   if (happyWanTaskProvider(videoMeta.taskId) && (result.status === 'completed' || result.status === 'failed')) {
     await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, videoMeta.taskId, result.status)
   }
+
   if (result.status === 'completed' && result.videoUrl) {
-    const updatedMeta: VideoMeta = { ...videoMeta, status: 'completed', videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? videoMeta.resolution } : {}) }
-
-    // Keep the MAGI-2 snapshot eligible for background polling while its
-    // provider URL is copied to permanent project storage.
-    if (!needsPermanentSource) {
-      await admin.from('snapshots').update({ video_meta: updatedMeta }).eq('id', snapshotId)
+    const meta = completedVideoMeta(videoMeta, { ...result, videoUrl: result.videoUrl })
+    // A concurrent caller may already have recorded (and copied) this
+    // completion; never write the provider URL back over it.
+    const recordCompletion = () => {
+      const update = admin.from('snapshots').update({ video_meta: meta }).eq('id', snapshotId)
+      return videoMeta.status === 'processing' ? update.eq('video_meta->>status', 'processing') : update
     }
-
-    persistProviderVideoAfterResponse(defer, {
-      admin,
-      ownerUserId,
-      projectId: snap.project_id,
-      snapshotId,
-      videoMeta: updatedMeta,
-      providerVideoUrl: result.videoUrl,
-      currentImageUrl: snap.image_url,
-    })
-
-    // Return completed immediately with provider URL — frontend can play it right away
-    // after() will persist to Storage in background, subsequent loads use permanent URL
-    return { body: { ...result, status: 'completed', snapshotId, imageUrl: snap.image_url || undefined } }
+    // Makaron jobs that already saved their output need no copy.
+    if (provider.storesOutput && isPermanentUrl(result.videoUrl)) {
+      await recordCompletion()
+      repairPoster(defer, admin, ownerUserId, snap, result.videoUrl)
+      return { body: { ...body, status: 'completed' }, outcome: { status: 'completed', videoUrl: result.videoUrl, stored: true, meta } }
+    }
+    // Record the playable provider URL (MAGI-2/HappyWan stay processing for
+    // the background sweep until their permanent copy exists). Only the
+    // caller that records the completion starts the copy.
+    let copies = true
+    if (!keepsProcessing) {
+      const { data: recorded } = await recordCompletion().select('id').maybeSingle()
+      copies = Boolean(recorded)
+    }
+    if (copies) persistAfterStatus(defer, { admin, ownerUserId, snap, meta, providerUrl: result.videoUrl, timeoutMs: persistTimeoutMs })
+    // Return completed immediately with the provider URL; the copy replaces it.
+    return { body: { ...body, status: 'completed' }, outcome: { status: 'completed', videoUrl: result.videoUrl, stored: false } }
   }
 
   if (result.status === 'failed') {
     const { handleVideoFailure } = await import('@/lib/video-lifecycle')
     await handleVideoFailure(snapshotId, result.error)
-    return { body: {
-      status: 'failed',
-      snapshotId,
-      imageUrl: snap.image_url || undefined,
-      error: result.error,
-      completionActions: buildVideoFailureActions({ ...videoMeta, status: 'failed', error: result.error }, locale),
-    } }
+    return failed(result.error, { ...videoMeta, status: 'failed', error: result.error })
   }
 
-  return { body: { ...result, snapshotId, imageUrl: snap.image_url || undefined } }
+  return { body, outcome: { status: 'processing' } }
+}
+
+/**
+ * Record a provider result on a legacy (v1) `project_animations` row and copy
+ * a finished video into storage.
+ */
+export async function recordLegacyAnimationResult(options: {
+  admin: SupabaseAdmin
+  taskId: string
+  result: VideoTaskResult
+  defer: DeferVideoWork
+}): Promise<void> {
+  const { admin, taskId, result, defer } = options
+  if (result.status === 'completed' && result.videoUrl) {
+    const providerUrl = result.videoUrl
+    const { data: anim } = await admin
+      .from('project_animations')
+      .select('id, project_id, projects(user_id)')
+      .eq('piapi_task_id', taskId)
+      .single()
+    await admin.from('project_animations').update({ status: 'completed', video_url: providerUrl }).eq('piapi_task_id', taskId)
+    const projects = anim?.projects as { user_id?: string } | Array<{ user_id?: string }> | undefined
+    const ownerUserId = Array.isArray(projects) ? projects[0]?.user_id : projects?.user_id
+    if (!anim?.project_id || !ownerUserId) return
+    defer('persist', async () => {
+      try {
+        const saved = await saveProviderVideo({ admin, ownerUserId, projectId: anim.project_id, videoId: anim.id, providerUrl })
+        if (saved) {
+          await admin.from('project_animations').update({ video_url: saved.url }).eq('id', anim.id)
+          console.log(`Video ${anim.id} persisted to Storage`)
+        }
+      } catch (err) {
+        console.error('Video persist error:', err)
+      }
+    })
+  } else if (result.status === 'failed') {
+    await admin.from('project_animations').update({ status: 'failed' }).eq('piapi_task_id', taskId)
+  }
 }

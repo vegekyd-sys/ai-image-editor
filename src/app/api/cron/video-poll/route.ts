@@ -4,7 +4,8 @@ import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { handleVideoFailure } from '@/lib/video-lifecycle'
 import type { VideoMeta } from '@/types'
 import { reconcileMcpVideos } from '@/lib/billing/mcp-video'
-import { queryVideoTask } from '@/lib/video-providers'
+import { videoProviderFor } from '@/lib/video-providers'
+import { keepsProcessingUntilStored, resolveVideoSnapshotStatus, settleRemotionExportSnapshot } from '@/lib/video-snapshot-status'
 import { isRemotionExportTaskId, remotionExportJobId } from '@/lib/remotion-export-flags'
 
 export const maxDuration = 1800
@@ -81,79 +82,32 @@ export async function GET(req: NextRequest) {
     if (isRemotionExportTaskId(vm.taskId)) {
       const job = exportsById.get(remotionExportJobId(vm.taskId))
       if (!job || job.project_id !== snap.project_id || job.user_id !== ownerUserId) continue
-      let meta: VideoMeta
-      if (job.status === 'completed' && job.storage_url) {
-        meta = { ...vm, taskId: `remotion-export-${job.id}`, status: 'completed',
-          videoUrl: job.storage_url, providerUrl: job.storage_url, videoPath: job.workspace_path || vm.videoPath,
-          duration: job.duration_seconds ?? vm.duration, width: job.width ?? vm.width, height: job.height ?? vm.height }
-      } else if (job.status === 'failed') {
-        meta = { ...vm, status: 'failed', error: job.error || 'Remotion export failed' }
-      } else continue
       // The worker or the snapshot API may have settled this card since the scan.
-      const { data: changed, error } = await admin.from('snapshots').update({ video_meta: meta })
-        .eq('id', snap.id).eq('project_id', snap.project_id)
-        .eq('video_meta->>taskId', vm.taskId).eq('video_meta->>status', 'processing')
-        .select('id').maybeSingle()
-      if (error) console.error('[cron/video-poll] Remotion snapshot update failed:', error.message)
-      if (changed) processed++
+      if ((await settleRemotionExportSnapshot(admin, snap, job))?.changed) processed++
       continue
     }
-    const isHappyWan = happyWanTaskProvider(vm.taskId)
-    const needsPermanentSource = vm.model === 'magi-2' || isHappyWan
+    if (!ownerUserId) continue
+    // Copy-first models and Makaron jobs with their own lifecycle never time out here.
+    const timesOut = !keepsProcessingUntilStored(vm) && !happyWanTaskProvider(vm.taskId) && !videoProviderFor(vm.taskId).storesOutput
     const createdAt = vm.createdAt || snap.created_at
     const createdAtMs = new Date(createdAt).getTime()
     const age = Number.isFinite(createdAtMs) ? Date.now() - createdAtMs : 0
 
     try {
-      const result = await queryVideoTask(vm.taskId, { userId: ownerUserId, storedVideoUrl: vm.videoUrl || vm.providerUrl })
-
-      if (isHappyWan && ownerUserId && (result.status === 'completed' || result.status === 'failed')) {
-        await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, vm.taskId, result.status)
-      }
-      if (result.status === 'failed') {
-        if (vm.taskId.startsWith('video-retake-')) processed++
-        else if (await tryHandleVideoFailure(snap.id, result.error)) processed++
-      } else if (result.status === 'completed' && result.videoUrl) {
-        const updatedMeta = { ...vm, status: 'completed' as const, videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? vm.resolution } : {}) }
-        if (needsPermanentSource && ownerUserId) {
-          const { uploadVideo } = await import('@/lib/supabase/storage')
-          const response = await fetch(result.videoUrl, { signal: AbortSignal.timeout(90_000) })
-          if (!response.ok) throw new Error(`Provider output download failed (HTTP ${response.status}).`)
-          const buffer = new Uint8Array(await response.arrayBuffer())
-          const { probeMP4Dimensions, probeMP4Duration } = await import('@/lib/mp4-probe')
-          const dimensions = probeMP4Dimensions(buffer)
-          if (!dimensions) throw new Error('Provider result is not a readable MP4.')
-          const permanentUrl = await uploadVideo(admin, ownerUserId, snap.project_id, snap.id, buffer)
-          if (!permanentUrl) throw new Error('Could not save the provider original.')
-          Object.assign(updatedMeta, dimensions, {
-            ...(isHappyWan ? { duration: probeMP4Duration(buffer) ?? vm.duration } : {}),
-            videoUrl: permanentUrl,
-            videoPath: `${ownerUserId}/${snap.project_id}/videos/${snap.id}.mp4`,
-          })
-        }
-        const update = admin.from('snapshots').update({ video_meta: updatedMeta }).eq('id', snap.id)
-        if (needsPermanentSource) update.eq('video_meta->>taskId', vm.taskId).eq('video_meta->>status', 'processing')
-        await update
-        if (ownerUserId) {
-          const { ensureVideoPosterForSnapshot } = await import('@/lib/video-poster-repair')
-          await ensureVideoPosterForSnapshot({
-            admin,
-            ownerUserId,
-            projectId: snap.project_id,
-            snapshotId: snap.id,
-            videoUrl: updatedMeta.videoUrl,
-            currentImageUrl: snap.image_url,
-          })
-        }
-        processed++
-      }
-      // still processing after 30min → mark timeout
-      if (!needsPermanentSource && result.status !== 'completed' && result.status !== 'failed' && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
+      // Nobody is waiting on this response: finish the copy and poster inline.
+      const work: Array<() => Promise<void>> = []
+      const { outcome } = await resolveVideoSnapshotStatus({
+        admin, snap, ownerUserId, locale: 'en', waitBriefly: false, persistTimeoutMs: 90_000,
+        defer: (kind, task) => { if (kind !== 'remotion-drain') work.push(task) },
+      })
+      for (const task of work) await task()
+      if (outcome.status === 'completed' || outcome.status === 'failed') processed++
+      else if (timesOut && age > 30 * 60 * 1000) {
         if (await tryHandleVideoFailure(snap.id, 'Timed out after 30 minutes')) processed++
       }
     } catch (e) {
       console.error(`[cron/video-poll] Error polling ${snap.id}:`, e)
-      if (!needsPermanentSource && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
+      if (timesOut && age > 30 * 60 * 1000) {
         if (await tryHandleVideoFailure(snap.id, 'Provider polling failed after 30 minutes')) processed++
       }
     }

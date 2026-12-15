@@ -199,9 +199,10 @@ describe('Remotion export worker contract', () => {
     expect(agent).toContain('Pending export snapshot insert failed')
     expect(agent).toContain("taskId: `remotion-export-pending-${job.id}`")
     expect(agent).toContain('VIDEO_PLACEHOLDER_IMAGE')
-    expect(videoSnapshotRoute).toContain('runRemotionExportAfterResponse')
+    expect(videoSnapshotRoute).toContain("defer('remotion-drain'")
     expect(videoSnapshotRoute).toContain('drainRemotionExportQueue')
-    expect(videoSnapshotRoute).toContain('remotion-export-pending-')
+    // Pending and published export ids both resolve to their job.
+    expect(videoSnapshotRoute).toContain('remotionExportJobId(videoMeta.taskId)')
     expect(videoSnapshotRoute).toContain("status: 'failed'")
     expect(videoPollCron).toContain('runNextRemotionExportJob')
     expect(videoPollCron).toContain('remotionProcessed')

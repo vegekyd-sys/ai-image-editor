@@ -41,6 +41,7 @@ vi.mock('@/lib/video-poster-repair', () => ({ ensureVideoPosterForSnapshot: p.po
 vi.mock('@/lib/mp4-probe', () => ({ probeMP4Dimensions: () => ({ width: 720, height: 1280 }), probeMP4Duration: () => 5.2 }))
 vi.mock('@/lib/supabase/storage', () => ({
   uploadVideo: p.upload,
+  videoObjectPath: (user: string, project: string, id: string) => `${user}/${project}/videos/${id}.mp4`,
   isPermanentUrl: (url: string) => url.startsWith('https://cdn.makaron.app/storage/'),
 }))
 vi.mock('@/lib/remotion-export', () => ({
@@ -87,6 +88,7 @@ function makeDb(tables: Record<string, unknown | ((filters: unknown[][]) => unkn
 
 const RETAKE = 'video-retake-11111111-1111-4111-8111-111111111111'
 const PIPELINE = 'video-pipeline-22222222-2222-4222-8222-222222222222'
+const JOB = '33333333-3333-4333-8333-333333333333'
 const STORED = 'https://cdn.makaron.app/storage/v1/object/public/images/owner/p/videos/snap.mp4'
 
 /** taskId → [provider mock, args the current App route passes] */
@@ -167,7 +169,8 @@ describe('App snapshot status', () => {
     expect(tasks.map(([kind]) => kind)).toEqual(['persist'])
     await tasks[0][1]()
     expect(p.upload).toHaveBeenCalledWith(p.db, 'owner', 'p', 'snap', expect.any(Uint8Array))
-    expect(p.db!.writes[1].value.video_meta).toMatchObject({ status: 'completed', videoUrl: STORED, providerUrl: 'https://provider/v.mp4', width: 720, height: 1280 })
+    expect(p.db!.writes[1].value.video_meta).toMatchObject({ status: 'completed', videoUrl: STORED, providerUrl: 'https://provider/v.mp4', width: 720, height: 1280, videoPath: 'owner/p/videos/snap.mp4' })
+    expect(p.db!.writes[0].filters).toContainEqual(['eq', 'video_meta->>status', 'processing'])
     expect(p.poster).toHaveBeenCalledWith(expect.objectContaining({ snapshotId: 'snap', videoUrl: STORED, videoBuffer: expect.any(Uint8Array) }))
   })
 
@@ -195,7 +198,7 @@ describe('App snapshot status', () => {
     expect(tasks.map(([kind]) => kind)).toEqual(['poster'])
     const failed = await run({ status: 'failed', taskId: 'kling-1', error: 'boom' })
     expect(failed.body).toMatchObject({ status: 'failed', error: 'boom' })
-    expect(await run({ status: 'processing' })).toEqual({ body: { error: 'No task ID' }, httpStatus: 400 })
+    expect(await run({ status: 'processing' })).toMatchObject({ body: { error: 'No task ID' }, httpStatus: 400 })
     for (const name of providerFns) expect(p[name]).not.toHaveBeenCalled()
   })
 
@@ -205,18 +208,42 @@ describe('App snapshot status', () => {
     expect(tasks.map(([kind]) => kind)).toEqual(['persist'])
   })
 
+  it('never revives a cancelled video', async () => {
+    const { body, outcome } = await run({ status: 'abandoned', taskId: 'kling-1' })
+    expect(body).toEqual({ status: 'abandoned', snapshotId: 'snap', imageUrl: 'placeholder.png' })
+    expect(outcome.status).toBe('abandoned')
+    expect(p.kling).not.toHaveBeenCalled()
+  })
+
+  it('leaves the copy to the caller that recorded the completion', async () => {
+    p.evolink.mockResolvedValue({ status: 'completed', videoUrl: 'https://provider/v.mp4' })
+    p.db = makeDb({})
+    const lost = { ...p.db, from: (table: string) => {
+      const q = p.db!.from(table) as Record<string, unknown>
+      return { ...q, update: (value: Record<string, unknown>) => ({ eq: () => ({ eq: () => ({ select: () => ({ maybeSingle: async () => ({ data: null }) }) }) }), value }) }
+    } }
+    tasks.length = 0
+    const { outcome } = await resolveVideoSnapshotStatus({ admin: lost as never, snap: { id: 'snap', project_id: 'p', video_meta: { status: 'processing', taskId: 'task-unified-1' } }, ownerUserId: 'owner', locale: 'en', defer })
+    expect(outcome).toEqual({ status: 'completed', videoUrl: 'https://provider/v.mp4', stored: false })
+    expect(tasks).toHaveLength(0)
+  })
+
   it('lets the Retake job own its snapshot', async () => {
     p.retake.mockResolvedValue({ success: true, status: 'completed', videoUrl: STORED, message: 'done' })
     const { body } = await run({ status: 'processing', taskId: RETAKE })
     expect(body).toEqual({ taskId: RETAKE, success: true, status: 'completed', videoUrl: STORED, message: 'done', snapshotId: 'snap', imageUrl: 'placeholder.png' })
     expect(p.db!.writes).toHaveLength(0)
     expect(p.fail).not.toHaveBeenCalled()
+    // Retake already repaired its poster when it published the snapshot.
+    expect(tasks).toHaveLength(0)
   })
 
   it('records pipeline stage fields on completion', async () => {
     p.pipeline.mockResolvedValue({ success: true, status: 'completed', videoUrl: STORED, stage: 'completed', baseVideoUrl: 'https://cdn.makaron.app/storage/base.mp4', enhancementStatus: 'completed', requestedResolution: '1080p', actualResolution: '1080p', message: 'HD' })
     await run({ status: 'processing', taskId: PIPELINE, resolution: '480p' })
     expect(p.db!.writes[0].value.video_meta).toMatchObject({ status: 'completed', videoUrl: STORED, pipelineStage: 'completed', baseVideoUrl: 'https://cdn.makaron.app/storage/base.mp4', enhancementStatus: 'completed', requestedResolution: '1080p', resolution: '1080p' })
+    // The pipeline saved its output already: no second upload.
+    expect(tasks.map(([kind]) => kind)).toEqual(['poster'])
   })
 
   it('expires an unanswered Omni job and keeps a fresh one processing', async () => {
@@ -228,12 +255,12 @@ describe('App snapshot status', () => {
   })
 
   it('settles Remotion exports from their job', async () => {
-    p.remotionJob.mockResolvedValue({ id: 'job', status: 'completed', storage_url: STORED, width: 1920, height: 1080, duration_seconds: 8, project_id: 'p', user_id: 'owner' })
-    const done = await run({ status: 'processing', taskId: 'remotion-export-pending-job' })
+    p.remotionJob.mockResolvedValue({ id: JOB, status: 'completed', storage_url: STORED, width: 1920, height: 1080, duration_seconds: 8, project_id: 'p', user_id: 'owner' })
+    const done = await run({ status: 'processing', taskId: `remotion-export-pending-${JOB}` })
     expect(done.body).toEqual({ status: 'completed', videoUrl: STORED, snapshotId: 'snap', imageUrl: 'placeholder.png' })
-    expect(p.db!.writes[0].value.video_meta).toMatchObject({ taskId: 'remotion-export-job', status: 'completed', videoUrl: STORED, width: 1920, height: 1080, duration: 8 })
-    p.remotionJob.mockResolvedValue({ id: 'job', status: 'rendering', project_id: 'p', user_id: 'owner' })
-    await run({ status: 'processing', taskId: 'remotion-export-job' })
+    expect(p.db!.writes[0].value.video_meta).toMatchObject({ taskId: `remotion-export-${JOB}`, status: 'completed', videoUrl: STORED, width: 1920, height: 1080, duration: 8 })
+    p.remotionJob.mockResolvedValue({ id: JOB, status: 'rendering', project_id: 'p', user_id: 'owner' })
+    await run({ status: 'processing', taskId: `remotion-export-${JOB}` })
     expect(tasks.map(([kind]) => kind)).toEqual(['remotion-drain'])
   })
 })
@@ -307,11 +334,20 @@ describe('stale video cron', () => {
     calledOnly(fn, args)
   })
 
-  it('stores ordinary provider completions without copying them', async () => {
+  it('copies ordinary provider completions before provider URLs expire', async () => {
     p.evolink.mockResolvedValue({ taskId: 'task-unified-1', status: 'completed', videoUrl: 'https://provider/v.mp4' })
     expect(await cron({ status: 'processing', taskId: 'task-unified-1' })).toMatchObject({ processed: 1 })
     expect(p.db!.writes[0].value.video_meta).toMatchObject({ status: 'completed', videoUrl: 'https://provider/v.mp4', providerUrl: 'https://provider/v.mp4' })
+    expect(p.upload).toHaveBeenCalledOnce()
+    expect(p.db!.writes[1].value.video_meta).toMatchObject({ videoUrl: STORED, videoPath: 'owner/p/videos/snap.mp4' })
     expect(p.poster).toHaveBeenCalledOnce()
+  })
+
+  it('copies Gemini output through its file API', async () => {
+    p.omni.mockResolvedValue({ status: 'completed', videoUrl: 'data:video/mp4;base64,AAAA' })
+    await cron({ status: 'processing', taskId: 'google-omni-1', providerUrl: 'data:video/mp4;base64,AAAA' })
+    expect(p.omniBytes).toHaveBeenCalledWith('data:video/mp4;base64,AAAA')
+    expect(p.db!.writes.at(-1)!.value.video_meta).toMatchObject({ videoUrl: STORED })
   })
 
   it('copies HappyWan before completing it', async () => {
@@ -403,6 +439,21 @@ describe('agent run route', () => {
     expect(await runRoute({ status: 'processing', taskId: RETAKE }, snapshotEvent(RETAKE))).toMatchObject({ status: 'completed', url: STORED })
     p.kling.mockRejectedValue(new Error('down'))
     expect(await runRoute({ status: 'processing', taskId: 'kling-1' }, snapshotEvent('kling-1'))).toMatchObject({ status: 'rendering' })
+  })
+
+  it('reads a finished Omni video from its saved output instead of failing it', async () => {
+    p.omni.mockImplementation(async (taskId: string, url?: string) => url ? { taskId, status: 'completed', videoUrl: url } : { taskId, status: 'failed', error: 'no url' })
+    const item = await runRoute({ status: 'processing', taskId: 'google-omni-1', providerUrl: 'https://g/omni.mp4' }, snapshotEvent('google-omni-1'))
+    expect(p.omni).toHaveBeenCalledWith('google-omni-1', 'https://g/omni.mp4')
+    expect(p.fail).not.toHaveBeenCalled()
+    expect(item.status).toBe('rendering')
+  })
+
+  it('settles Remotion exports instead of asking Kling', async () => {
+    p.remotionJob.mockResolvedValue({ id: JOB, status: 'completed', storage_url: STORED, project_id: 'p', user_id: 'owner' })
+    const item = await runRoute({ status: 'processing', taskId: `remotion-export-${JOB}` }, snapshotEvent(`remotion-export-${JOB}`))
+    expect(item).toMatchObject({ status: 'completed', url: STORED })
+    expect(p.kling).not.toHaveBeenCalled()
   })
 
   it('polls legacy animation tasks', async () => {

@@ -14,7 +14,7 @@ type SnapshotRow = AgentSnapshotIndexRow & { id: string; project_id?: string };
 
 export interface VideoStatusDependencies {
   /** Advance one snapshot from its provider/job and save the outcome. */
-  resolve: (snap: VideoSnapshotRow, defer: DeferVideoWork) => Promise<VideoSnapshotStatusResult>;
+  resolve: (snap: VideoSnapshotRow, defer: DeferVideoWork) => Promise<Pick<VideoSnapshotStatusResult, 'body' | 'httpStatus'>>;
   /** Fresh copy of one timeline snapshot. */
   readSnapshot: (snapshotId: string) => Promise<VideoSnapshotRow | null>;
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;

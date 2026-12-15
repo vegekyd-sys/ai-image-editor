@@ -137,6 +137,11 @@ export function getOptimizedUrl(url: string, quality = 95): string {
   return base + `?width=2000&quality=${quality}&resize=contain`
 }
 
+/** Storage object path of a project video saved by uploadVideo. */
+export function videoObjectPath(userId: string, projectId: string, videoId: string): string {
+  return `${userId}/${projectId}/videos/${videoId}.mp4`
+}
+
 /**
  * Upload a video binary to Supabase Storage.
  * Returns the public URL on success, null on failure.
@@ -149,7 +154,7 @@ export async function uploadVideo(
   buffer: Uint8Array,
 ): Promise<string | null> {
   try {
-    const path = `${userId}/${projectId}/videos/${animationId}.mp4`
+    const path = videoObjectPath(userId, projectId, animationId)
     const { error } = await supabase.storage
       .from(BUCKET)
       .upload(path, buffer, {

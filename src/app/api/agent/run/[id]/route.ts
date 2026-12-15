@@ -1,4 +1,3 @@
-import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server';
 import { after } from 'next/server';
 import { getPublicOrigin } from '@/lib/auth/public-origin';
@@ -14,6 +13,8 @@ import { getRunUsage } from '@/lib/billing/run-usage';
 import { getBalance } from '@/lib/billing/credits';
 import { deriveAgentRunProgress } from '@/lib/agent-run-progress';
 import { queryVideoTask } from '@/lib/video-providers';
+import { recordLegacyAnimationResult, resolveVideoSnapshotStatus, type VideoSnapshotOutcome } from '@/lib/video-snapshot-status';
+import type { VideoMeta } from '@/types';
 
 export const maxDuration = 300;
 
@@ -473,163 +474,42 @@ export async function GET(
               .single();
             if (!snap?.video_meta) return;
 
-            const videoMeta = snap.video_meta as any;
-            if (videoMeta.status === 'completed' && videoMeta.videoUrl) {
-              // Only return completed if URL is our Storage (not provider URL)
-              const isPermanent = isPermanentUrl(videoMeta.videoUrl);
-              if (isPermanent) {
-                v.status = 'completed';
-                v.url = videoMeta.videoUrl;
-                if (videoMeta.width) v.width = videoMeta.width;
-                if (videoMeta.height) v.height = videoMeta.height;
-                if (Array.isArray(videoMeta.completionActions) && videoMeta.completionActions.length) {
-                  v.completion_actions = videoMeta.completionActions;
-                }
-                after(async () => {
-                  const { ensureVideoPosterForSnapshot } = await import('@/lib/video-poster-repair');
-                  await ensureVideoPosterForSnapshot({
-                    admin: getSupabaseAdmin(),
-                    ownerUserId,
-                    projectId: snap.project_id,
-                    snapshotId: v.snapshot_id as string,
-                    videoUrl: videoMeta.videoUrl,
-                    currentImageUrl: snap.image_url,
-                  });
-                });
-              } else {
-                // Still persisting to Storage — tell CLI to keep polling
-                v.status = 'rendering';
-                if (videoMeta.createdAt) {
-                  v.elapsed_seconds = Math.round((Date.now() - new Date(videoMeta.createdAt).getTime()) / 1000);
-                }
-                const snapshotId = v.snapshot_id as string;
-                const projectId = snap.project_id;
-                const providerVideoUrl = videoMeta.videoUrl as string;
-                after(async () => {
-                  try {
-                    const { uploadVideo } = await import('@/lib/supabase/storage');
-                    const { probeMP4Dimensions } = await import('@/lib/mp4-probe');
-                    const buffer = providerVideoUrl.startsWith('https://generativelanguage.googleapis.com/') || providerVideoUrl.startsWith('data:')
-                      ? await (await import('@/lib/google-omni-video')).fetchGoogleOmniVideoBytes(providerVideoUrl)
-                      : new Uint8Array(await (await fetch(providerVideoUrl)).arrayBuffer());
-                    const dims = probeMP4Dimensions(buffer) || { width: 1080, height: 1920 };
-                    const adminClient = getSupabaseAdmin();
-                    const permanentUrl = await uploadVideo(adminClient, ownerUserId, projectId, snapshotId, buffer);
-                    if (permanentUrl) {
-                      const finalMeta = { ...videoMeta, videoUrl: permanentUrl, providerUrl: providerVideoUrl, videoPath: `${ownerUserId}/projects/${projectId}/animation/${snapshotId}.mp4`, width: dims.width, height: dims.height };
-                      await adminClient.from('snapshots')
-                        .update({ video_meta: finalMeta })
-                        .eq('id', snapshotId);
-                      const { ensureVideoPosterForSnapshot } = await import('@/lib/video-poster-repair');
-                      await ensureVideoPosterForSnapshot({
-                        admin: adminClient,
-                        ownerUserId,
-                        projectId,
-                        snapshotId,
-                        videoUrl: permanentUrl,
-                        currentImageUrl: snap.image_url,
-                        videoBuffer: buffer,
-                      });
-                    }
-                  } catch (err) {
-                    console.error('Video persist error:', err);
-                  }
-                });
+            const videoMeta = snap.video_meta as VideoMeta;
+            const rendering = () => {
+              v.status = 'rendering';
+              if (videoMeta.createdAt) {
+                v.elapsed_seconds = Math.round((Date.now() - new Date(videoMeta.createdAt).getTime()) / 1000);
               }
-            } else if (videoMeta.status === 'failed') {
+            };
+            let outcome: VideoSnapshotOutcome;
+            try {
+              ({ outcome } = await resolveVideoSnapshotStatus({
+                admin, snap, ownerUserId, locale, waitBriefly: false, defer: (_kind, task) => after(task),
+              }));
+            } catch {
+              rendering();
+              return;
+            }
+            // CLI callers only see completion once the video is in Makaron storage.
+            if (outcome.status === 'completed' && outcome.stored) {
+              v.status = 'completed';
+              v.url = outcome.videoUrl;
+              if (outcome.meta?.width) v.width = outcome.meta.width;
+              if (outcome.meta?.height) v.height = outcome.meta.height;
+              if (Array.isArray(outcome.meta?.completionActions) && outcome.meta.completionActions.length) {
+                v.completion_actions = outcome.meta.completionActions;
+              }
+            } else if (outcome.status === 'failed') {
               v.status = 'failed';
-              v.error = videoMeta.error;
-              v.completion_actions = buildVideoFailureActions(videoMeta, locale);
-            } else if (videoMeta.status === 'processing' && videoMeta.taskId) {
-              if (typeof videoMeta.taskId === 'string' && videoMeta.taskId.startsWith('google-omni-job-') && !videoMeta.videoUrl && !videoMeta.providerUrl) {
-                v.status = 'rendering';
-                if (videoMeta.createdAt) {
-                  v.elapsed_seconds = Math.round((Date.now() - new Date(videoMeta.createdAt).getTime()) / 1000);
-                }
-                return;
-              }
-              // Actively poll provider API
-              try {
-                const taskId = videoMeta.taskId as string;
-                const pollResult = await queryVideoTask(taskId, { userId: ownerUserId });
-                if (happyWanTaskProvider(videoMeta.taskId) && (pollResult.status === 'completed' || pollResult.status === 'failed')) {
-                  await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(run.user_id, videoMeta.taskId, pollResult.status);
-                }
-                if (pollResult.status === 'completed' && pollResult.videoUrl) {
-                  if (taskId.startsWith('video-retake-') && isPermanentUrl(pollResult.videoUrl)) {
-                    // Retake has already published its immutable full video and settled billing.
-                    v.status = 'completed';
-                    v.url = pollResult.videoUrl;
-                    return;
-                  }
-                  const updatedMeta = { ...videoMeta, status: 'completed', videoUrl: pollResult.videoUrl, ...(pollResult.stage ? { pipelineStage: pollResult.stage, baseVideoUrl: pollResult.baseVideoUrl, enhancementStatus: pollResult.enhancementStatus, requestedResolution: pollResult.requestedResolution, resolution: pollResult.actualResolution ?? videoMeta.resolution } : {}) };
-                  await admin.from('snapshots')
-                    .update({ video_meta: updatedMeta })
-                    .eq('id', v.snapshot_id);
-                  // Don't return provider URL — wait for Storage persist (next poll will have permanent URL)
-                  v.status = 'rendering';
-                  if (videoMeta.createdAt) {
-                    v.elapsed_seconds = Math.round((Date.now() - new Date(videoMeta.createdAt).getTime()) / 1000);
-                  }
-                  // Persist to Storage in background
-                  const snapshotId = v.snapshot_id as string;
-                  const projectId = snap.project_id;
-                  after(async () => {
-                    try {
-                      const { uploadVideo } = await import('@/lib/supabase/storage');
-                      const { probeMP4Dimensions } = await import('@/lib/mp4-probe');
-                      const buffer = pollResult.videoUrl!.startsWith('https://generativelanguage.googleapis.com/') || pollResult.videoUrl!.startsWith('data:')
-                        ? await (await import('@/lib/google-omni-video')).fetchGoogleOmniVideoBytes(pollResult.videoUrl!)
-                        : new Uint8Array(await (await fetch(pollResult.videoUrl!)).arrayBuffer());
-                      const dims = probeMP4Dimensions(buffer) || { width: 1080, height: 1920 };
-                      const adminClient = getSupabaseAdmin();
-                      const permanentUrl = await uploadVideo(adminClient, ownerUserId, projectId, snapshotId, buffer);
-                      if (permanentUrl) {
-                        const finalMeta = { ...updatedMeta, videoUrl: permanentUrl, videoPath: `${ownerUserId}/projects/${projectId}/animation/${snapshotId}.mp4`, width: dims.width, height: dims.height };
-                        await adminClient.from('snapshots')
-                          .update({ video_meta: finalMeta })
-                          .eq('id', snapshotId);
-                        const { ensureVideoPosterForSnapshot } = await import('@/lib/video-poster-repair');
-                        await ensureVideoPosterForSnapshot({
-                          admin: adminClient,
-                          ownerUserId,
-                          projectId,
-                          snapshotId,
-                          videoUrl: permanentUrl,
-                          currentImageUrl: snap.image_url,
-                          videoBuffer: buffer,
-                        });
-                      }
-                    } catch (err) {
-                      console.error('Video snapshot persist error:', err);
-                    }
-                  });
-                } else if (pollResult.status === 'failed') {
-                  const { handleVideoFailure } = await import('@/lib/video-lifecycle');
-                  await handleVideoFailure(v.snapshot_id, pollResult.error);
-                  v.status = 'failed';
-                  v.error = pollResult.error;
-                  v.completion_actions = buildVideoFailureActions({ ...videoMeta, status: 'failed', error: pollResult.error }, locale);
-                } else {
-                  v.status = 'rendering';
-                  if (videoMeta.createdAt) {
-                    v.elapsed_seconds = Math.round((Date.now() - new Date(videoMeta.createdAt).getTime()) / 1000);
-                  }
-                }
-              } catch {
-                v.status = 'rendering';
-                if (videoMeta.createdAt) {
-                  v.elapsed_seconds = Math.round((Date.now() - new Date(videoMeta.createdAt).getTime()) / 1000);
-                }
-              }
-            } else {
-              v.status = videoMeta.status === 'processing' ? 'rendering' : videoMeta.status;
+              v.error = outcome.error;
+              v.completion_actions = buildVideoFailureActions(outcome.meta ?? { ...videoMeta, status: 'failed', error: outcome.error }, locale);
+            } else if (outcome.status === 'abandoned') {
+              v.status = 'abandoned';
               if (Array.isArray(videoMeta.completionActions) && videoMeta.completionActions.length) {
                 v.completion_actions = videoMeta.completionActions;
               }
-              if (videoMeta.status === 'failed') {
-                v.completion_actions = buildVideoFailureActions(videoMeta, locale);
-              }
+            } else {
+              rendering();
             }
             return;
           }
@@ -642,60 +522,27 @@ export async function GET(
             .single();
           if (anim) {
             if (anim.status === 'processing') {
-              try {
-                const taskId = v.task_id as string;
-                const result = await queryVideoTask(taskId, { userId: ownerUserId });
-                if (result.status === 'completed' && result.videoUrl) {
-                  const admin = getSupabaseAdmin();
-                  await admin.from('project_animations')
-                    .update({ status: 'completed', video_url: result.videoUrl })
-                    .eq('piapi_task_id', taskId);
-                  v.status = 'completed';
-                  v.url = result.videoUrl;
-
-                  const projects = anim.projects as any;
-                  const ownerUserId = Array.isArray(projects) ? projects[0]?.user_id : projects?.user_id;
-                  if (anim.project_id && ownerUserId) {
-                    const videoUrl = result.videoUrl;
-                    const animId = anim.id;
-                    const projectId = anim.project_id;
-                    const ownerId = ownerUserId as string;
-                    after(async () => {
-                      try {
-                        const { uploadVideo } = await import('@/lib/supabase/storage');
-                        const res = await fetch(videoUrl);
-                        if (!res.ok) return;
-                        const buffer = new Uint8Array(await res.arrayBuffer());
-                        const adminClient = getSupabaseAdmin();
-                        const permanentUrl = await uploadVideo(adminClient, ownerId, projectId, animId, buffer);
-                        if (permanentUrl) {
-                          await adminClient.from('project_animations')
-                            .update({ video_url: permanentUrl })
-                            .eq('id', animId);
-                        }
-                      } catch (err) {
-                        console.error('Video persist error:', err);
-                      }
-                    });
-                  }
-                } else if (result.status === 'failed') {
-                  const admin = getSupabaseAdmin();
-                  await admin.from('project_animations')
-                    .update({ status: 'failed' })
-                    .eq('piapi_task_id', taskId);
-                  v.status = 'failed';
-                  v.error = result.error;
-                } else {
-                  v.status = 'rendering';
-                  if (anim.created_at) {
-                    v.elapsed_seconds = Math.round((Date.now() - new Date(anim.created_at).getTime()) / 1000);
-                  }
-                }
-              } catch {
+              const rendering = () => {
                 v.status = 'rendering';
                 if (anim.created_at) {
                   v.elapsed_seconds = Math.round((Date.now() - new Date(anim.created_at).getTime()) / 1000);
                 }
+              };
+              try {
+                const taskId = v.task_id as string;
+                const result = await queryVideoTask(taskId, { userId: ownerUserId, storedVideoUrl: anim.video_url || undefined });
+                await recordLegacyAnimationResult({ admin, taskId, result, defer: (_kind, task) => after(task) });
+                if (result.status === 'completed' && result.videoUrl) {
+                  v.status = 'completed';
+                  v.url = result.videoUrl;
+                } else if (result.status === 'failed') {
+                  v.status = 'failed';
+                  v.error = result.error;
+                } else {
+                  rendering();
+                }
+              } catch {
+                rendering();
               }
             } else {
               v.status = anim.status === 'processing' ? 'rendering' : anim.status;

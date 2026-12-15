@@ -13,7 +13,8 @@ const root = path.resolve(__dirname, '..')
 describe('provider-first video snapshot playback', () => {
   it('returns an already completed provider URL while persistence runs in the background', () => {
     const source = readFileSync(path.join(root, 'src/lib/video-snapshot-status.ts'), 'utf8')
-    expect(source).toContain("return { body: { status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId")
+    expect(source).toContain("body: { status: 'completed', videoUrl: videoMeta.videoUrl, ...where")
+    expect(source).toContain('// The provider asset is already playable; return it while the copy runs.')
     // The App route still hands persistence to after(); only the Agent awaits it.
     expect(readFileSync(path.join(root, 'src/app/api/video-snapshot/[snapshotId]/route.ts'), 'utf8')).toContain('defer: (_kind, task) => after(task)')
     expect(source).not.toContain("Provider URL still in DB — persist hasn't finished yet, tell caller to keep polling")

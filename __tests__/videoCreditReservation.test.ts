@@ -103,7 +103,8 @@ describe('video credit reservation contract', () => {
     expect(snapshotRoute).toContain('GOOGLE_OMNI_TIMEOUT_ERROR')
     // Cron reads Omni through the shared provider table with its saved output.
     expect(read('src/lib/video-providers.ts')).toContain("matches: prefix('google-omni-')")
-    expect(videoPollCron).toContain('storedVideoUrl: vm.videoUrl || vm.providerUrl')
+    expect(snapshotRoute).toContain('storedVideoUrl: videoMeta.videoUrl || videoMeta.providerUrl')
+    expect(videoPollCron).toContain('resolveVideoSnapshotStatus')
     expect(videoPollCron).toContain('tryHandleVideoFailure')
     expect(read('src/lib/agent.ts')).toContain('[google-omni] snapshot job crashed:')
   })

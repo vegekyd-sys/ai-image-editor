@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { authenticateRequest } from '@/lib/api-auth'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
-import { uploadVideo } from '@/lib/supabase/storage'
+import { recordLegacyAnimationResult } from '@/lib/video-snapshot-status'
 import { queryVideoTask, videoProviderFor } from '@/lib/video-providers'
 
 export const maxDuration = 300
@@ -61,56 +61,7 @@ export async function GET(
     })
     if (provider.ownsSnapshot) return NextResponse.json(result)
 
-    // If completed, update DB (use admin client to bypass RLS)
-    if (result.status === 'completed' && result.videoUrl) {
-      const admin = getSupabaseAdmin()
-
-      const { data: anim } = await admin
-        .from('project_animations')
-        .select('id, project_id, projects(user_id)')
-        .eq('piapi_task_id', taskId)
-        .single()
-
-      await admin
-        .from('project_animations')
-        .update({ status: 'completed', video_url: result.videoUrl })
-        .eq('piapi_task_id', taskId)
-
-      // Persist video to Supabase Storage after response is sent
-
-      const projects = anim?.projects as any
-      const ownerUserId = Array.isArray(projects) ? projects[0]?.user_id : projects?.user_id
-      if (anim?.project_id && ownerUserId) {
-        const videoUrl = result.videoUrl
-        const animId = anim.id
-        const projectId = anim.project_id
-        const ownerId = ownerUserId as string
-        after(async () => {
-          try {
-            const buffer = videoUrl.startsWith('https://generativelanguage.googleapis.com/') || videoUrl.startsWith('data:')
-              ? await (await import('@/lib/google-omni-video')).fetchGoogleOmniVideoBytes(videoUrl)
-              : new Uint8Array(await (await fetch(videoUrl)).arrayBuffer())
-            const adminClient = getSupabaseAdmin()
-            const permanentUrl = await uploadVideo(adminClient, ownerId, projectId, animId, buffer)
-            if (permanentUrl) {
-              await adminClient
-                .from('project_animations')
-                .update({ video_url: permanentUrl })
-                .eq('id', animId)
-              console.log(`Video ${animId} persisted to Storage`)
-            }
-          } catch (err) {
-            console.error('Video persist error:', err)
-          }
-        })
-      }
-    } else if (result.status === 'failed') {
-      const admin = getSupabaseAdmin()
-      await admin
-        .from('project_animations')
-        .update({ status: 'failed' })
-        .eq('piapi_task_id', taskId)
-    }
+    await recordLegacyAnimationResult({ admin: getSupabaseAdmin(), taskId, result, defer: (_kind, task) => after(task) })
 
     return NextResponse.json(result)
   } catch (err) {
