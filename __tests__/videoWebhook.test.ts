@@ -26,6 +26,20 @@ describe('callback URL', () => {
     expect(url.searchParams.get('prefix')).toBe('sync3-')
   })
 
+  it('a preview deployment calls back to itself through access protection; production never sends the bypass', async () => {
+    stubEnv({ VIDEO_WEBHOOK_SECRET: 's', VIDEO_WEBHOOK_PROVIDERS: 'evolink', VERCEL_ENV: 'preview', VERCEL_URL: 'app-abc.vercel.app', VERCEL_AUTOMATION_BYPASS_SECRET: 'bp' })
+    const { videoWebhookUrl } = await import('@/lib/video-webhook')
+    const url = new URL(videoWebhookUrl('evolink', '')!)
+    expect(url.origin).toBe('https://app-abc.vercel.app')
+    expect(url.searchParams.get('x-vercel-protection-bypass')).toBe('bp')
+    stubEnv({ ...ON, VERCEL_ENV: 'production', VERCEL_URL: 'app-abc.vercel.app', VERCEL_AUTOMATION_BYPASS_SECRET: 'bp' })
+    const prod = new URL(videoWebhookUrl('evolink', '')!)
+    expect(prod.origin).toBe('https://www.makaron.app')
+    expect(prod.searchParams.has('x-vercel-protection-bypass')).toBe(false)
+    stubEnv({ VIDEO_WEBHOOK_ORIGIN: '' })
+    expect(videoWebhookUrl('evolink', '')).toBeUndefined()
+  })
+
   it('accepts only its own signature for that task prefix', async () => {
     stubEnv(ON)
     const { videoWebhookUrl, verifyVideoWebhook } = await import('@/lib/video-webhook')

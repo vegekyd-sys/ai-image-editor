@@ -7,7 +7,8 @@ import { createHmac, timingSafeEqual } from 'crypto'
  *
  * Off unless all three are set:
  * - VIDEO_WEBHOOK_SECRET   signs the callback URL
- * - VIDEO_WEBHOOK_ORIGIN   public https origin the provider can reach
+ * - VIDEO_WEBHOOK_ORIGIN   public https origin the provider can reach; a
+ *   Vercel preview deployment without it calls back to itself
  * - VIDEO_WEBHOOK_PROVIDERS comma list of providers to attach, e.g. "evolink,fal"
  */
 
@@ -23,15 +24,19 @@ function sign(secret: string, taskPrefix: string): string {
  */
 export function videoWebhookUrl(provider: VideoWebhookProvider, taskPrefix: string): string | undefined {
   const secret = process.env.VIDEO_WEBHOOK_SECRET?.trim()
-  const origin = process.env.VIDEO_WEBHOOK_ORIGIN?.trim()
+  const preview = process.env.VERCEL_ENV === 'preview'
+  const origin = process.env.VIDEO_WEBHOOK_ORIGIN?.trim() || (preview && process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined)
   const enabled = (process.env.VIDEO_WEBHOOK_PROVIDERS ?? '').split(',').map(p => p.trim()).includes(provider)
   if (!secret || !origin || !enabled) return undefined
   let base: URL
   try { base = new URL('/api/video-webhook', origin) } catch { return undefined }
-  // Local and preview origins cannot receive provider callbacks.
+  // Local origins cannot receive provider callbacks.
   if (base.protocol !== 'https:' || /^(localhost|127\.|\[::1\])/.test(base.hostname)) return undefined
   base.searchParams.set('prefix', taskPrefix)
   base.searchParams.set('sig', sign(secret, taskPrefix))
+  // Preview deployments sit behind Vercel's access protection.
+  const bypass = preview ? process.env.VERCEL_AUTOMATION_BYPASS_SECRET?.trim() : undefined
+  if (bypass) base.searchParams.set('x-vercel-protection-bypass', bypass)
   return base.toString()
 }
 
