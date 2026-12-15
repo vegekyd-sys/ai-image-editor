@@ -38,6 +38,40 @@ test('prices are independent of client amounts, no unknown rate or missing durat
   assert.equal((await priceSceneEvent(sceneEvent.parse({ ...base, operation: 'search', calls: [] }))).units, 0)
 })
 
+test('verified subscription media is logged at zero, mixed videos use only API time', async () => {
+  const media = { version: 'scene-v1', models: ['gemini-3.8-flash-n', 'gemini-embedding-2'] }
+  const video = { ...media, media: 'video', duration_ms: 90_000 }
+  const image = { ...media, media: 'image' }
+  const price = async (upload: object) => priceSceneEvent(sceneEvent.parse({ ...base, operation: 'upload', upload }))
+  for (const item of [image, video]) {
+    const result = await price({ ...item, via: 'subscription' })
+    assert.equal(result.units, 0)
+    assert.deepEqual(result.details, { ...item, via: 'subscription', rate: 0 })
+    assert.equal(result.models, media.models.join(', '))
+    assert.equal((await price({ ...item, via: 'api' })).units, (item === image ? 2 : 30) * 60_000)
+  }
+  const mixed = await price({ ...video, via: 'mixed', api_duration_ms: 15_000 })
+  assert.equal(mixed.units, 5 * 60_000)
+  assert.deepEqual(mixed.details, { ...video, via: 'mixed', api_duration_ms: 15_000, rate: 20 })
+  for (const invalid of [
+    { ...image, via: 'mixed', api_duration_ms: 1 }, { ...video, via: 'mixed' },
+    { ...video, via: 'mixed', api_duration_ms: 90_000 }, { ...video, via: 'mixed', api_duration_ms: 0 },
+    { ...video, via: 'subscription', api_duration_ms: 1 }, { ...video, api_duration_ms: 1 },
+    { ...video, via: 'unknown' }, { ...video, via: 'subscription', duration_ms: undefined },
+  ]) await assert.rejects(price(invalid))
+})
+
+test('subscription query steps cost zero without waiving paid search or Agent calls', async () => {
+  const plan = { step: 'plan', model: 'gemini-3.8-flash-n', via: 'subscription', usd: 0 }
+  const price = async (operation: string, calls: object[]) =>
+    priceSceneEvent(sceneEvent.parse({ ...base, operation, calls }), lookup)
+  assert.equal((await price('search', [plan])).units, 0)
+  assert.equal((await price('search', [plan, ranking])).units, 60_000)
+  assert.equal((await price('agent', [plan, agent])).units, (await price('agent', [agent])).units)
+  await assert.rejects(price('search', [{ ...plan, usd: 0.01 }]))
+  await assert.rejects(price('agent', [{ ...agent, via: 'subscription' }]))
+})
+
 test('internal route rejects untrusted callers and raw keys before any database access', async () => {
   const before = process.env.SCENE_BILLING_SECRET
   const secret = randomUUID()

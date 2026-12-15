@@ -25,6 +25,9 @@ export const sceneEvent = z.strictObject({
   operation: z.enum(['upload', 'search', 'agent']),
   upload: z.strictObject({
     media: z.enum(['image', 'video']),
+    // Only the authenticated Scene service can attest the route. Legacy events are paid.
+    via: z.enum(['api', 'subscription', 'mixed']).optional(),
+    api_duration_ms: z.int().positive().max(604_800_000).optional(),
     duration_ms: z.int().positive().max(604_800_000).optional(),
     models: z.array(modelId).min(1).max(12),
     version: z.literal(sceneRates.version),
@@ -39,9 +42,15 @@ export async function priceSceneEvent(event: SceneEvent, lookup = getTokenRate) 
     if (!u || event.calls || (u.media === 'video' && !u.duration_ms)) {
       throw new PricingUnavailableError('Incomplete upload measurement')
     }
-    const rate = u.media === 'image' ? sceneRates.image : sceneRates.video_per_minute
+    if (u.via === 'mixed'
+      ? u.media !== 'video' || !u.api_duration_ms || u.api_duration_ms >= u.duration_ms!
+      : u.api_duration_ms != null) {
+      throw new PricingUnavailableError('Invalid upload route measurement')
+    }
+    const rate = u.via === 'subscription' ? 0
+      : u.media === 'image' ? sceneRates.image : sceneRates.video_per_minute
     return {
-      units: u.media === 'image' ? rate * 60_000 : rate * u.duration_ms!,
+      units: rate * (u.media === 'image' ? 60_000 : u.api_duration_ms ?? u.duration_ms!),
       models: [...new Set(u.models)].join(', '),
       details: { ...u, rate },
     }

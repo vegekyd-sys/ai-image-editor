@@ -35,7 +35,7 @@ alter role service_role bypassrls;
 \ir ../migrations/20261214163500_scene_billing.sql
 
 begin;
-insert into auth.users values ('11111111-1111-4111-8111-111111111111');
+insert into auth.users values ('11111111-1111-4111-8111-111111111111'), ('22222222-2222-4222-8222-222222222222');
 insert into credit_balances(user_id,balance,trial_balance,trial_expires_at)
 values ('11111111-1111-4111-8111-111111111111', 8, 3, now()+interval '1 day');
 set local role service_role;
@@ -52,6 +52,17 @@ begin
   assert res->>'charged' = '1' and res->>'balance' = '7';
   res := settle_scene_usage(u,r,'upload','prj_1',20000,'example',item);
   assert res->>'replayed' = 'true';
+  -- The zero-credit receipt is replayable, without moving trial or fractional balances.
+  r := gen_random_uuid();
+  res := settle_scene_usage(u,r,'upload','prj_1',0,'gemini',item || '{"via":"subscription","duration_ms":90000}'::jsonb);
+  assert res->>'charged' = '0' and res->>'balance' = '7' and res->>'replayed' = 'false';
+  res := settle_scene_usage(u,r,'upload','prj_1',0,'gemini',item || '{"via":"subscription","duration_ms":90000}'::jsonb);
+  assert res->>'replayed' = 'true' and res->>'charged' = '0';
+  assert (select count(*)=1 and max(credits_charged)=0 and max(duration_ms)=90000 from usage_logs where run_id=r);
+  assert (select details->>'prepaid_units'='0' and details->>'via'='subscription'
+    from scene_credit_receipts where run_id=r);
+  assert (select prepaid_units=40000 from scene_video_rounding where user_id=u);
+  assert (select trial_balance=2 and lifetime_used=1 from credit_balances where user_id=u);
   for i in 1..2 loop
     res := settle_scene_usage(u,gen_random_uuid(),'upload','prj_2',20000,'example',item);
     assert res->>'charged' = '0';
@@ -69,11 +80,30 @@ begin
     if sqlerrm not like 'insufficient_credits%' then raise; end if;
   end;
   assert (select prepaid_units = 0 from scene_video_rounding where user_id=u);
-  assert (select count(*) = 4 from scene_credit_receipts where user_id=u);
-  assert (select count(*) = 4 and sum(credits_charged) = 4 from usage_logs where user_id=u);
+  assert (select count(*) = 5 from scene_credit_receipts where user_id=u);
+  assert (select count(*) = 5 and sum(credits_charged) = 4 from usage_logs where user_id=u);
   update credit_balances set trial_balance=3, trial_expires_at=now()-interval '5 minutes' where user_id=u;
   res := settle_scene_usage(u,gen_random_uuid(),'search',null,60000,'planner','{}');
   assert res->>'balance' = '0';
   assert (select trial_balance=0 and lifetime_used=5 from credit_balances where user_id=u);
+  res := settle_scene_usage(u,gen_random_uuid(),'upload',null,0,'gemini','{"media":"image","via":"subscription"}');
+  assert res->>'charged' = '0' and res->>'balance' = '0';
+  assert (select trial_balance=0 and lifetime_used=5 from credit_balances where user_id=u);
+  u := '22222222-2222-4222-8222-222222222222';
+  r := gen_random_uuid();
+  for i in 1..2 loop
+    res := settle_scene_usage(u,r,'upload',null,0,'gemini','{"media":"video","via":"subscription"}');
+    assert res->>'charged' = '0' and res->>'balance' = '0' and (res->>'replayed')::boolean = (i=2);
+  end loop;
+  assert (select count(*)=1 from usage_logs where user_id=u and credits_charged=0);
+  assert not exists(select 1 from credit_balances where user_id=u);
+  assert not exists(select 1 from scene_video_rounding where user_id=u);
+  begin
+    perform settle_scene_usage(u,gen_random_uuid(),'search',null,60000,'planner','{}');
+    raise exception 'missing wallet accepted paid API usage';
+  exception when raise_exception then
+    if sqlerrm not like 'insufficient_credits%' then raise; end if;
+  end;
+  assert (select count(*)=1 from scene_credit_receipts where user_id=u);
 end $$;
 rollback;
