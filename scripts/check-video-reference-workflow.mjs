@@ -60,13 +60,19 @@ for (const sourceRoot of sourceRoots) {
   }
 }
 
-// H3 Max is the sole approved exception: the provider currently exposes T2V
+// H3 Max and Kling 4.5 use explicit frame routes. For H3 Max, the provider currently exposes T2V
 // and single-start-frame I2V, but no reference-to-video route. Keep the
 // exception explicit in both the capability registry and its isolated adapter.
 const capabilitySource = await readFile(
   path.join(repositoryRoot, 'src', 'lib', 'video-model-capabilities.ts'),
   'utf8',
 )
+const kling45Block = capabilitySource.match(/'kling-4\.5':\s*\{[\s\S]*?\n  \},/)?.[0] ?? ''
+if (!["defaultImageWorkflow: 'image-to-video'", 'supportsExplicitImageToVideo: true',
+  'maxImageReferences: 2', 'supportsVideoReference: false'].every(field => kling45Block.includes(field))) {
+  violations.push({ file: 'src/lib/video-model-capabilities.ts', line: 1,
+    reason: 'Kling 4.5 requires an explicit boundary-frame contract', match: 'kling-4.5' })
+}
 const h3MaxBlock = capabilitySource.match(/'minimax-h3-max':\s*\{[\s\S]*?\n\s*\},\n\s*piapi:/)?.[0] ?? ''
 if (
   !h3MaxBlock.includes("defaultImageWorkflow: 'image-to-video'")
@@ -108,4 +114,4 @@ if (violations.length > 0) {
   process.exit(1)
 }
 
-console.log('Video image workflow contract passed: reference-to-video remains the default and the H3 Max I2V exception is explicit.')
+console.log('Video image workflow contract passed: reference-to-video remains the default with explicit H3 Max and Kling 4.5 frame routes.')

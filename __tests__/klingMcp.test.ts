@@ -24,6 +24,13 @@ describe('Kling MCP public contract', () => {
       expect(accepted.isError).not.toBe(true);
       expect(submit).toHaveBeenCalledTimes(1);
       expect(submit).toHaveBeenCalledWith(expect.objectContaining({videoModel:'kling-4',duration:30,videoResolution:'1080p'}),'makaron_create_video');
+      const args = {script:'Promote', images:[], videoModel:'kling-4.5', draftTaskId:'k45-preview-test', videoResolution:'1080p'};
+      const promoted = await client.callTool({name:'makaron_create_video',arguments:args});
+      expect(promoted.isError).not.toBe(true);
+      expect(submit).toHaveBeenLastCalledWith(expect.objectContaining(args),'makaron_create_video');
+      const ending = {script:'Wave', images:['https://cdn.makaron.app/end.png'], videoModel:'kling-4.5', endFrameOnly:true};
+      await client.callTool({name:'makaron_create_video',arguments:ending});
+      expect(submit).toHaveBeenLastCalledWith(expect.objectContaining(ending),'makaron_create_video');
     } finally { await client.close(); await server.close(); }
   });
 });

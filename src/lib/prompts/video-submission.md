@@ -38,6 +38,10 @@ Hard constraints:
 - If the generated video is an intermediate artifact, pass `completion_actions` so CUI/CLI can show the next step after rendering finishes. These actions are user-confirmed by default; do not rely on the user remembering what to do next. For local video repair, include exact replaceStart/replaceEnd/replacementDuration and say to trim/fit the patch to that duration before merging so the final video keeps the original duration.
 - The script must have been shown to the user and confirmed before this tool is called, unless the user's current request explicitly asks for direct submission without confirmation or the system prompt supplies the trusted Skill template launch exception.
 
+## Kling 4.5 Preview
+
+Only when explicitly selected, use `kling-4.5` Preview for 3–45 whole seconds. Use no markers for text, one for a start frame (or end_frame_only for last), two for ordered start/end. Frame aspect follows input. Default 480p is a draft. Promote only on a separate paid request with draft_task_id (owned Makaron task), original duration, 1080p and no media. Respect the returned expiry even when shorter than 14 days. Never regenerate or switch providers to recover a draft.
+
 ## Seedance 2.5 Eco and video enhancement
 
 `seedance-2.5-eco` is Makaron’s economy delivery route: Seedance 2.5 generates at 480p, then ByteDance Fast enhances the same video. Choose once; `video_resolution` is final delivery: 720p, 1080p (default), 2K or 4K. Poll one root task through generation, enhancement and permanent storage. Preserve the base video on enhancement failure and disclose actual 480p delivery; do not call it native HD. Use `upscale_video` for an existing source without generating a new clip. 6K/8K are listed by the supplier but unavailable until pricing and outputs are verified.

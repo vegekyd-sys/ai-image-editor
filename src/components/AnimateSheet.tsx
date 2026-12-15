@@ -44,20 +44,28 @@ export default function AnimateSheet({
   const videoModels = getVideoModels();
   const videoCapability = getVideoModelCapability(videoModel);
   const isHappyWan = videoModel === 'happywan';
+  const kling45 = videoModel === 'kling-4.5';
+  const usesReservation = kling45 || isHappyWan;
+  const [draftId, setDraftId] = useState('');
+  const [endOnly, setEndOnly] = useState(false);
+  const drafts = kling45 ? snapshots.filter(s => s.videoMeta?.taskId?.startsWith('k45-') &&
+    s.videoMeta.resolution === '480p' && s.videoMeta.status === 'completed' && s.videoMeta.duration) : [];
+  const draft = drafts.find(s => s.id === draftId)?.videoMeta;
+  const expired = Boolean(draft?.draftExpiresAt && draft.draftExpiresAt <= Date.now());
   const [happyWanOperation, setHappyWanOperation] = useState<VideoGenerationOperation>('generate');
   const [happyWanSourceId, setHappyWanSourceId] = useState('');
   const [happyWanAudio, setHappyWanAudio] = useState(true);
   const [happyWanAspect, setHappyWanAspect] = useState<VideoAspectRatioInput>('auto');
-  const happyWanRequest = useRef<{ body: string; id: string } | null>(null);
-  const submittingHappyWan = useRef(false);
+  const videoRequest = useRef<{ body: string; id: string } | null>(null);
+  const submittingVideo = useRef(false);
   const happyWanSources = isHappyWan ? snapshots.filter(s => s.type === 'video' && s.videoMeta?.videoUrl && s.videoMeta.duration) : [];
   const happyWanSource = happyWanSources.find(s => s.id === happyWanSourceId);
   const happyWanEdit = isHappyWan && happyWanOperation === 'edit';
   const happyWanExtend = isHappyWan && happyWanOperation === 'extend';
-  const quoteDuration = isHappyWan ? (happyWanEdit ? happyWanSource?.videoMeta?.duration : duration ?? 5) : duration;
+  const quoteDuration = kling45 ? draft?.duration ?? duration ?? 5 : isHappyWan ? (happyWanEdit ? happyWanSource?.videoMeta?.duration : duration ?? 5) : duration;
 
   const resolutionOptions = videoCapability.supportedResolutions ?? [];
-  const durationOptions = isHappyWan ? Array.from({ length: 44 }, (_, i) => i + 2) : videoCapability.supportedDurations
+  const durationOptions = kling45 ? Array.from({ length: 43 }, (_, i) => i + 3) : isHappyWan ? Array.from({ length: 44 }, (_, i) => i + 2) : videoCapability.supportedDurations
     ?? [3, 4, 5, 7, 10, 15, 20, 30]
       .filter(seconds => seconds >= videoCapability.minOutputDuration && seconds <= videoCapability.maxOutputDuration);
   const resolvedResolution = videoResolution === 'auto'
@@ -79,15 +87,15 @@ export default function AnimateSheet({
   const [inlineImagePreviewLoadedUrl, setInlineImagePreviewLoadedUrl] = useState<string | null>(null);
   const inlineImagePreviewRef = useRef<HTMLSpanElement>(null);
 
-  const allSnapshots = snapshots.filter(s => s.imageUrl?.startsWith('http'));
+  const allSnapshots = snapshots.filter(s => (!kling45 || s.type !== 'video') && s.imageUrl?.startsWith('http'));
   const activeSnapshots = allSnapshots.filter((_, i) => !excludedIndices.has(i));
-  const activeUrls = happyWanExtend ? [] : activeSnapshots.filter(s => !isHappyWan || s.type !== 'video').map(s => s.imageUrl!);
+  const activeUrls = happyWanExtend || draft ? [] : activeSnapshots.filter(s => !usesReservation || s.type !== 'video').map(s => s.imageUrl!);
   const imageCount = activeUrls.length;
   const isMagi2 = videoModel === 'magi-2';
-  const tooManyImages = (isMagi2 || isHappyWan) && imageCount > (videoCapability.maxImageReferences ?? 10);
-  const validImageCount = !tooManyImages && (isMagi2 || isHappyWan || imageCount > 0);
+  const tooManyImages = (isMagi2 || usesReservation) && imageCount > (videoCapability.maxImageReferences ?? 10);
+  const validImageCount = !tooManyImages && (isMagi2 || usesReservation || imageCount > 0);
   const [quote, setQuote] = useState<{ key: string; credits: number } | null>(null);
-  const quoteKey = JSON.stringify({ model: videoModel, resolution: videoResolution, durationSec: quoteDuration, imageCount, ...(isHappyWan ? { operation: happyWanOperation, referenceVideoDurationSec: happyWanSource?.videoMeta?.duration ?? undefined } : {}), ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
+  const quoteKey = JSON.stringify({ model: videoModel, resolution: draft ? '1080p' : videoResolution, durationSec: quoteDuration, imageCount, ...(isHappyWan ? { operation: happyWanOperation, referenceVideoDurationSec: happyWanSource?.videoMeta?.duration ?? undefined } : {}), ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
   useEffect(() => {
     if (isDetail || quoteDuration == null) return;
     const controller = new AbortController();
@@ -157,7 +165,7 @@ export default function AnimateSheet({
   }, [activeUrls, isHappyWan, isMagi2, validImageCount, onStateChange, onGeneratePrompt]);
 
   const handleGenerate = useCallback(async () => {
-    if (!prompt.trim() || !validImageCount || (isHappyWan && (submittingHappyWan.current || quote?.key !== quoteKey))) return;
+    if (expired || (draftId && kling45 && !draft) || (!draft && !prompt.trim()) || !validImageCount || (usesReservation && (submittingVideo.current || quote?.key !== quoteKey))) return;
     const urls = isHappyWan || isMagi2 || activeUrls.length <= 7
       ? activeUrls
       : [0, 1, 2, Math.floor(activeUrls.length / 2), activeUrls.length - 3, activeUrls.length - 2, activeUrls.length - 1]
@@ -165,37 +173,40 @@ export default function AnimateSheet({
     onStateChange({ imageUrls: urls, status: 'submitting', error: null });
     try {
       const body = {
-        projectId, imageUrls: urls, prompt: prompt.trim(), duration: isHappyWan ? quoteDuration : duration, videoModel, videoResolution,
+        projectId, imageUrls: urls, prompt: draft ? t('animate.k45.promote') : prompt.trim(),
+        duration: usesReservation ? quoteDuration : duration, videoModel, videoResolution: draft ? '1080p' : videoResolution,
+        ...(kling45 ? { draftTaskId: draft?.taskId, endFrameOnly: imageCount === 1 && endOnly,
+          aspectRatio: imageCount || draft ? undefined : happyWanAspect } : {}),
         ...(isHappyWan ? { videoOperation: happyWanOperation, videoUrl: happyWanSource?.videoMeta?.videoUrl,
           aspectRatio: happyWanOperation === 'generate' ? happyWanAspect : 'auto', generateAudio: happyWanAudio } : {}),
       };
-      if (isHappyWan) {
-        submittingHappyWan.current = true;
+      if (usesReservation) {
+        submittingVideo.current = true;
         const fingerprint = JSON.stringify(body);
-        if (happyWanRequest.current?.body !== fingerprint) happyWanRequest.current = { body: fingerprint, id: crypto.randomUUID() };
+        if (videoRequest.current?.body !== fingerprint) videoRequest.current = { body: fingerprint, id: crypto.randomUUID() };
       }
       const res = await fetch('/api/video-snapshot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, ...(isHappyWan ? { billingRequestId: happyWanRequest.current?.id, maxCredits: quote?.credits } : {}) }),
+        body: JSON.stringify({ ...body, ...(usesReservation ? { billingRequestId: videoRequest.current?.id, maxCredits: quote?.credits } : {}) }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to create task');
-      happyWanRequest.current = null;
+      videoRequest.current = null;
       onStateChange({ taskId: json.taskId, snapshotId: json.snapshotId, status: 'polling', pollSeconds: 0 });
     } catch (err) {
       const raw = String(err);
-      const friendly = raw.includes('523') || raw.includes('unreachable') ? t('animate.errUnavailable')
+      const friendly = raw.includes('Draft unavailable') ? t('animate.k45.expired') : raw.includes('523') || raw.includes('unreachable') ? t('animate.errUnavailable')
         : raw.includes('500') || raw.includes('502') || raw.includes('503') ? t('animate.errFailed')
         : raw.replace(/Error:\s*/g, '').replace(/<[^>]+>/g, '').slice(0, 100);
       onStateChange({ error: friendly, status: 'error' });
     } finally {
-      submittingHappyWan.current = false;
+      submittingVideo.current = false;
     }
   }, [prompt, projectId, activeUrls, duration, videoModel, videoResolution, isMagi2, isHappyWan, quote, quoteKey,
-    happyWanOperation, happyWanSource, happyWanAspect, happyWanAudio, quoteDuration, validImageCount, onStateChange, t]);
+    happyWanOperation, happyWanSource, happyWanAspect, happyWanAudio, draft, draftId, expired, endOnly, imageCount, kling45, usesReservation, quoteDuration, validImageCount, onStateChange, t]);
 
-  const canGenerate = prompt.trim().length > 0 && status === 'ready' && validImageCount
+  const canGenerate = (!kling45 || !draftId || Boolean(draft)) && !expired && (draft ? status !== 'submitting' && status !== 'polling' : prompt.trim().length > 0 && status === 'ready') && validImageCount && (!kling45 || quote?.key === quoteKey)
     && (!isHappyWan || (quote?.key === quoteKey && (happyWanOperation === 'generate' || Boolean(happyWanSource))));
   const canGenerateScript = validImageCount && imageCount > 0 && (status === 'idle' || status === 'error' || status === 'ready');
 
@@ -281,6 +292,7 @@ export default function AnimateSheet({
     if (status === 'generating_prompt') {
       return { label: t('animate.aiWriting'), disabled: true, onClick: () => {} };
     }
+    if (draft) return { label: t('animate.k45.promote'), disabled: !canGenerate, onClick: handleGenerate };
     if (!prompt.trim()) {
       return { label: t('animate.autoScript'), disabled: !canGenerateScript, onClick: handleGenerateScript };
     }
@@ -580,7 +592,7 @@ export default function AnimateSheet({
                   }}>
                     {t('animate.aiWritingShort')}
                   </span>
-                ) : status !== 'submitting' && prompt.trim() ? (
+                ) : !draft && status !== 'submitting' && prompt.trim() ? (
                   <button
                     onClick={handleGenerateScript}
                     disabled={!canGenerateScript}
@@ -609,7 +621,7 @@ export default function AnimateSheet({
                   value={userHint}
                   onChange={e => onStateChange({ userHint: e.target.value })}
                   placeholder={t('animate.hintPlaceholder')}
-                  disabled={status === 'generating_prompt' || status === 'submitting'}
+                  disabled={Boolean(draft) || status === 'generating_prompt' || status === 'submitting'}
                   style={{
                     width: '100%',
                     background: 'rgba(255,255,255,0.04)',
@@ -636,12 +648,12 @@ export default function AnimateSheet({
                 </div>
                 <textarea
                   ref={textareaRef}
-                  value={prompt}
+                  value={draft?.prompt ?? prompt}
                   onChange={e => {
                     onStateChange({ prompt: e.target.value });
                     if (status !== 'ready') onStateChange({ status: 'ready' });
                   }}
-                  disabled={status === 'generating_prompt'}
+                  disabled={Boolean(draft) || status === 'generating_prompt'}
                   placeholder={status === 'generating_prompt' ? t('animate.aiAnalyzing') : t('animate.storyPlaceholder')}
                   style={{
                     width: '100%', minHeight: 80,
@@ -680,7 +692,7 @@ export default function AnimateSheet({
                   }}>{t('animate.model')}</div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {videoModels.map(m => (
-                      <button key={m.id} onClick={() => onStateChange({ videoModel: m.id, videoResolution: 'auto', ...(m.id === 'happywan' ? { duration: 5 } : {}) })}
+                      <button key={m.id} onClick={() => onStateChange({ videoModel: m.id, videoResolution: 'auto', ...(m.id === 'happywan' || m.id === 'kling-4.5' ? { duration: 5 } : {}) })}
                         style={{
                           flex: '1 1 120px', padding: '8px 12px', borderRadius: 10,
                           border: `1px solid ${videoModel === m.id ? 'rgba(232,121,249,0.5)' : 'rgba(255,255,255,0.08)'}`,
@@ -696,11 +708,11 @@ export default function AnimateSheet({
               )}
 
               {status !== 'submitting' && tooManyImages && (
-                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t(isHappyWan ? 'animate.happywan.referenceLimit' : 'animate.magi2.referenceLimit')}</p>
+                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t(kling45 ? 'animate.k45.limit' : isHappyWan ? 'animate.happywan.referenceLimit' : 'animate.magi2.referenceLimit')}</p>
               )}
 
               {/* Resolution selector */}
-              {status !== 'submitting' && resolutionOptions.length > 0 && (
+              {!draft && status !== 'submitting' && resolutionOptions.length > 0 && (
                 <div style={{ marginBottom: 10 }}>
                   <div style={{
                     fontSize: '0.7rem', color: 'rgba(255,255,255,0.35)',
@@ -731,6 +743,26 @@ export default function AnimateSheet({
                 </div>
               )}
 
+              {kling45 && status !== 'submitting' && (
+                <div className="mb-3 grid gap-2 text-xs text-white/70">
+                  <p>{t('model.kling45.desc')}</p>
+                  {drafts.length > 0 && <label>{t('animate.k45.promote')}
+                    <select className="ml-2 bg-transparent" value={draftId} onChange={e => setDraftId(e.target.value)}>
+                      <option value="">{t('animate.k45.new')}</option>
+                      {drafts.map(s => <option key={s.id} value={s.id}>#{snapshots.indexOf(s)+1} · {t('animate.seconds', s.videoMeta!.duration!)}</option>)}
+                    </select>
+                  </label>}
+                  {draft?.draftExpiresAt && <p role="status">{expired ? t('animate.k45.expired') :
+                    t('animate.k45.until', new Date(draft.draftExpiresAt).toLocaleString())}</p>}
+                  {imageCount === 1 && <label><input type="checkbox" checked={endOnly} onChange={e => setEndOnly(e.target.checked)} /> {t('animate.k45.end')}</label>}
+                  {!draft && !imageCount && <label>{t('animate.happywan.aspect')}
+                    <select className="ml-2 bg-transparent" value={happyWanAspect ?? 'auto'} onChange={e => setHappyWanAspect(e.target.value as VideoAspectRatioInput)}>
+                      <option value="auto">{t('model.resolution.auto')}</option>
+                      {videoCapability.supportedAspectRatios?.map(r => <option key={r}>{r}</option>)}
+                    </select>
+                  </label>}
+                </div>
+              )}
               {isHappyWan && status !== 'submitting' && (
                 <div className="mb-3 flex flex-wrap items-end gap-3 text-sm text-white/80">
                   <label className="grid gap-1">
@@ -780,10 +812,10 @@ export default function AnimateSheet({
                       fontSize: '0.7rem', color: 'rgba(255,255,255,0.35)',
                       fontWeight: 600, marginBottom: 5, letterSpacing: '0.03em',
                     }}>{t('animate.duration')}</div>
-                    {happyWanEdit ? (
+                    {happyWanEdit || draft ? (
                       <div className="text-sm text-white/60">{quoteDuration ? t('animate.seconds', seconds(quoteDuration)) : t('animate.happywan.sourceDuration')}</div>
                     ) : <select
-                      value={isHappyWan ? duration ?? 5 : duration ?? 'smart'}
+                      value={usesReservation ? duration ?? 5 : duration ?? 'smart'}
                       onChange={e => {
                         const v = e.target.value;
                         onStateChange({ duration: v === 'smart' ? null : Number(v) });
@@ -799,7 +831,7 @@ export default function AnimateSheet({
                       {durationOptions.map(s => (
                         <option key={s} value={s}>{t('animate.seconds', s)}</option>
                       ))}
-                      {!isHappyWan && <option value="smart">{t('animate.smart')}</option>}
+                      {!usesReservation && <option value="smart">{t('animate.smart')}</option>}
                     </select>}
                   </div>
                   <div style={{ flex: 1 }}>

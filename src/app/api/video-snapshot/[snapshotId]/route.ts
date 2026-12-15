@@ -264,6 +264,9 @@ export async function GET(
       result = { taskId: videoMeta.taskId, ...await advanceVideoRetake(videoMeta.taskId, ownerUserId) }
       if (result.status === 'completed' && result.videoUrl) repairVideoPosterAfterResponse({ admin, ownerUserId, projectId: snap.project_id, snapshotId, videoUrl: result.videoUrl, currentImageUrl: snap.image_url })
       return NextResponse.json({ ...result, snapshotId, imageUrl: snap.image_url || undefined })
+    } else if (videoMeta.taskId.startsWith('k45-')) {
+      const { pollKling45 } = await import('@/lib/fal-kling45')
+      result = { taskId: videoMeta.taskId, ...await pollKling45(videoMeta.taskId, ownerUserId) }
     } else if (videoMeta.taskId.startsWith('video-pipeline-')) {
       const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline')
       result = { taskId: videoMeta.taskId, ...await advanceVideoPipeline(videoMeta.taskId, ownerUserId) }
@@ -333,7 +336,7 @@ export async function GET(
       await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, videoMeta.taskId, result.status)
     }
     if (result.status === 'completed' && result.videoUrl) {
-      const updatedMeta: VideoMeta = { ...videoMeta, status: 'completed', videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? videoMeta.resolution } : {}) }
+      const updatedMeta: VideoMeta = { ...videoMeta, status: 'completed', videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.draftExpiresAt ? { draftExpiresAt: result.draftExpiresAt } : {}), ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? videoMeta.resolution } : {}) }
 
       // Keep the MAGI-2 snapshot eligible for background polling while its
       // provider URL is copied to permanent project storage.

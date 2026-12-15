@@ -37,7 +37,7 @@ function apiKey(): string {
   return value
 }
 
-function headers(): Record<string, string> {
+export function falQueueHeaders(): Record<string, string> {
   return {
     Authorization: `Key ${apiKey()}`,
     'Content-Type': 'application/json',
@@ -117,7 +117,7 @@ export async function createFalH3MaxVideoTask(input: FalH3MaxTaskInput): Promise
       : '16:9'
   }
 
-  const auth = headers()
+  const auth = falQueueHeaders()
   await input.onBeforeSubmit?.()
   const response = await fetch(`https://queue.fal.run/${endpoint}`, {
     method: 'POST',
@@ -136,11 +136,16 @@ export async function createFalH3MaxVideoTask(input: FalH3MaxTaskInput): Promise
 
 export async function getFalH3MaxVideoTask(taskId: string): Promise<FalH3MaxTaskResult> {
   const { requestId, queueBase } = taskRequest(taskId)
+  return pollFalQueue(taskId, queueBase, requestId)
+}
+
+export async function pollFalQueue(taskId: string, queueBase: string, requestId: string,
+  label = 'MiniMax H3 Max', onResult?: (body: Record<string, unknown>) => Promise<void>): Promise<FalH3MaxTaskResult> {
   const authHeaders = { Authorization: `Key ${apiKey()}` }
   const statusResponse = await fetch(`${queueBase}/requests/${encodeURIComponent(requestId)}/status`, {
     headers: authHeaders,
   })
-  const statusBody = await readJson(statusResponse, 'MiniMax H3 Max status')
+  const statusBody = await readJson(statusResponse, `${label} status`)
   const providerStatus = typeof statusBody.status === 'string' ? statusBody.status : ''
 
   if (providerStatus === 'IN_QUEUE') return { taskId, status: 'pending' }
@@ -149,7 +154,7 @@ export async function getFalH3MaxVideoTask(taskId: string): Promise<FalH3MaxTask
     return {
       taskId,
       status: 'failed',
-      error: errorMessage(statusBody, 'MiniMax H3 Max generation failed.'),
+      error: errorMessage(statusBody, `${label} generation failed.`),
     }
   }
   if (providerStatus !== 'COMPLETED') return { taskId, status: 'processing' }
@@ -163,7 +168,7 @@ export async function getFalH3MaxVideoTask(taskId: string): Promise<FalH3MaxTask
     const failure = await resultResponse.clone().json().catch(() => ({}))
     if (Array.isArray(failure.detail) && failure.detail.some((item: { type?: string; loc?: string[] }) =>
       item?.type === 'downstream_service_unavailable' && item.loc?.[0] === 'body')) {
-      return { taskId, status: 'failed', error: 'FAL H3 generation failed: downstream service unavailable. No video was produced.' }
+      return { taskId, status: 'failed', error: `${label === 'MiniMax H3 Max' ? 'FAL H3' : label} generation failed: downstream service unavailable. No video was produced.` }
     }
   }
   // COMPLETED means the queue job ended, not that inference succeeded. Fal
@@ -171,15 +176,17 @@ export async function getFalH3MaxVideoTask(taskId: string): Promise<FalH3MaxTask
   // Auth, rate limits, missing result and 5xx remain polling errors, not refunds.
   if (resultResponse.status === 422) {
     const failure = await resultResponse.json().catch(() => ({}))
-    return { taskId, status: 'failed', error: errorMessage(failure ?? {}, 'MiniMax H3 Max generation failed: provider rejected the input (HTTP 422).') }
+    return { taskId, status: 'failed', error: errorMessage(failure ?? {}, `${label} generation failed: provider rejected the input (HTTP 422).`) }
   }
-  const resultBody = await readJson(resultResponse, 'MiniMax H3 Max result') as {
+  const resultBody = await readJson(resultResponse, `${label} result`) as {
     video?: { url?: unknown }
   }
   const videoUrl = typeof resultBody.video?.url === 'string' ? resultBody.video.url : undefined
   if (!videoUrl) {
-    return { taskId, status: 'failed', error: 'MiniMax H3 Max completed without a video URL.' }
+    if (onResult) throw new Error(`${label} result has no video URL yet. Retry the original task.`)
+    return { taskId, status: 'failed', error: `${label} completed without a video URL.` }
   }
+  await onResult?.(resultBody)
   return { taskId, status: 'completed', videoUrl }
 }
 

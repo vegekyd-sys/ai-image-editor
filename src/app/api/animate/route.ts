@@ -28,6 +28,8 @@ export async function POST(req: NextRequest) {
 
     const { projectId, imageUrls, prompt, duration, aspectRatio, videoModel, videoResolution, videoOperation, videoExtendDirection, imageWorkflow, generateAudio, audioUrls, maxCredits } = await req.json()
     const selectedVideoModel = resolveProductVideoModelId(videoModel)
+    // The reservation and server-owned draft handle require the snapshot path.
+    if (selectedVideoModel === 'kling-4.5') return NextResponse.json({ error: 'Use /api/video-snapshot for Kling 4.5.' }, { status: 400 })
     const retirementError = getVideoModelRetirementError(selectedVideoModel)
     if (retirementError) return NextResponse.json({ error: retirementError }, { status: 400 })
     const videoCapability = getVideoModelCapability(selectedVideoModel)

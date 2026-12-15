@@ -121,6 +121,10 @@ const result = await client.callTool({
 
 ### `makaron_create_video`
 
+显式选择 `videoModel="kling-4.5"` 使用 fal Kling 4.5 Preview。时长 3–45 整秒，默认 5 秒、480p 草稿。文生用空 images，图生按首尾顺序传一到两张图，仅尾帧传一张并设 `endFrameOnly=true`。图生比例跟随图片。直接出片选 1080p。
+
+用 `makaron_get_video_status` 回查草稿。续转时用原账号提交 `draftTaskId`（Makaron 任务号）、空 images、`videoResolution="1080p"`、原时长和说明性 script。以实际回执截止时间为准，最长 14 天。续转独立计费，使用新 billingRequestId；重试同一操作复用原 UUID。
+
 提交视频渲染任务。**重要：images 必须是公开可访问的 URL**（不支持 base64）。
 
 **参数：**

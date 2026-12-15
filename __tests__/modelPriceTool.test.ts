@@ -29,6 +29,11 @@ function basisCost(q: ReturnType<typeof calculateMediaQuote>) {
   return q.billingBasis!.reduce((sum, b) => sum + (b.outputQuantity * b.outputUnitUsd + b.inputVideoSeconds * b.inputVideoUnitUsd + b.inputImages * b.inputImageUnitUsd + b.inputTokens * b.inputTokenUnitUsd) * b.multiplier, 0);
 }
 describe('read-only Agent price awareness', () => {
+  it('quotes Kling 4.5 draft and final independently', async () => {
+    for (const [resolution, credits] of [['480p', 49], ['1080p', 197]] as const) {
+      expect(await estimateModelPrice(request({ model: 'kling-4.5', resolution }))).toMatchObject({ status: 'estimated', credits });
+    }
+  });
   it('discovers every active image and video model without reading pricing or duplicating a client model list', async () => {
     const result = await queryModelPrices({ requests: [] });
     if (!('catalog' in result)) throw new Error('Expected model catalog');

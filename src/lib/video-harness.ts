@@ -85,7 +85,7 @@ export function validateVideoScript(opts: {
     Array.from(prompt.matchAll(/<<<(?:image|media)_(\d+)>>>/g), m => Number(m[1]))
   )]
 
-  const explicitImagesRequired = capability.id !== 'happywan' || Boolean(opts.imageRefs?.length)
+  const explicitImagesRequired = !['happywan', 'kling-4.5'].includes(capability.id) || Boolean(opts.imageRefs?.length)
   if (refs.length === 0 && availableMediaIndices.length > 0 && !videoRefUrl && explicitImagesRequired) {
     const markers = availableMediaIndices.map(index => `<<<media_${index}>>>`).join(', ')
     return `Your script doesn't reference any media with <<<media_N>>> format, but ${availableMediaIndices.length} items are available. You MUST use ${markers} in your prompt to reference them. The video model needs these markers to know which image to use where.`

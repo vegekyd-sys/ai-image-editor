@@ -26,6 +26,7 @@ function isMissingRpcSignature(error: { code?: string; message?: string }): bool
 export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwner): Promise<CreateVideoResult> {
   if (input.motionControl) throw new Error('Hosted MCP motion-control pricing is not configured.')
   const requestId = input.billingRequestId ?? randomUUID()
+  const kling45 = normalizeVideoModelId(input.videoModel) === 'kling-4.5'
   const isHappyWan = normalizeVideoModelId(input.videoModel) === 'happywan'
   // The returned ID must be reusable even when the first call omitted it.
   // Normalize top-level key order so equivalent requests hash identically.
@@ -44,6 +45,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
       if (input.retake) return createVideo({ ...input, userId: owner.userId });
       if (previous.fingerprint !== fingerprint) throw new Error('Billing request conflict: parameters changed.')
       return { success: Boolean(previous.task_id), taskId: previous.task_id ?? undefined,
+        ...(kling45 ? { provider: 'fal-kling45', videoModel: 'kling-4.5', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
         ...(isHappyWan ? { provider: happyWanTaskProvider(previous.task_id), videoModel: 'happywan', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
         retryable: false,
         message: previous.task_id ? `Existing video. Task ID: ${previous.task_id}` : `Request ${requestId}: ${previous.status}. Do not create another provider job.` }
@@ -59,16 +61,17 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
   const reserve = async () => {
     if (reserved) return
     const billingEnabled = await isBillingEnabled()
-    if (!billingEnabled && !native4k && !isHappyWan) return
+    if (!billingEnabled && !native4k && !isHappyWan && !kling45) return
     if (!usage) throw new Error('Resolved video usage is required before paid API submission.')
     const quote = await quoteVideo(usage)
     if (native4k && native4kNeedsDisclosure(quote, input.maxCredits)) {
       disclosureQuote = quote
       throw new Error('Native 4K cost disclosure required before submission.')
     }
-    if (isHappyWan && input.maxCredits != null && quote.credits > input.maxCredits) {
-      throw new Error(`HappyWan costs ${quote.credits} credits, above the approved maximum of ${input.maxCredits}. Refresh the quote before generating.`)
+    if ((kling45 || isHappyWan) && input.maxCredits != null && quote.credits > input.maxCredits) {
+      throw new Error(`${kling45 ? "Kling 4.5" : "HappyWan"} costs ${quote.credits} credits, above the approved maximum of ${input.maxCredits}. Refresh the quote before generating.`)
     }
+    if (!billingEnabled && kling45) throw new Error('Kling requires billing.')
     if (!billingEnabled && isHappyWan) throw new Error('HappyWan requires an active billing reservation before submission.')
     if (!billingEnabled) return
     const balance = await requireCredits(owner.userId, quote.credits)
@@ -100,6 +103,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
     if (!row.created) {
       replay = {
         success: Boolean(row.task_id), taskId: row.task_id ?? undefined,
+        ...(kling45 ? { provider: 'fal-kling45', videoModel: 'kling-4.5', outputDuration: quote.durationSec, billingQuote: quote } : {}),
         ...(isHappyWan ? { provider: happyWanTaskProvider(row.task_id), videoModel: 'happywan', outputDuration: quote.durationSec, billingQuote: quote } : {}),
         retryable: false,
         message: row.task_id ? `Existing video. Task ID: ${row.task_id}` : `Request ${requestId} already exists (${row.status}); do not resubmit the provider job.`,
@@ -131,7 +135,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
       console.error('[billing] MCP submission reconciliation required', { requestId, taskId: result.taskId, error })
       // Preserve the provider receipt; a bookkeeping error must not encourage
       // the client to submit and pay for a duplicate generation.
-      return { ...result, ...(isHappyWan && reservedQuote ? { billingQuote: reservedQuote } : {}), retryable: false, message: `${result.message}\nBilling reconciliation required. Request: ${requestId}. Do not resubmit this job.` }
+      return { ...result, ...((kling45 || isHappyWan) && reservedQuote ? { billingQuote: reservedQuote } : {}), retryable: false, message: `${result.message}\nBilling reconciliation required. Request: ${requestId}. Do not resubmit this job.` }
     }
   } else if (result.success && result.provider === 'grok-subscription') {
     await recordSubscriptionUsage(owner.userId, 'grok-subscription', owner.toolName, 'grok', { apiKeyId: owner.apiKeyId ?? undefined })
@@ -140,7 +144,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
     return { ...result, retryable: false, errorCode: 'SUBMISSION_UNCERTAIN',
       message: `${result.message}\nProvider submission is unconfirmed. Credits remain reserved pending reconciliation. Billing request: ${requestId}. Do not submit another generation; retry only with this same billingRequestId to check its receipt.` }
   }
-  return { ...result, ...(isHappyWan && reservedQuote ? { billingQuote: reservedQuote } : {}), message: `${result.message}\nBilling request: ${requestId}` }
+  return { ...result, ...((kling45 || isHappyWan) && reservedQuote ? { billingQuote: reservedQuote } : {}), message: `${result.message}\nBilling request: ${requestId}` }
 }
 
 /** Only confirmed provider failure is refundable; a poll transport error isn't failure. */
