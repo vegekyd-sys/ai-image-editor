@@ -210,9 +210,48 @@ xAI 和没配账户回调的 MuleRouter、百炼只能拿到“限频”这一�
 
 - 第 4 步的限频没有写进 `video_meta`，而是用独立的 `video_task_checks(task_id, checked_at)` 表，避免触发快照的实时推送、也不和写 `video_meta` 抢。间隔取 App 轮询节奏的一半（fal H3 刚提交时 250ms，其余 2 秒），单个客户端永远不会被挡。迁移未执行前自动退回原行为。Retake、超分流水线不限频，它们每次都要推进自己的任务。
 - 回调只有一个入口 `/api/video-webhook`。回调地址里带“我们的任务前缀 + 签名”，收到后用服务商任务号拼回我们的任务 ID、按任务 ID 找到快照（新增表达式索引），再以 `force` 走同一个推进函数。
-- 开关：`VIDEO_WEBHOOK_SECRET`、`VIDEO_WEBHOOK_ORIGIN`（必须是公网 https）、`VIDEO_WEBHOOK_PROVIDERS`（如 `evolink,fal`），三者都配了才挂回调，默认全关。
+- 开关：`VIDEO_WEBHOOK_SECRET`、`VIDEO_WEBHOOK_ORIGIN`（必须是公网 https）、`VIDEO_WEBHOOK_PROVIDERS`（如 `evolink,fal`），三者都配了才挂回调，默认全关。Vercel 预览部署不配 `VIDEO_WEBHOOK_ORIGIN` 时回调到自身（`VERCEL_URL`），并带 `VERCEL_AUTOMATION_BYPASS_SECRET` 穿过访问保护；生产永远不带绕过参数。
 - 这一版挂上的：EvoLink（Seedance 2、MAGI-2、Kling 4）、fal（H3 Max Turbo、Sync 口型）。暂未挂：Gemini（Beta）、MiniMax（要握手）、方舟直连（当前不走）、超分流水线（任务 ID 对不上快照）、MuleRouter / 百炼（只能账户级配置）、xAI（不支持）。
 - 没有快照的 MCP 任务收到回调后不处理，仍由定时任务结算。
-- 两个迁移都只写了文件、没有执行：`20261215140000_video_task_checks.sql`、`20261215141000_snapshot_video_task_index.sql`（线上建索引请用 CONCURRENTLY 单独执行）。
+- 两个迁移已于 2026-12-15 16:2x CST 在共享库执行（索引用 CONCURRENTLY 单独建），并记入 `supabase_migrations.schema_migrations`：`20261215140000_video_task_checks.sql`、`20261215141000_snapshot_video_task_index.sql`。旧代码不读这张表；索引让回调按任务号找卡片走索引扫描。
 - 独立审查后补的：run 接口查状态时不再顺带跑 Remotion 导出；定时任务一律强制问服务商再判超时；没写进库的完成按库里的状态回答（不会把已取消/已失败的卡片说成完成）；转存只完成 processing/completed 的卡片；超分流水线带上实测宽高；找不到所有者的卡片照旧 30 分钟超时；Agent 报告完成前最多等 30 秒让别人的转存落地。
 - 已知未处理：EvoLink 回调的任务前缀是空串，所以它的回调签名对所有 EvoLink 任务都有效；最坏情况只是被人用来刷查询（结果一律回查，伪造不了），开回调前可以再收紧。
+
+## 八、验证记录（2026-12-15）
+
+### 1. 影子对拍：线上代码 vs 新代码
+
+线上 www 实际跑的是 dev 的 `df760b97`（CLI 部署），不是 main，所以以它为旧代码。
+
+- 样本：近 120 天的真实视频卡片按服务商×状态分层抽 162 张，覆盖 EvoLink、MuleRouter、fal H3、HappyWan、MiniMax、Omni、Sync、xAI、Retake、超分流水线、Remotion 导出等。已完成、已失败的卡片再各造一份"处理中"的副本，让两边都去真实问一次服务商。近期没有数据的 Ark、Kling 运动控制、Kling 直连没覆盖。
+- 做法：同一个测试脚本分别放进两份代码，跑 App 状态接口、MCP 状态、定时任务、Agent run 接口四个入口。服务商请求旧代码真实发出并录下，新代码回放同一份响应。写库、退款、上传、封面、Retake/流水线推进全部只记录不执行，非 GET 请求一律拦截。
+- 结果：1,091 次入口调用里，925 次行为完全一致。剩下 166 次逐组归因：
+  - 133 次是预期或统一带来的变化：
+    - 写库加条件；`videoPath` 改成真实存储路径。
+    - 定时任务给普通服务商存永久副本。
+    - run 接口和 App 一致（记录 `providerUrl`；HappyWan 存好前保持处理中；Remotion 从导出任务结算；过期的 Omni 占位卡失败并退款）。
+    - 流水线完成不再重新下载。
+    - Retake 不再重复修封面，不再多调一次退款（Retake 模块自己处理，原来那次调用本来就是空操作）。
+  - 33 次是测试脚本的问题：线上定时任务里 Retake/流水线的动态导入拿到了真模块，没有可比性，这部分靠读代码和单元测试覆盖。
+  - 5 次是线上的 bug：run 接口遇到已过期的服务商地址，会把对方的 403/404 错误页当视频存进存储，并标成 1080×1920 已完成。新代码会拒绝存非视频内容。
+- MCP 的 311 次输出全部一致。新代码没有发出任何旧代码之外的服务商请求。
+
+### 2. 预览部署上的真实验收
+
+预览地址 `ai-image-editor-git-claude-video-st-adb345-vegekyd-sys-projects.vercel.app`（分支级预览变量：`VIDEO_WEBHOOK_SECRET`、`VIDEO_WEBHOOK_PROVIDERS=evolink,fal`），用测试账号：
+
+- **EvoLink 回调**：Kling 4 Flash 3 秒。提交约 95 秒后回调到达，同一请求里存好永久副本（720×1280）并生成封面。这段时间预览上没有任何状态轮询，限频表为空，所以完成完全由回调推动。
+- **fal 回调**：H3 Turbo 5 秒 480p。约 10 秒后回调到达并存好（480×832）。
+- **取消后回调**：卡片取消后回调照常到达（200），卡片仍是已取消，没有复制、没有复活。
+- **限频**：同一卡片 3 个并发请求，只有 1 个问了服务商，另 2 个直接读卡片并带"4 秒后再查"；间隔够了以后再查一次服务商。
+- **失败只退一次**：用测试账号自己一个真实失败的 fal 任务做"处理中"卡片（标记扣 1 点）。3 个并发请求后卡片变失败、`refunded=true`，余额 8227→8228，恰好 +1；失败卡片带"改安全点重试"等下一步。
+- **Retake**：对 3 秒成片重做 1–2 秒。CLI `responses get --wait` 79 秒等到完成，返回存储地址和 720×1280，卡片有封面。
+- **App 界面**：浏览器打开预览项目页，新卡片从处理中自动变成完成并能播放。页面约每 4 秒查一次，共 35 次；17:13:37 回调存好，下一次查询拿到完成。
+- **MCP 状态文案**与线上一致。
+
+### 3. 发现但不在本分支处理
+
+- 线上已有 5,354 张视频卡片（近 30 天 1,009 张）的 `videoPath` 写成了不存在的 `…/projects/…/animation/…`。`media-sandbox`、`agent-tools` 会读这个字段，需要单独排查影响并修数据。
+- MCP 用 `remotion-export-`、`fal-kling4-` 任务号查状态时会落到 Kling，返回"找不到任务"。线上和新代码一致，属于既有缺口。
+- MuleRouter、百炼要在它们的控制台配账户级回调，还没配。生产要开回调需要配上述三个变量。
+
