@@ -162,11 +162,13 @@ export function findMissingRemotionVideoSources(
       if (binding?.constant && binding.referencePaths.every(ref => {
         const member = ref.parentPath
         if (!member?.isMemberExpression() || member.node.object !== ref.node) return false
-        // props.cues.map(...) receives the nested JSON array, not props.
-        // Any callback that writes to or leaks props is checked separately.
+        // A nested JSON array's map cannot receive the root props as its
+        // receiver. A missing array cannot invoke map at all. In both cases
+        // still check every callback reference for writes or escapes.
         const key = keyOf(member.node.property, member.node.computed)
         const method = member.parentPath
-        const arrayMap = key !== undefined && Array.isArray(jsonProps[key])
+        const arrayMap = key !== undefined && (Array.isArray(jsonProps[key])
+          || (!(key in Object.prototype) && !Object.hasOwn(jsonProps, key)))
           && method?.isMemberExpression() && method.node.object === member.node
           && keyOf(method.node.property, method.node.computed) === 'map'
           && method.parentPath?.isCallExpression() && method.parentPath.node.callee === method.node

@@ -105,6 +105,12 @@ describe('run_code required video props', () => {
       .toContain('props["mainClip"]')
   })
 
+  it('still reports required videos when the entire payload including the mapped cues is absent', () => {
+    const error = validateDesign({ code, animation })
+    expect(error).toContain('props["driveClip"]')
+    expect(error).toContain('props["familyClip"]')
+  })
+
   it('reports just the late missing clip', () => {
     const draft = { code, animation, props: { ...previous.props, driveClip: 'drive.mp4' } }
     const error = validateDesign(draft)
