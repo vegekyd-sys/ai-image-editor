@@ -1,12 +1,52 @@
 import { describe, expect, it } from 'vitest'
 import { findMissingRemotionVideoSources } from '@/lib/remotion-missing-video-source'
-import { normalizeRemotionScopeDeclarations } from '@/lib/remotion-code-normalization'
+import { normalizeRemotionScopeDeclarations, pickRemotionComponentName } from '@/lib/remotion-code-normalization'
 import { rootVideoPropDesign, shotTableDesign } from './fixtures/remotionMissingVideoSource'
 
 const design = shotTableDesign()
 const check = (code = design.code, durationInSeconds = 2) => findMissingRemotionVideoSources(
   normalizeRemotionScopeDeclarations(code), 'Composition', { fps: 24, durationInSeconds },
 )
+
+describe('required Remotion video props without a shot table', () => {
+  const wrapper = 'const Clip = ({src: input}) => <Video src={input} />;'
+  const inspect = (source: string) => findMissingRemotionVideoSources(
+    source, pickRemotionComponentName(source), design.animation, { cues: ['intro'], fallback: 'clip.mp4' },
+  )
+
+  it('traces the exported component and an aliased Video through two local components', () => {
+    const source = `import { Video as Footage } from '@remotion/media';
+      function Composition(props) { return <Footage src={props.unused} />; }
+      const Clip = ({src: input}) => <Footage src={input} />;
+      const Scene = ({clip}) => <Clip src={clip} />;
+      export default function Main(props) { return <Scene clip={props.required} />; }`
+    expect(inspect(source)).toEqual([expect.stringContaining('Video.src reads missing prop props["required"]')])
+  })
+
+  it('admits optional overlays without hiding a required clip', () => {
+    expect(inspect(`${wrapper} function Design(props) {
+      return <><Clip src={props.required}/>{props.extra && <Clip src={props.extra}/>}</>;
+    }`)).toEqual([expect.stringContaining('props["required"]')])
+  })
+
+  it.each([
+    'function Composition(props) { return <Clip src={props.missing ?? props.fallback} />; }',
+    'function Composition(props) { return props.missing ? <Clip src={props.missing} /> : null; }',
+    'function Composition(props) { if (!props.missing) return null; return <Clip src={props.missing} />; }',
+    'function Composition(props) { return <Clip src={props[getKey()]} />; }',
+    'function Composition(props) { return <Clip src={props.missing} {...extra} />; }',
+    'function Composition(props) { return <Clip src={props.missing} />; } Clip.defaultProps = {src:"ok.mp4"};',
+    'function Composition(props) { return <Clip src={props.missing} />; } Composition.defaultProps = {missing:"ok.mp4"};',
+    'function Composition(props) { return <Clip src={props.missing} />; } const Video = () => null;',
+    'function Composition(props) { const Clip = () => null; return <Clip src={props.missing} />; }',
+    'function Composition(props) { const update = props.fill(); return <Clip src={props.missing} />; }',
+    'function Composition(props) { const x = props.cues.map(() => props.missing = "ok.mp4"); return <Clip src={props.missing} />; }',
+    'function Composition(props) { const x = props.cues.map(() => update(props)); return <Clip src={props.missing} />; }',
+    'function Composition(props) { return <Sequence from={200}><Clip src={props.late} /></Sequence>; }',
+  ])('leaves optional or indeterminate sources alone: %s', root => {
+    expect(inspect(`${wrapper} ${root}`)).toEqual([])
+  })
+})
 
 describe('a literal video shot sourced from explicit root props', () => {
   const { code, props, animation } = rootVideoPropDesign()

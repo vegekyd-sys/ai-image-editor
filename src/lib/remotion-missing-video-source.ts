@@ -92,7 +92,7 @@ function literalMap(path: NodePath<t.CallExpression>) {
 }
 
 /**
- * Proof for literal shot tables feeding JSX video sources. Unsupported syntax
+ * Trace root props and literal shot tables feeding JSX video sources. Unsupported syntax
  * means no diagnosis. This pass does not run composition code or read media.
  */
 export function findMissingRemotionVideoSources(
@@ -101,7 +101,7 @@ export function findMissingRemotionVideoSources(
   animation: DesignPayload['animation'],
   designProps?: DesignPayload['props'],
 ): string[] {
-  if (typeof code !== 'string' || code.length > 300_000 || !/\.map\s*\(/.test(code)
+  if (typeof code !== 'string' || code.length > 300_000
     || !/\b(?:OffthreadVideo|Html5Video|Video)\b/.test(code)) return []
 
   const fps = animation?.fps || 30
@@ -156,11 +156,25 @@ export function findMissingRemotionVideoSources(
     // A component reference that can install defaultProps or escape leaves
     // field presence unknown, as does a root props object that can be mutated.
     if (jsonProps && root?.constant && asFunction(root.path)?.node === entry.node && t.isIdentifier(param)
-      && root.referencePaths.every(ref => ref.parentPath?.isExportDefaultDeclaration()
+      && root.referencePaths.every(ref => ref.isExportDefaultDeclaration() || ref.parentPath?.isExportDefaultDeclaration()
         || ref.parentPath?.isJSXOpeningElement() || ref.parentPath?.isJSXClosingElement())) {
       const binding = entry.scope.getBinding(param.name)
-      if (binding?.constant && binding.referencePaths.every(ref => ref.parentPath?.isMemberExpression()
-        && ref.parentPath.node.object === ref.node && isRead(ref.parentPath))) rootPropsBinding = binding
+      if (binding?.constant && binding.referencePaths.every(ref => {
+        const member = ref.parentPath
+        if (!member?.isMemberExpression() || member.node.object !== ref.node) return false
+        // props.cues.map(...) receives the nested JSON array, not props.
+        // Any callback that writes to or leaks props is checked separately.
+        const key = keyOf(member.node.property, member.node.computed)
+        const method = member.parentPath
+        const arrayMap = key !== undefined && Array.isArray(jsonProps[key])
+          && method?.isMemberExpression() && method.node.object === member.node
+          && keyOf(method.node.property, method.node.computed) === 'map'
+          && method.parentPath?.isCallExpression() && method.parentPath.node.callee === method.node
+        return isRead(member, arrayMap)
+      })) {
+        rootPropsBinding = binding
+        objectSafety.set(binding, true)
+      }
     }
     renderFunction(entry.node, new Map(), new Map(), { offset: 0, start: 0, end: frames })
     return budget >= 0 ? [...findings] : []
@@ -454,11 +468,11 @@ export function findMissingRemotionVideoSources(
     if ((videoTags.has(name) || name === 'Sequence') && props.has('hidden') && props.get('hidden') !== false) return
     if (videoTags.has(name)) {
       const src = props.get('src')
-      if (src && isMissing(src) && src.row) {
+      if (src && isMissing(src) && (src.row || !src.dictionary)) {
         const source = src.dictionary
           ? `absent key ${src.dictionary}[${JSON.stringify(src.key)}]`
           : `missing prop props[${JSON.stringify(src.key)}]`
-        findings.add(`${src.row} reads ${source} (line ${src.line})`)
+        findings.add(`${src.row ?? `${name}.src`} reads ${source} (line ${src.line})`)
       }
       return
     }
@@ -493,6 +507,9 @@ export function findMissingRemotionVideoSources(
     const layerState = designProps?._layerState as { deleted?: unknown } | undefined
     if (Array.isArray(layerState?.deleted) && (typeof id === 'string'
       ? layerState.deleted.includes(id) : layerState.deleted.length > 0)) return true
+    // Like createEditableReactRuntime, an unproven marker can only own
+    // a matching src. A string override cannot match an absent source.
+    if (!props.has('data-editable-provenance') && isMissing(props.get('src') ?? unknown)) return false
     return props.has('src') && (typeof id === 'string'
       ? typeof designProps?.[id] === 'string' : Object.values(designProps ?? {}).some(value => typeof value === 'string'))
   }
