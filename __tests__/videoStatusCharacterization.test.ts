@@ -268,6 +268,12 @@ describe('task status by id', () => {
     expect(await getVideoStatus({ taskId: 'modelstudio-happywan-1' })).toEqual({ status: 'processing', taskId: 'modelstudio-happywan-1', extra: 1, success: true, message: 'HappyWan video is rendering.' })
   })
 
+  it('strips the Motion Control routing prefix before asking Kling', async () => {
+    p.klingMc.mockResolvedValue({ taskId: 'abc', status: 'completed', videoUrl: 'u' })
+    expect(await getVideoStatus({ taskId: 'mc-abc' })).toEqual({ success: true, status: 'completed', videoUrl: 'u', error: undefined, message: 'Video rendering completed!' })
+    calledOnly('klingMc', ['abc'])
+  })
+
   it('passes Retake and pipeline results through', async () => {
     p.retake.mockResolvedValue({ success: true, status: 'processing', message: 'r' })
     expect(await getVideoStatus({ taskId: RETAKE, userId: 'owner' })).toEqual({ success: true, status: 'processing', message: 'r' })
@@ -277,7 +283,7 @@ describe('task status by id', () => {
   it('cannot re-fetch Omni without its saved output', async () => {
     p.omni.mockResolvedValue({ status: 'failed', error: 'no url' })
     expect(await getVideoStatus({ taskId: 'google-omni-1' })).toMatchObject({ status: 'failed', queryFailed: true, success: false })
-    expect(p.omni).toHaveBeenCalledWith('google-omni-1')
+    expect(p.omni).toHaveBeenCalledWith('google-omni-1', undefined)
   })
 
   it('reports query errors without claiming a provider failure', async () => {

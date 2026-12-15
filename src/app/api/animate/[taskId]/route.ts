@@ -1,13 +1,32 @@
-import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { authenticateRequest } from '@/lib/api-auth'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
-import { getKlingTask } from '@/lib/kling'
-import { getKlingTask as getKlingTaskPiAPI } from '@/lib/piapi'
 import { uploadVideo } from '@/lib/supabase/storage'
+import { queryVideoTask, videoProviderFor } from '@/lib/video-providers'
 
 export const maxDuration = 300
+
+/** Grok subscription jobs are billed to the project owner. */
+async function grokSubscriptionOwner(taskId: string): Promise<string | undefined> {
+  if (!taskId.startsWith('xai-sub-')) return undefined
+  const { data } = await getSupabaseAdmin()
+    .from('project_animations')
+    .select('projects(user_id)')
+    .eq('piapi_task_id', taskId)
+    .maybeSingle()
+  const projects = data?.projects as any
+  return Array.isArray(projects) ? projects[0]?.user_id : projects?.user_id
+}
+
+async function savedAnimationUrl(taskId: string): Promise<string | undefined> {
+  const { data } = await getSupabaseAdmin()
+    .from('project_animations')
+    .select('video_url')
+    .eq('piapi_task_id', taskId)
+    .maybeSingle()
+  return data?.video_url || undefined
+}
 
 export async function GET(
   req: NextRequest,
@@ -33,80 +52,14 @@ export async function GET(
       publicOwnerUserId = Array.isArray(proj) ? proj[0]?.user_id : proj?.user_id
     }
 
-    // Poll task — route by taskId prefix or env var
-    // task-unified-* = Evolink SeeDance, mr-wan30-* = MuleRouter Wan, cgt-* = SeeDance (Volcengine), mc-* = Motion Control, xai-* = Grok, google-omni-* = Gemini Omni, minimax-h3-* = MiniMax H3, else = Kling
-    const isEvolink = taskId.startsWith('task-unified-')
-    const isMuleRouter = taskId.startsWith('mr-wan30-')
-    const isSeedance = taskId.startsWith('cgt-')
-    const isMotionControl = taskId.startsWith('mc-')
-    const isXai = taskId.startsWith('xai-')
-    const isGoogleOmni = taskId.startsWith('google-omni-')
-    const isMinimax = taskId.startsWith('minimax-h3-')
-    const isFalH3Max = taskId.startsWith('fal-h3max-')
-    const isSyncLipsync = taskId.startsWith('sync3-')
-    const provider = process.env.ANIMATE_PROVIDER || 'kling'
-    let result: { taskId: string; status: string; videoUrl?: string; error?: string }
-    const realTaskId = isMotionControl ? taskId.slice(3) : taskId
-    let grokOwnerUserId: string | undefined
-    if (taskId.startsWith('xai-sub-')) {
-      const admin = getSupabaseAdmin()
-      const { data: ownerRow } = await admin
-        .from('project_animations')
-        .select('projects(user_id)')
-        .eq('piapi_task_id', taskId)
-        .maybeSingle()
-      const projects = ownerRow?.projects as any
-      grokOwnerUserId = Array.isArray(projects) ? projects[0]?.user_id : projects?.user_id
-    }
-
-    if (taskId.startsWith('video-retake-')) {
-      const { advanceVideoRetake } = await import('@/lib/video-retake')
-      result = { taskId, ...await advanceVideoRetake(taskId, 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId) }
-      return NextResponse.json(result)
-    } else if (taskId.startsWith('video-pipeline-')) {
-      const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline')
-      result = { taskId, ...await advanceVideoPipeline(taskId, 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId) }
-    } else if (isMuleRouter) {
-      const { getMuleRouterVideoTask } = await import('@/lib/mulerouter-video')
-      result = await getMuleRouterVideoTask(taskId)
-    } else if (isEvolink) {
-      const { getEvolinkTask } = await import('@/lib/evolink')
-      result = await getEvolinkTask(taskId)
-    } else if (isSeedance) {
-      const { getSeedanceTask } = await import('@/lib/seedance')
-      result = await getSeedanceTask(taskId)
-    } else if (isMotionControl) {
-      const { getKlingMotionControlTask } = await import('@/lib/kling')
-      result = await getKlingMotionControlTask(realTaskId)
-      result.taskId = taskId // preserve mc- prefix for frontend
-    } else if (isXai) {
-      const { getXaiVideoTask } = await import('@/lib/xai-video')
-      result = await getXaiVideoTask(taskId, grokOwnerUserId)
-    } else if (isGoogleOmni) {
-      const admin = getSupabaseAdmin()
-      const { data: anim } = await admin
-        .from('project_animations')
-        .select('video_url')
-        .eq('piapi_task_id', taskId)
-        .maybeSingle()
-      const { getGoogleOmniVideoTask } = await import('@/lib/google-omni-video')
-      result = await getGoogleOmniVideoTask(taskId, anim?.video_url || undefined)
-    } else if (isMinimax) {
-      const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
-      result = await getMinimaxVideoTask(taskId)
-    } else if (happyWanTaskProvider(taskId)) {
-      result = { taskId: taskId, ...await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(taskId) }
-    } else if (isFalH3Max) {
-      const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
-      result = await getFalH3MaxVideoTask(taskId)
-    } else if (isSyncLipsync) {
-      const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync')
-      result = await getSyncLipsyncTask(taskId)
-    } else if (provider === 'piapi') {
-      result = await getKlingTaskPiAPI(taskId)
-    } else {
-      result = await getKlingTask(taskId)
-    }
+    const provider = videoProviderFor(taskId)
+    const result = await queryVideoTask(taskId, {
+      userId: provider.id === 'xai'
+        ? await grokSubscriptionOwner(taskId)
+        : 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId,
+      storedVideoUrl: provider.id === 'google-omni' ? await savedAnimationUrl(taskId) : undefined,
+    })
+    if (provider.ownsSnapshot) return NextResponse.json(result)
 
     // If completed, update DB (use admin client to bypass RLS)
     if (result.status === 'completed' && result.videoUrl) {

@@ -13,6 +13,7 @@ import { normalizeLocale, translate } from '@/lib/locales';
 import { getRunUsage } from '@/lib/billing/run-usage';
 import { getBalance } from '@/lib/billing/credits';
 import { deriveAgentRunProgress } from '@/lib/agent-run-progress';
+import { queryVideoTask } from '@/lib/video-providers';
 
 export const maxDuration = 300;
 
@@ -70,60 +71,6 @@ function dedupeLegacyVideos<T extends { videoUrl?: string; taskId?: string }>(it
     result.push(item);
   }
   return result;
-}
-
-async function pollVideoProvider(taskId: string, userId?: string): Promise<{ taskId: string; status: string; videoUrl?: string; error?: string } & Partial<import('@/lib/skills/get-video-status').GetVideoStatusResult>> {
-  const isEvolink = taskId.startsWith('task-unified-');
-  const isMuleRouter = taskId.startsWith('mr-wan30-');
-  const isSeedance = taskId.startsWith('cgt-');
-  const isMotionControl = taskId.startsWith('mc-');
-  const isXai = taskId.startsWith('xai-');
-  const isGoogleOmni = taskId.startsWith('google-omni-');
-  const isMinimax = taskId.startsWith('minimax-h3-');
-  const isFalH3Max = taskId.startsWith('fal-h3max-');
-  const isSyncLipsync = taskId.startsWith('sync3-');
-  const realTaskId = isMotionControl ? taskId.slice(3) : taskId;
-
-  if (taskId.startsWith('video-retake-')) {
-    const { advanceVideoRetake } = await import('@/lib/video-retake');
-    return { taskId, ...await advanceVideoRetake(taskId, userId) };
-  } else if (taskId.startsWith('video-pipeline-')) {
-    const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline');
-    return { taskId, ...await advanceVideoPipeline(taskId, userId) };
-  } else if (isMuleRouter) {
-    const { getMuleRouterVideoTask } = await import('@/lib/mulerouter-video');
-    return getMuleRouterVideoTask(taskId);
-  } else if (isEvolink) {
-    const { getEvolinkTask } = await import('@/lib/evolink');
-    return getEvolinkTask(taskId);
-  } else if (isSeedance) {
-    const { getSeedanceTask } = await import('@/lib/seedance');
-    return getSeedanceTask(taskId);
-  } else if (isMotionControl) {
-    const { getKlingMotionControlTask } = await import('@/lib/kling');
-    const result = await getKlingMotionControlTask(realTaskId);
-    return { ...result, taskId };
-  } else if (isXai) {
-    const { getXaiVideoTask } = await import('@/lib/xai-video');
-    return getXaiVideoTask(taskId, userId);
-  } else if (isGoogleOmni) {
-    const { getGoogleOmniVideoTask } = await import('@/lib/google-omni-video');
-    return getGoogleOmniVideoTask(taskId);
-  } else if (isMinimax) {
-    const { getMinimaxVideoTask } = await import('@/lib/minimax-video');
-    return getMinimaxVideoTask(taskId);
-  } else if (happyWanTaskProvider(taskId)) {
-      return { taskId: taskId, ...await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(taskId) };
-    } else if (isFalH3Max) {
-    const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video');
-    return getFalH3MaxVideoTask(taskId);
-  } else if (isSyncLipsync) {
-    const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync');
-    return getSyncLipsyncTask(taskId);
-  } else {
-    const { getKlingTask } = await import('@/lib/kling');
-    return getKlingTask(taskId);
-  }
 }
 
 /**
@@ -604,7 +551,7 @@ export async function GET(
               // Actively poll provider API
               try {
                 const taskId = videoMeta.taskId as string;
-                const pollResult = await pollVideoProvider(taskId, ownerUserId);
+                const pollResult = await queryVideoTask(taskId, { userId: ownerUserId });
                 if (happyWanTaskProvider(videoMeta.taskId) && (pollResult.status === 'completed' || pollResult.status === 'failed')) {
                   await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(run.user_id, videoMeta.taskId, pollResult.status);
                 }
@@ -697,7 +644,7 @@ export async function GET(
             if (anim.status === 'processing') {
               try {
                 const taskId = v.task_id as string;
-                const result = await pollVideoProvider(taskId, ownerUserId);
+                const result = await queryVideoTask(taskId, { userId: ownerUserId });
                 if (result.status === 'completed' && result.videoUrl) {
                   const admin = getSupabaseAdmin();
                   await admin.from('project_animations')

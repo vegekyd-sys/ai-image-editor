@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { handleVideoFailure } from '@/lib/video-lifecycle'
 import type { VideoMeta } from '@/types'
 import { reconcileMcpVideos } from '@/lib/billing/mcp-video'
+import { queryVideoTask } from '@/lib/video-providers'
 import { isRemotionExportTaskId, remotionExportJobId } from '@/lib/remotion-export-flags'
 
 export const maxDuration = 1800
@@ -104,47 +105,7 @@ export async function GET(req: NextRequest) {
     const age = Number.isFinite(createdAtMs) ? Date.now() - createdAtMs : 0
 
     try {
-      let result: { taskId?: string; status: string; videoUrl?: string; error?: string } & Partial<import('@/lib/skills/get-video-status').GetVideoStatusResult>
-
-      if (vm.taskId.startsWith('video-retake-')) {
-        const { advanceVideoRetake } = await import('@/lib/video-retake')
-        result = { taskId: vm.taskId, ...await advanceVideoRetake(vm.taskId, ownerUserId) }
-      } else if (vm.taskId.startsWith('video-pipeline-')) {
-        const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline')
-        result = { taskId: vm.taskId, ...await advanceVideoPipeline(vm.taskId, ownerUserId) }
-      } else if (vm.taskId.startsWith('mr-wan30-')) {
-        const { getMuleRouterVideoTask } = await import('@/lib/mulerouter-video')
-        result = await getMuleRouterVideoTask(vm.taskId)
-      } else if (vm.taskId.startsWith('task-unified-')) {
-        const { getEvolinkTask } = await import('@/lib/evolink')
-        result = await getEvolinkTask(vm.taskId)
-      } else if (vm.taskId.startsWith('cgt-')) {
-        const { getSeedanceTask } = await import('@/lib/seedance')
-        result = await getSeedanceTask(vm.taskId)
-      } else if (vm.taskId.startsWith('mc-')) {
-        const { getKlingMotionControlTask } = await import('@/lib/kling')
-        result = await getKlingMotionControlTask(vm.taskId.slice(3))
-      } else if (vm.taskId.startsWith('xai-')) {
-        const { getXaiVideoTask } = await import('@/lib/xai-video')
-        result = await getXaiVideoTask(vm.taskId, ownerUserId)
-      } else if (vm.taskId.startsWith('google-omni-')) {
-        const { getGoogleOmniVideoTask } = await import('@/lib/google-omni-video')
-        result = await getGoogleOmniVideoTask(vm.taskId, vm.videoUrl || vm.providerUrl)
-      } else if (vm.taskId.startsWith('minimax-h3-')) {
-        const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
-        result = await getMinimaxVideoTask(vm.taskId)
-      } else if (isHappyWan) {
-        result = await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(vm.taskId)
-      } else if (vm.taskId.startsWith('fal-h3max-')) {
-        const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
-        result = await getFalH3MaxVideoTask(vm.taskId)
-      } else if (vm.taskId.startsWith('sync3-')) {
-        const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync')
-        result = await getSyncLipsyncTask(vm.taskId)
-      } else {
-        const { getKlingTask } = await import('@/lib/kling')
-        result = await getKlingTask(vm.taskId)
-      }
+      const result = await queryVideoTask(vm.taskId, { userId: ownerUserId, storedVideoUrl: vm.videoUrl || vm.providerUrl })
 
       if (isHappyWan && ownerUserId && (result.status === 'completed' || result.status === 'failed')) {
         await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, vm.taskId, result.status)

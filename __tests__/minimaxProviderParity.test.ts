@@ -10,15 +10,18 @@ function read(rel: string) {
 
 describe('MiniMax H3 provider parity', () => {
   it('routes the provider task prefix through every video lifecycle surface', () => {
+    // One provider table serves every status surface.
+    for (const rel of ['src/lib/video-providers.ts', 'src/hooks/useProject.ts']) {
+      expect(read(rel), rel).toContain('minimax-h3-')
+    }
     for (const rel of [
       'src/app/api/agent/run/[id]/route.ts',
       'src/app/api/animate/[taskId]/route.ts',
       'src/app/api/cron/video-poll/route.ts',
       'src/lib/video-snapshot-status.ts',
-      'src/hooks/useProject.ts',
       'src/lib/skills/get-video-status.ts',
     ]) {
-      expect(read(rel), rel).toContain('minimax-h3-')
+      expect(read(rel), rel).toMatch(/queryVideoTask|videoProviderFor/)
     }
   })
 

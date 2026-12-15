@@ -1,7 +1,6 @@
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import type { getSupabaseAdmin } from '@/lib/supabase/service'
-import { getKlingTask } from '@/lib/kling'
-import { getKlingTask as getKlingTaskPiAPI } from '@/lib/piapi'
+import { queryVideoTask, videoProviderFor } from '@/lib/video-providers'
 import { uploadVideo, isPermanentUrl } from '@/lib/supabase/storage'
 import type { VideoMeta } from '@/types'
 import { buildVideoFailureActions } from '@/lib/artifact-actions'
@@ -234,89 +233,38 @@ export async function resolveVideoSnapshotStatus(options: {
     return { body: { status: 'processing', snapshotId, imageUrl: snap.image_url || undefined } }
   }
 
-  // Poll provider — route by taskId prefix
-  // task-unified-* = Evolink SeeDance, mr-wan30-* = MuleRouter Wan, cgt-* = SeeDance (Volcengine), mc-* = Motion Control, xai-* = Grok, google-omni-* = Gemini Omni, minimax-h3-* = MiniMax H3, else = Kling
-  const isEvolink = videoMeta.taskId.startsWith('task-unified-')
-  const isMuleRouter = videoMeta.taskId.startsWith('mr-wan30-')
-  const isSeedance = videoMeta.taskId.startsWith('cgt-')
-  const isMotionControl = videoMeta.taskId.startsWith('mc-')
-  const isXai = videoMeta.taskId.startsWith('xai-')
-  const isGoogleOmni = videoMeta.taskId.startsWith('google-omni-')
-  const isMinimax = videoMeta.taskId.startsWith('minimax-h3-')
-  const isFalH3Max = videoMeta.taskId.startsWith('fal-h3max-')
-  const isSyncLipsync = videoMeta.taskId.startsWith('sync3-')
-  const provider = process.env.ANIMATE_PROVIDER || 'kling'
-  let result: { taskId: string; status: string; videoUrl?: string; error?: string } & Partial<import('@/lib/skills/get-video-status').GetVideoStatusResult>
-  const realTaskId = isMotionControl ? videoMeta.taskId.slice(3) : videoMeta.taskId
+  if (videoMeta.taskId.startsWith('google-omni-job-') && !videoMeta.videoUrl && !videoMeta.providerUrl) {
+    const {
+      GOOGLE_OMNI_TIMEOUT_ERROR,
+      isGoogleOmniPlaceholderExpired,
+    } = await import('@/lib/google-omni-video')
+    if (isGoogleOmniPlaceholderExpired(videoMeta.createdAt)) {
+      const { handleVideoFailure } = await import('@/lib/video-lifecycle')
+      await handleVideoFailure(snapshotId, GOOGLE_OMNI_TIMEOUT_ERROR)
+      const failedMeta: VideoMeta = {
+        ...videoMeta,
+        status: 'failed',
+        error: GOOGLE_OMNI_TIMEOUT_ERROR,
+      }
+      return { body: {
+        status: 'failed',
+        snapshotId,
+        imageUrl: snap.image_url || undefined,
+        error: GOOGLE_OMNI_TIMEOUT_ERROR,
+        completionActions: buildVideoFailureActions(failedMeta, locale),
+      } }
+    }
+    return { body: { status: 'processing', snapshotId, imageUrl: snap.image_url || undefined } }
+  }
 
-  if (videoMeta.taskId.startsWith('video-retake-')) {
-    const { advanceVideoRetake } = await import('@/lib/video-retake')
-    result = { taskId: videoMeta.taskId, ...await advanceVideoRetake(videoMeta.taskId, ownerUserId) }
+  const result = await queryVideoTask(videoMeta.taskId, {
+    userId: ownerUserId,
+    storedVideoUrl: videoMeta.videoUrl || videoMeta.providerUrl,
+    waitBriefly: true,
+  })
+  if (videoProviderFor(videoMeta.taskId).ownsSnapshot) {
     if (result.status === 'completed' && result.videoUrl) repairVideoPosterAfterResponse(defer, { admin, ownerUserId, projectId: snap.project_id, snapshotId, videoUrl: result.videoUrl, currentImageUrl: snap.image_url })
     return { body: { ...result, snapshotId, imageUrl: snap.image_url || undefined } }
-  } else if (videoMeta.taskId.startsWith('video-pipeline-')) {
-    const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline')
-    result = { taskId: videoMeta.taskId, ...await advanceVideoPipeline(videoMeta.taskId, ownerUserId) }
-  } else if (isMuleRouter) {
-    const { getMuleRouterVideoTask } = await import('@/lib/mulerouter-video')
-    result = await getMuleRouterVideoTask(videoMeta.taskId)
-  } else if (isEvolink) {
-    const { getEvolinkTask } = await import('@/lib/evolink')
-    result = await getEvolinkTask(videoMeta.taskId)
-  } else if (isSeedance) {
-    const { getSeedanceTask } = await import('@/lib/seedance')
-    result = await getSeedanceTask(videoMeta.taskId)
-  } else if (isMotionControl) {
-    const { getKlingMotionControlTask } = await import('@/lib/kling')
-    result = await getKlingMotionControlTask(realTaskId)
-    result.taskId = videoMeta.taskId
-  } else if (isXai) {
-    const { getXaiVideoTask } = await import('@/lib/xai-video')
-    result = await getXaiVideoTask(videoMeta.taskId, ownerUserId)
-  } else if (isGoogleOmni) {
-    if (videoMeta.taskId.startsWith('google-omni-job-') && !videoMeta.videoUrl && !videoMeta.providerUrl) {
-      const {
-        GOOGLE_OMNI_TIMEOUT_ERROR,
-        isGoogleOmniPlaceholderExpired,
-      } = await import('@/lib/google-omni-video')
-      if (isGoogleOmniPlaceholderExpired(videoMeta.createdAt)) {
-        const { handleVideoFailure } = await import('@/lib/video-lifecycle')
-        await handleVideoFailure(snapshotId, GOOGLE_OMNI_TIMEOUT_ERROR)
-        const failedMeta: VideoMeta = {
-          ...videoMeta,
-          status: 'failed',
-          error: GOOGLE_OMNI_TIMEOUT_ERROR,
-        }
-        return { body: {
-          status: 'failed',
-          snapshotId,
-          imageUrl: snap.image_url || undefined,
-          error: GOOGLE_OMNI_TIMEOUT_ERROR,
-          completionActions: buildVideoFailureActions(failedMeta, locale),
-        } }
-      }
-      return { body: { status: 'processing', snapshotId, imageUrl: snap.image_url || undefined } }
-    }
-    const { getGoogleOmniVideoTask } = await import('@/lib/google-omni-video')
-    result = await getGoogleOmniVideoTask(videoMeta.taskId, videoMeta.videoUrl || videoMeta.providerUrl)
-  } else if (isMinimax) {
-    const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
-    result = await getMinimaxVideoTask(videoMeta.taskId)
-  } else if (happyWanTaskProvider(videoMeta.taskId)) {
-    result = { taskId: videoMeta.taskId, ...await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(videoMeta.taskId) }
-  } else if (isFalH3Max) {
-    const { waitForFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
-    // H3 Max Turbo usually finishes a 5s/768p clip in roughly the time one normal
-    // provider poll takes end-to-end. Keep this request open briefly so the
-    // App receives the Fal playback URL without several authenticated round trips.
-    result = await waitForFalH3MaxVideoTask(videoMeta.taskId)
-  } else if (isSyncLipsync) {
-    const { getSyncLipsyncTask } = await import('@/lib/sync-lipsync')
-    result = await getSyncLipsyncTask(videoMeta.taskId)
-  } else if (provider === 'piapi') {
-    result = await getKlingTaskPiAPI(videoMeta.taskId)
-  } else {
-    result = await getKlingTask(videoMeta.taskId)
   }
 
   if (happyWanTaskProvider(videoMeta.taskId) && (result.status === 'completed' || result.status === 'failed')) {
