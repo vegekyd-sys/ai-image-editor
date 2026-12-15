@@ -5,6 +5,7 @@ import { findSnapshotMediaIndex, type AgentSnapshotIndexRow } from './agent-medi
 import { locateSnapshotMediaIndex } from './agent-async-video-status';
 import { normalizeLocale } from './locales';
 import type { VideoMeta } from '@/types';
+import { isPermanentUrl } from './supabase/storage';
 import type { DeferVideoWork, VideoSnapshotRow, VideoSnapshotStatusResult } from './video-snapshot-status';
 
 export const VIDEO_STATUS_MAX_WAIT_SECONDS = 240;
@@ -108,8 +109,14 @@ export async function checkVideoStatus(
     await Promise.all(blocking);
     const status = body.status;
     if (status === 'completed') {
-      // Report the saved timeline copy, not the provider's temporary URL.
-      const saved = await deps.readSnapshot(snap.id).catch(() => null);
+      // Report the saved timeline copy, not the provider's temporary URL. If
+      // another caller is still copying it, give that copy a little time.
+      let saved = await deps.readSnapshot(snap.id).catch(() => null);
+      const copyDeadline = Math.min(deadline, deps.now() + SAVED_COPY_WAIT_MS);
+      while (saved && isProviderCopy((saved.video_meta as VideoMeta | undefined)?.videoUrl) && deps.now() < copyDeadline && !signal?.aborted) {
+        await deps.sleep(Math.min(2_000, copyDeadline - deps.now()), signal);
+        saved = await deps.readSnapshot(snap.id).catch(() => saved);
+      }
       return { body, snapshotId: snap.id, waitedSeconds: waited(), meta: (saved?.video_meta as VideoMeta | undefined) ?? meta };
     }
     // A lookup error without a status (for example a missing task ID) ends the wait.
@@ -129,6 +136,13 @@ export async function checkVideoStatus(
 }
 
 /** URLs the Agent can pass to later tools; inline or keyed provider URLs are not. */
+const SAVED_COPY_WAIT_MS = 30_000;
+
+/** A provider URL that the storage copy is about to replace. */
+function isProviderCopy(url: unknown): boolean {
+  return typeof url === 'string' && /^https?:\/\//.test(url) && !isPermanentUrl(url);
+}
+
 function agentUsableVideoUrl(url: unknown): string | undefined {
   if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return undefined;
   return url.startsWith('https://generativelanguage.googleapis.com/') ? undefined : url;

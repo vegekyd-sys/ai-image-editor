@@ -61,6 +61,7 @@ export function completedVideoMeta(meta: VideoMeta, result: VideoTaskResult & { 
     status: 'completed',
     videoUrl: result.videoUrl,
     providerUrl: result.videoUrl,
+    ...(result.width && result.height ? { width: result.width, height: result.height } : {}),
     ...(result.stage ? {
       pipelineStage: result.stage,
       baseVideoUrl: result.baseVideoUrl,
@@ -109,11 +110,11 @@ export async function storeSnapshotVideo(options: {
     width: saved.width ?? 1080,
     height: saved.height ?? 1920,
   }
-  // Only finish the task this copy belongs to; a processing-only model also
-  // requires that nothing else finished it meanwhile.
+  // Only finish the task this copy belongs to, and never a card that failed
+  // or was cancelled meanwhile.
   let update = admin.from('snapshots').update({ video_meta: finalMeta }).eq('id', snap.id)
+    .in('video_meta->>status', ['processing', 'completed'])
   if (meta.taskId) update = update.eq('video_meta->>taskId', meta.taskId)
-  if (keepsProcessing) update = update.eq('video_meta->>status', 'processing')
   await update
   console.log(`Video snapshot ${snap.id} persisted (${finalMeta.width}x${finalMeta.height})`)
 
@@ -316,6 +317,16 @@ export async function resolveVideoSnapshotStatus(options: {
     if (!keepsProcessing) {
       const { data: recorded } = await recordCompletion().select('id').maybeSingle()
       copies = Boolean(recorded)
+      if (!recorded) {
+        // The card was settled elsewhere meanwhile (failed, cancelled or
+        // completed): answer with what is recorded, never revive it.
+        const { data: current } = await admin.from('snapshots')
+          .select('id, project_id, image_url, video_meta').eq('id', snapshotId).maybeSingle()
+        const currentStatus = (current?.video_meta as VideoMeta | undefined)?.status
+        if (current && currentStatus && currentStatus !== 'completed' && currentStatus !== 'processing') {
+          return resolveVideoSnapshotStatus({ ...options, snap: current as VideoSnapshotRow })
+        }
+      }
     }
     if (copies) persistAfterStatus(defer, { admin, ownerUserId, snap, meta, providerUrl: result.videoUrl, timeoutMs: persistTimeoutMs })
     // Return completed immediately with the provider URL; the copy replaces it.

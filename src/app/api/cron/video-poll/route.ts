@@ -87,18 +87,21 @@ export async function GET(req: NextRequest) {
       if ((await settleRemotionExportSnapshot(admin, snap, job))?.changed) processed++
       continue
     }
-    if (!ownerUserId) continue
     // Copy-first models and Makaron jobs with their own lifecycle never time out here.
     const timesOut = !keepsProcessingUntilStored(vm) && !happyWanTaskProvider(vm.taskId) && !videoProviderFor(vm.taskId).storesOutput
     const createdAt = vm.createdAt || snap.created_at
     const createdAtMs = new Date(createdAt).getTime()
     const age = Number.isFinite(createdAtMs) ? Date.now() - createdAtMs : 0
+    if (!ownerUserId) {
+      if (timesOut && age > 30 * 60 * 1000 && await tryHandleVideoFailure(snap.id, 'Timed out after 30 minutes')) processed++
+      continue
+    }
 
     try {
       // Nobody is waiting on this response: finish the copy and poster inline.
       const work: Array<() => Promise<void>> = []
       const { outcome } = await resolveVideoSnapshotStatus({
-        admin, snap, ownerUserId, locale: 'en', waitBriefly: false, persistTimeoutMs: 90_000,
+        admin, snap, ownerUserId, locale: 'en', waitBriefly: false, persistTimeoutMs: 90_000, force: true,
         defer: (kind, task) => { if (kind !== 'remotion-drain') work.push(task) },
       })
       for (const task of work) await task()

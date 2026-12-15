@@ -19,6 +19,9 @@ export interface GetVideoStatusResult {
   actualResolution?: '480p' | '720p' | '1080p' | '2k' | '4k';
   enhancementStatus?: 'processing' | 'completed' | 'failed';
   message: string;
+  /** Measured output size, when the job knows it. */
+  width?: number
+  height?: number
 }
 
 type ProviderResult = Awaited<ReturnType<VideoProvider['query']>>;

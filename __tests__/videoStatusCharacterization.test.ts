@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { readFileSync } from 'fs'
+import path from 'path'
 /**
  * Characterization of every place that advances an async video's status.
  * Each entry point (App snapshot route, Agent run route, cron, MCP status,
@@ -172,6 +174,8 @@ describe('App snapshot status', () => {
     expect(p.upload).toHaveBeenCalledWith(p.db, 'owner', 'p', 'snap', expect.any(Uint8Array))
     expect(p.db!.writes[1].value.video_meta).toMatchObject({ status: 'completed', videoUrl: STORED, providerUrl: 'https://provider/v.mp4', width: 720, height: 1280, videoPath: 'owner/p/videos/snap.mp4' })
     expect(p.db!.writes[0].filters).toContainEqual(['eq', 'video_meta->>status', 'processing'])
+    // The copy never finishes a card that failed or was cancelled meanwhile.
+    expect(p.db!.writes[1].filters).toContainEqual(['in', 'video_meta->>status', ['processing', 'completed']])
     expect(p.poster).toHaveBeenCalledWith(expect.objectContaining({ snapshotId: 'snap', videoUrl: STORED, videoBuffer: expect.any(Uint8Array) }))
   })
 
@@ -229,6 +233,18 @@ describe('App snapshot status', () => {
     expect(tasks).toHaveLength(0)
   })
 
+  it('answers with the recorded state when the card was cancelled meanwhile', async () => {
+    p.evolink.mockResolvedValue({ status: 'completed', videoUrl: 'https://provider/v.mp4' })
+    p.db = makeDb({ snapshots: { id: 'snap', project_id: 'p', image_url: 'placeholder.png', video_meta: { status: 'abandoned', taskId: 'task-unified-1' } } })
+    const lost = { ...p.db, from: (table: string) => {
+      const q = p.db!.from(table) as Record<string, unknown>
+      return { ...q, update: (value: Record<string, unknown>) => ({ eq: () => ({ eq: () => ({ select: () => ({ maybeSingle: async () => ({ data: null }) }) }) }), value }) }
+    } }
+    const { body, outcome } = await resolveVideoSnapshotStatus({ admin: lost as never, snap: { id: 'snap', project_id: 'p', video_meta: { status: 'processing', taskId: 'task-unified-1' } }, ownerUserId: 'owner', locale: 'en', defer })
+    expect(body).toMatchObject({ status: 'abandoned' })
+    expect(outcome.status).toBe('abandoned')
+  })
+
   it('lets the Retake job own its snapshot', async () => {
     p.retake.mockResolvedValue({ success: true, status: 'completed', videoUrl: STORED, message: 'done' })
     const { body } = await run({ status: 'processing', taskId: RETAKE })
@@ -240,8 +256,9 @@ describe('App snapshot status', () => {
   })
 
   it('records pipeline stage fields on completion', async () => {
-    p.pipeline.mockResolvedValue({ success: true, status: 'completed', videoUrl: STORED, stage: 'completed', baseVideoUrl: 'https://cdn.makaron.app/storage/base.mp4', enhancementStatus: 'completed', requestedResolution: '1080p', actualResolution: '1080p', message: 'HD' })
+    p.pipeline.mockResolvedValue({ success: true, status: 'completed', videoUrl: STORED, stage: 'completed', baseVideoUrl: 'https://cdn.makaron.app/storage/base.mp4', enhancementStatus: 'completed', requestedResolution: '1080p', actualResolution: '1080p', width: 1080, height: 1920, message: 'HD' })
     await run({ status: 'processing', taskId: PIPELINE, resolution: '480p' })
+    expect(p.db!.writes[0].value.video_meta).toMatchObject({ width: 1080, height: 1920 })
     expect(p.db!.writes[0].value.video_meta).toMatchObject({ status: 'completed', videoUrl: STORED, pipelineStage: 'completed', baseVideoUrl: 'https://cdn.makaron.app/storage/base.mp4', enhancementStatus: 'completed', requestedResolution: '1080p', resolution: '1080p' })
     // The pipeline saved its output already: no second upload.
     expect(tasks.map(([kind]) => kind)).toEqual(['poster'])
@@ -335,6 +352,13 @@ describe('stale video cron', () => {
     calledOnly(fn, args)
   })
 
+  it('times out an ownerless card after 30 minutes without asking the provider', async () => {
+    p.db = makeDb({ snapshots: [{ id: 'snap', project_id: 'p', image_url: null, created_at: new Date(Date.now() - 31 * 60_000).toISOString(), projects: null, video_meta: { status: 'processing', taskId: 'task-unified-1' } }], remotion_export_jobs: [] })
+    await cronGET({ headers: new Headers({ authorization: 'Bearer test' }) } as NextRequest)
+    expect(p.evolink).not.toHaveBeenCalled()
+    expect(p.fail).toHaveBeenCalledWith('snap', 'Timed out after 30 minutes')
+  })
+
   it('copies ordinary provider completions before provider URLs expire', async () => {
     p.evolink.mockResolvedValue({ taskId: 'task-unified-1', status: 'completed', videoUrl: 'https://provider/v.mp4' })
     expect(await cron({ status: 'processing', taskId: 'task-unified-1' })).toMatchObject({ processed: 1 })
@@ -356,7 +380,7 @@ describe('stale video cron', () => {
     await cron({ status: 'processing', taskId: 'modelstudio-happywan-1', model: 'happywan' })
     expect(p.upload).toHaveBeenCalledOnce()
     expect(p.db!.writes[0].value.video_meta).toMatchObject({ status: 'completed', videoUrl: STORED, videoPath: 'owner/p/videos/snap.mp4' })
-    expect(p.db!.writes[0].filters).toContainEqual(['eq', 'video_meta->>status', 'processing'])
+    expect(p.db!.writes[0].filters).toContainEqual(['in', 'video_meta->>status', ['processing', 'completed']])
   })
 
   it('fails and times out stale tasks', async () => {
@@ -462,5 +486,13 @@ describe('agent run route', () => {
     const item = await runRoute(null, [{ type: 'animation_task', seq: 1, data: { taskId: 'kling-1' } }], { id: 'anim', status: 'processing', project_id: 'p', projects: { user_id: 'owner' } })
     expect(item).toMatchObject({ status: 'completed', url: 'https://provider/v.mp4' })
     expect(p.db!.writes[0]).toMatchObject({ table: 'project_animations', value: { status: 'completed', video_url: 'https://provider/v.mp4' } })
+  })
+})
+
+describe('sources keep status reads light', () => {
+  const read = (file: string) => readFileSync(path.join(__dirname, '..', file), 'utf8')
+  it('runs no Remotion export from a CLI status read, and the sweep always asks the provider', () => {
+    expect(read('src/app/api/agent/run/[id]/route.ts')).toContain("if (kind !== 'remotion-drain') after(task)")
+    expect(read('src/app/api/cron/video-poll/route.ts')).toContain('persistTimeoutMs: 90_000, force: true')
   })
 })

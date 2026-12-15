@@ -214,3 +214,5 @@ xAI 和没配账户回调的 MuleRouter、百炼只能拿到“限频”这一�
 - 这一版挂上的：EvoLink（Seedance 2、MAGI-2、Kling 4）、fal（H3 Max Turbo、Sync 口型）。暂未挂：Gemini（Beta）、MiniMax（要握手）、方舟直连（当前不走）、超分流水线（任务 ID 对不上快照）、MuleRouter / 百炼（只能账户级配置）、xAI（不支持）。
 - 没有快照的 MCP 任务收到回调后不处理，仍由定时任务结算。
 - 两个迁移都只写了文件、没有执行：`20261215140000_video_task_checks.sql`、`20261215141000_snapshot_video_task_index.sql`（线上建索引请用 CONCURRENTLY 单独执行）。
+- 独立审查后补的：run 接口查状态时不再顺带跑 Remotion 导出；定时任务一律强制问服务商再判超时；没写进库的完成按库里的状态回答（不会把已取消/已失败的卡片说成完成）；转存只完成 processing/completed 的卡片；超分流水线带上实测宽高；找不到所有者的卡片照旧 30 分钟超时；Agent 报告完成前最多等 30 秒让别人的转存落地。
+- 已知未处理：EvoLink 回调的任务前缀是空串，所以它的回调签名对所有 EvoLink 任务都有效；最坏情况只是被人用来刷查询（结果一律回查，伪造不了），开回调前可以再收紧。

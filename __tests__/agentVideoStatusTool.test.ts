@@ -64,6 +64,18 @@ describe('get_video_status waiting', () => {
     expect(result.body.status).toBe('processing');
   });
 
+  it('gives another caller a moment to finish the storage copy before reporting', async () => {
+    const { deps } = fakeClock([{ status: 'completed', videoUrl: 'https://provider.example/v.mp4' }]);
+    const saved = [
+      { ...video('s2', 'task-unified-1', 'completed'), video_meta: { taskId: 'task-unified-1', status: 'completed', videoUrl: 'https://provider.example/v.mp4' } },
+      { ...video('s2', 'task-unified-1', 'completed'), video_meta: { taskId: 'task-unified-1', status: 'completed', videoUrl: 'https://cdn.makaron.app/storage/v1/object/public/images/o/p/videos/s2.mp4' } },
+    ];
+    deps.readSnapshot = vi.fn(async () => saved.shift() ?? saved[0]) as never;
+    const result = await checkVideoStatus(video('s2', 'task-unified-1'), 60, deps);
+    expect(deps.sleep).toHaveBeenCalledWith(2_000, undefined);
+    expect(result.meta?.videoUrl).toContain('/storage/');
+  });
+
   it('checks again at the cadence the status engine suggests', async () => {
     const { deps } = fakeClock([
       { status: 'processing', nextPollAfterMs: 500 },

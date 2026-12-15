@@ -484,7 +484,9 @@ export async function GET(
             let outcome: VideoSnapshotOutcome;
             try {
               ({ outcome } = await resolveVideoSnapshotStatus({
-                admin, snap, ownerUserId, locale, waitBriefly: false, defer: (_kind, task) => after(task),
+                admin, snap, ownerUserId, locale, waitBriefly: false,
+                // Status reads never run Remotion exports; the export worker does.
+                defer: (kind, task) => { if (kind !== 'remotion-drain') after(task); },
               }));
             } catch {
               rendering();

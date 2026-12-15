@@ -27,7 +27,9 @@ async function save(job: Job, patch: Record<string, unknown>, token?: string) {
 }
 function status(job: Job): GetVideoStatusResult {
   const failed = job.stage === 'failed', completed = job.stage === 'completed'
+  const dims = completed ? (job.output_url ? job.output_meta : job.source_meta) as { width?: unknown; height?: unknown } | undefined : undefined
   return { success: !failed, status: failed ? 'failed' : completed ? 'completed' : 'processing',
+    ...(typeof dims?.width === 'number' && typeof dims?.height === 'number' ? { width: dims.width, height: dims.height } : {}),
     ...(completed ? { videoUrl: job.output_url || job.base_url } : {}), baseVideoUrl: job.base_url,
     stage: job.stage, requestedResolution: job.resolution,
     actualResolution: job.upscale_failed ? '480p' : completed ? job.resolution : undefined,
