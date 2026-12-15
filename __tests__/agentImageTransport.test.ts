@@ -87,3 +87,107 @@ describe('Agent original image transport', () => {
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'error', signal: expect.any(AbortSignal) });
   });
 });
+
+describe('DeepSeek oversized owned stills', () => {
+  const MiB = 1024 * 1024;
+  const largePng = () => sharp({
+    create: { width: 1800, height: 2400, channels: 3, background: '#0582dd' },
+  }).png({ compressionLevel: 0 }).toBuffer();
+
+  it.each([true, false])('sends a decodable full-frame copy with Content-Length=%s', async declared => {
+    const png = await largePng();
+    expect(png.length).toBeGreaterThan(8 * MiB);
+    const fetchMock = vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(png.subarray(0, 4));
+        controller.enqueue(png.subarray(4, 7 * MiB));
+        controller.enqueue(png.subarray(7 * MiB));
+        controller.close();
+      },
+    }), { headers: {
+      'content-type': 'image/png',
+      ...(declared ? { 'content-length': String(png.length) } : {}),
+    } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const snapshot = { image_url: url };
+    const selected = selectNativeVisionImages([snapshot], { supportsImageInput: true, currentSnapshotIndex: 0 });
+    expect(await prepareAgentImageTransport(selected, undefined, false)).toEqual(selected);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const prepared = await prepareAgentImageTransport([...selected, { source: url, mediaIndex: 3 }]);
+    const content = buildNativeVisionUserContent('Test', await prepareAgentImageTransport(prepared));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(snapshot.image_url).toBe(url);
+    expect(content[1]).toMatchObject({ text: 'Image attached for <<<media_1>>>:' });
+    expect(content[3]).toMatchObject({ text: 'Image attached for <<<media_3>>>:' });
+    expect(content[2]).toEqual(content[4]);
+    const file = content[2];
+    if (file.type !== 'file' || file.data instanceof URL) throw new Error('Expected inline image');
+    expect(file.mediaType).toBe('image/jpeg');
+    const bytes = Buffer.from(file.data.data, 'base64');
+    expect(bytes.length).toBeLessThanOrEqual(2 * MiB);
+    const { data, info } = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
+    expect(info).toMatchObject({ width: 1152, height: 1536 });
+    expect([...data.subarray(0, 3)].every((v, i) => Math.abs(v - [5, 130, 221][i]) < 4)).toBe(true);
+  });
+
+  it('limits large reads to one per batch and preserves the small-image path', async () => {
+    const png = await largePng();
+    const cancel = vi.fn();
+    const small = new Uint8Array([1, 2, 3]);
+    const headers = { 'content-type': 'image/png', 'content-length': String(png.length) };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(new Uint8Array(png), { headers }))
+      .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { headers }))
+      .mockResolvedValueOnce(new Response(small, { headers: { 'content-type': 'image/png' } })));
+    const sources = [url, url + '?second', url + '?small'];
+    const result = await prepareAgentImageTransport(sources.map(source => ({ source })));
+    expect(result[0].source).toMatch(/^data:image\/jpeg;base64,/);
+    expect(result[1].source).toBe(sources[1]);
+    expect(result[2].source).toBe('data:image/png;base64,AQID');
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels oversize headers and streams, even if the declared size is smaller', async () => {
+    const cancel = vi.fn();
+    const chunk = new Uint8Array(1024 * 1024);
+    chunk.set([137, 80, 78, 71, 13, 10, 26, 10]);
+    const fetchMock = vi.fn(async () => new Response(new ReadableStream({
+      pull(controller) { controller.enqueue(chunk); }, cancel,
+    }), { headers: { 'content-type': 'image/png', 'content-length': String(9 * MiB) } }));
+    vi.stubGlobal('fetch', fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), {
+      headers: { 'content-type': 'image/png', 'content-length': String(32 * MiB + 1) },
+    })));
+    for (let i = 0; i < 2; i++) {
+      expect((await prepareAgentImageTransport([{ source: url }]))[0].source).toBe(url);
+    }
+    expect(cancel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([[1, 2_000], [9, 18_000]])('bounds the download time for a %i MiB response', async (size, timeout) => {
+    vi.useFakeTimers();
+    try {
+      const aborted = vi.fn();
+      vi.stubGlobal('fetch', vi.fn(async (_url, { signal }) => new Response(new ReadableStream({
+        start(controller) {
+          signal.addEventListener('abort', () => { aborted(); controller.error(signal.reason); });
+        },
+      }), { headers: { 'content-type': 'image/png', 'content-length': String(size * MiB) } })));
+      const pending = prepareAgentImageTransport([{ source: url }]);
+      await vi.advanceTimersByTimeAsync(timeout - 1);
+      expect(aborted).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(aborted).toHaveBeenCalledTimes(1);
+      expect((await pending)[0].source).toBe(url);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects over-limit dimensions before resizing', async () => {
+    const png = await sharp({ create: { width: 5000, height: 4100, channels: 3, background: 'black' } }).png().toBuffer();
+    const bytes = new Uint8Array(9 * MiB);
+    bytes.set(png);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes, { headers: { 'content-type': 'image/png' } })));
+    expect((await prepareAgentImageTransport([{ source: url }]))[0].source).toBe(url);
+  });
+});
