@@ -1,4 +1,7 @@
-import { mkdir, writeFile } from 'fs/promises'
+import { createWriteStream } from 'fs'
+import { mkdir, statfs } from 'fs/promises'
+import { pipeline } from 'stream/promises'
+import { mediaContentTypeFor } from './media-content-type'
 import { ASSEMBLE_SANDBOX_INPUTS, planSandboxInputUpload, SandboxInputChangedError, uploadMediaSandboxInputs } from './media-sandbox-upload'
 import path from 'path'
 import type { MediaInputFile, MediaItem } from './media-sandbox'
@@ -27,6 +30,8 @@ export interface VercelMediaSandboxOptions {
 interface SandboxOutputManifest {
   path: string
   relativePath: string
+  size: number
+  implicit?: boolean
 }
 
 interface SandboxExecutionManifest {
@@ -35,6 +40,27 @@ interface SandboxExecutionManifest {
 }
 
 export { SandboxInputChangedError }
+
+// Workspace uploads go to the images bucket. Bound each buffered upload and
+// check aggregate temporary disk space separately before retrieving any files.
+export function checkMediaOutputSize(size: number) {
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid media output size')
+  if (size > 500 * 1024 * 1024) {
+    throw new Error('Media output exceeds 500 MiB. Compress or split it and return only final files. Keep scratch files in workDir.')
+  }
+}
+
+async function readManifest(stream: NodeJS.ReadableStream) {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of stream) {
+    const data = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+    size += data.length
+    if (size > 4 * 1024 * 1024) throw new Error('Sandbox result exceeds 4 MiB. Return paths instead of inline data.')
+    chunks.push(data)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as SandboxExecutionManifest & { error?: string }
+}
 
 export class VercelMediaSandboxExecutionError extends Error {
   constructor(message: string) {
@@ -207,6 +233,11 @@ async function downloadFile(url, filePath) {
 
 const requestedOutputs = [];
 
+function outputSource(localPath) {
+  const file = path.resolve(OUTPUT_DIR, localPath);
+  return fs.existsSync(file) ? file : path.resolve(localPath);
+}
+
 function outputTarget(localPath) {
   const resolved = path.resolve(localPath);
   if (resolved === OUTPUT_DIR || resolved.startsWith(OUTPUT_DIR + path.sep)) return resolved;
@@ -214,7 +245,7 @@ function outputTarget(localPath) {
 }
 
 async function saveOutput(localPath, workspacePath, contentType) {
-  const sourcePath = path.resolve(localPath);
+  const sourcePath = outputSource(localPath);
   const targetPath = outputTarget(sourcePath);
   await fsp.mkdir(path.dirname(targetPath), {recursive: true});
   if (sourcePath !== targetPath) await fsp.copyFile(sourcePath, targetPath);
@@ -232,41 +263,55 @@ async function saveToWorkspace(workspacePath, content, contentType) {
   return {success: true, ...output};
 }
 
-function resultOutputs(result) {
-  const values = [];
-  if (result && typeof result === 'object') {
-    if (typeof result.path === 'string') values.push(result);
-    if (Array.isArray(result.outputs)) values.push(...result.outputs);
-  }
-  values.push(...requestedOutputs);
-  return values.filter(item => item && typeof item.path === 'string');
-}
-
 async function materializeOutputs(result) {
-  const seen = new Set();
-  for (const output of resultOutputs(result)) {
-    const sourcePath = path.resolve(output.path);
-    if (!fs.existsSync(sourcePath)) continue;
+  const declared = Array.isArray(result?.outputs) ? result.outputs
+    : result?.path || result?.file || result?.outputPath || result?.storageUrl ? [result] : [];
+  const explicit = [];
+  const files = new Map();
+
+  async function add(filePath, implicit) {
+    const stat = await fsp.stat(filePath);
+    if (!stat.isFile()) throw new Error('Expected an output file, not a directory');
+    files.set(filePath, {path: filePath, relativePath: path.relative(OUTPUT_DIR, filePath), size: stat.size, implicit});
+  }
+
+  for (const entry of [...declared, ...requestedOutputs]) {
+    const item = typeof entry === 'string' ? {path: entry} : entry;
+    const value = item?.path || item?.file || item?.outputPath;
+    const nested = value && typeof value === 'object' ? value : null;
+    if (item?.storageUrl || nested?.storageUrl) {
+      explicit.push(item);
+      continue;
+    }
+    const localPath = nested ? nested.path : value;
+    const workspacePath = item?.workspacePath || nested?.workspacePath || localPath;
+    const saved = workspacePath && requestedOutputs.find(output => output.workspacePath === workspacePath);
+    const source = saved?.path || localPath;
+    if (typeof source !== 'string' || !source) throw new Error('Return an output path or a saveOutput descriptor.');
+    const sourcePath = outputSource(source);
     const targetPath = outputTarget(sourcePath);
-    await fsp.mkdir(path.dirname(targetPath), {recursive: true});
-    if (targetPath !== sourcePath) await fsp.copyFile(sourcePath, targetPath);
-    output.path = targetPath;
-    seen.add(targetPath);
+    if (!files.has(targetPath)) {
+      if (targetPath !== sourcePath) await fsp.copyFile(sourcePath, targetPath);
+      await add(targetPath, false);
+      explicit.push({...nested, ...item, path: targetPath});
+    } else {
+      // A returned path and a saveOutput request may refer to the same file.
+      const existing = explicit.find(output => output.path === targetPath);
+      existing.workspacePath ??= item.workspacePath;
+      existing.contentType ??= item.contentType;
+    }
   }
 
   async function walk(directory) {
-    const entries = await fsp.readdir(directory, {withFileTypes: true}).catch(() => []);
-    for (const entry of entries) {
+    for (const entry of await fsp.readdir(directory, {withFileTypes: true})) {
       const fullPath = path.join(directory, entry.name);
       if (entry.isDirectory()) await walk(fullPath);
-      else seen.add(fullPath);
+      else if (entry.isFile()) await add(fullPath, true);
     }
   }
-  await walk(OUTPUT_DIR);
-  return [...seen].map(filePath => ({
-    path: filePath,
-    relativePath: path.relative(OUTPUT_DIR, filePath),
-  }));
+  if (explicit.length) result = {...result, outputs: explicit};
+  else if (result?.type !== 'text' && !Array.isArray(result?.outputs)) await walk(OUTPUT_DIR);
+  return {result, outputs: [...files.values()]};
 }
 
 async function main() {
@@ -318,8 +363,7 @@ async function main() {
     }
   }
 
-  const outputs = await materializeOutputs(result);
-  await fsp.writeFile(RESULT_PATH, JSON.stringify({result, outputs}));
+  await fsp.writeFile(RESULT_PATH, JSON.stringify(await materializeOutputs(result)));
 }
 
 main().catch(async error => {
@@ -348,6 +392,7 @@ export async function runNodeMediaCodeInVercelSandbox(
   }
   stage('create')
   const sandbox = await Sandbox.create(createOptions)
+  let executionStarted = false
 
   try {
     stage('prepare_inputs')
@@ -416,6 +461,7 @@ export async function runNodeMediaCodeInVercelSandbox(
     }
 
     stage('vm_run')
+    executionStarted = true
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), options.timeoutMs)
     let command
@@ -447,14 +493,14 @@ export async function runNodeMediaCodeInVercelSandbox(
     }
 
     stage('read_result', { exitCode: command.exitCode })
-    const manifestBuffer = await sandbox.readFileToBuffer({ path: SANDBOX_RESULT_PATH })
+    const manifestStream = await sandbox.readFile({ path: SANDBOX_RESULT_PATH })
     const stderr = await command.stderr().catch(() => '')
-    if (!manifestBuffer) {
+    if (!manifestStream) {
       throw new VercelMediaSandboxExecutionError(
         `Vercel media Sandbox did not produce a result (exit ${command.exitCode}): ${stderr.slice(-8000)}`,
       )
     }
-    const manifest = JSON.parse(manifestBuffer.toString('utf8')) as SandboxExecutionManifest & { error?: string }
+    const manifest = await readManifest(manifestStream)
     if (command.exitCode !== 0 || manifest.error) {
       const executionError = manifest.error || `Vercel media Sandbox exited ${command.exitCode}`
       const processOutput = stderr.trim()
@@ -465,18 +511,38 @@ export async function runNodeMediaCodeInVercelSandbox(
       )
     }
 
-    stage('retrieve_outputs', { files: manifest.outputs.length })
+    const outputs = manifest.outputs.filter(file => !file.implicit || mediaContentTypeFor(file.relativePath))
+    let outputBytes = 0
+    for (const output of outputs) {
+      checkMediaOutputSize(output.size)
+      outputBytes += output.size
+    }
+    if (outputBytes > 0) {
+      const disk = await statfs(options.localOutputDir)
+      if (outputBytes > disk.bavail * disk.bsize) {
+        throw new Error('Insufficient temporary disk. Return fewer or smaller outputs and keep scratch files in workDir.')
+      }
+    }
+    stage('retrieve_outputs', { files: outputs.length, outputBytes })
     const pathMap = new Map<string, string>()
-    for (const output of manifest.outputs) {
+    for (const output of outputs) {
       const relativePath = output.relativePath
         .split(/[\\/]+/)
         .filter(part => part && part !== '.' && part !== '..')
         .join(path.sep)
       const localPath = path.join(options.localOutputDir, relativePath || safeFileName(output.path, 'output.bin'))
-      const body = await sandbox.readFileToBuffer({ path: output.path })
-      if (!body) continue
       await mkdir(path.dirname(localPath), { recursive: true })
-      await writeFile(localPath, body)
+      const body = await sandbox.readFile({ path: output.path })
+      if (!body) throw new Error('Sandbox output is missing. Check the returned path.')
+      let bytes = 0
+      await pipeline(body, async function* (source) {
+        for await (const chunk of source) {
+          bytes += chunk.length
+          if (bytes > output.size) throw new Error('Sandbox output grew during retrieval. Await all writes before returning.')
+          yield chunk
+        }
+      }, createWriteStream(localPath, { flags: 'wx' }))
+      if (bytes !== output.size) throw new Error('Incomplete Sandbox output download. Check the output size.')
       pathMap.set(output.path, localPath)
     }
 
@@ -485,6 +551,13 @@ export async function runNodeMediaCodeInVercelSandbox(
       result: rewriteSandboxPaths(manifest.result, pathMap),
       sandboxId: sandbox.sandboxId,
     }
+  } catch (error) {
+    // Never re-execute Agent code locally after dispatch, even on an SDK or disk error.
+    if (!executionStarted || error instanceof VercelMediaSandboxExecutionError) throw error
+    const message = (error as NodeJS.ErrnoException)?.code === 'ENOSPC'
+      ? 'Insufficient temporary disk. Return fewer or smaller files.'
+      : error instanceof Error ? error.message : String(error)
+    throw new VercelMediaSandboxExecutionError(`Sandbox execution or output retrieval failed: ${message}`)
   } finally {
     await sandbox.stop().catch(() => {})
   }
