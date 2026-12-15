@@ -213,7 +213,7 @@ export function useProject(projectId: string, userId: string) {
 
     const animations: ProjectAnimation[] = dbAnimations.map(row => {
       const taskId = (row.piapi_task_id as string) ?? null;
-      const videoModel = taskId?.startsWith('mr-wan30-prime-pro-') || taskId?.startsWith('mr-wan30-prime-')
+      const videoModel = taskId?.startsWith('k45-') ? 'kling-4.5' : taskId?.startsWith('mr-wan30-prime-pro-') || taskId?.startsWith('mr-wan30-prime-')
         ? 'wan-3.0-prime'
         : taskId?.startsWith('mr-wan30-pro-') || taskId?.startsWith('mr-wan30-')
           ? 'wan-3.0'

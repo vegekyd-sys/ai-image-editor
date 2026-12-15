@@ -109,6 +109,9 @@ export async function GET(req: NextRequest) {
       if (vm.taskId.startsWith('video-retake-')) {
         const { advanceVideoRetake } = await import('@/lib/video-retake')
         result = { taskId: vm.taskId, ...await advanceVideoRetake(vm.taskId, ownerUserId) }
+      } else if (vm.taskId.startsWith('k45-')) {
+        const { pollKling45 } = await import('@/lib/fal-kling45')
+        result = { taskId: vm.taskId, ...await pollKling45(vm.taskId, ownerUserId) }
       } else if (vm.taskId.startsWith('video-pipeline-')) {
         const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline')
         result = { taskId: vm.taskId, ...await advanceVideoPipeline(vm.taskId, ownerUserId) }
@@ -153,7 +156,7 @@ export async function GET(req: NextRequest) {
         if (vm.taskId.startsWith('video-retake-')) processed++
         else if (await tryHandleVideoFailure(snap.id, result.error)) processed++
       } else if (result.status === 'completed' && result.videoUrl) {
-        const updatedMeta = { ...vm, status: 'completed' as const, videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? vm.resolution } : {}) }
+        const updatedMeta = { ...vm, status: 'completed' as const, videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.draftExpiresAt ? { draftExpiresAt: result.draftExpiresAt } : {}), ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? vm.resolution } : {}) }
         if (needsPermanentSource && ownerUserId) {
           const { uploadVideo } = await import('@/lib/supabase/storage')
           const response = await fetch(result.videoUrl, { signal: AbortSignal.timeout(90_000) })
@@ -187,12 +190,12 @@ export async function GET(req: NextRequest) {
         processed++
       }
       // still processing after 30min → mark timeout
-      if (!needsPermanentSource && result.status !== 'completed' && result.status !== 'failed' && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
+      if (!needsPermanentSource && result.status !== 'completed' && result.status !== 'failed' && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('k45-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
         if (await tryHandleVideoFailure(snap.id, 'Timed out after 30 minutes')) processed++
       }
     } catch (e) {
       console.error(`[cron/video-poll] Error polling ${snap.id}:`, e)
-      if (!needsPermanentSource && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
+      if (!needsPermanentSource && !vm.taskId.startsWith('video-retake-') && !vm.taskId.startsWith('k45-') && !vm.taskId.startsWith('video-pipeline-') && age > 30 * 60 * 1000) {
         if (await tryHandleVideoFailure(snap.id, 'Provider polling failed after 30 minutes')) processed++
       }
     }

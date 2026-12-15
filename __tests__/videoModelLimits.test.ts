@@ -34,13 +34,13 @@ describe('video model reference limits', () => {
     expect(prepared.prompt).not.toContain('<<<media_')
   })
 
-  it('keeps reference-to-video as the global default with one explicit H3 Max I2V exception', () => {
+  it('keeps reference-to-video as the global default except explicit H3 Max and Kling 4.5 frame routes', () => {
     const imageCapableModels = listVideoModelCapabilities()
       .filter(capability => capability.maxImageReferences !== 0)
 
     expect(imageCapableModels.length).toBeGreaterThan(0)
     for (const capability of imageCapableModels) {
-      if (capability.id === 'minimax-h3-max') {
+      if (capability.id === 'minimax-h3-max' || capability.id === 'kling-4.5') {
         expect(capability.defaultImageWorkflow).toBe('image-to-video')
         expect(capability.supportsExplicitImageToVideo).toBe(true)
         expect(resolveVideoImageWorkflow({

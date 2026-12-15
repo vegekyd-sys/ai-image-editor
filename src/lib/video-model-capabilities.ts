@@ -38,7 +38,7 @@ export interface VideoModelCapability {
   defaultResolution?: VideoResolution
   supportedAspectRatios?: VideoAspectRatio[]
   estimatedCostPerSecondUsdByResolution?: Partial<Record<VideoResolution, number>>
-  provider?: 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
+  provider?: 'fal-kling45' | 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
   providerModel?: string
   /** Selection policy is exposed with capabilities; live totals still come from quoteVideo. */
   highCostResolutions?: VideoResolution[]
@@ -113,6 +113,16 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
     estimatedCostPerSecondUsdByResolution: HAPPYWAN_RATES,
     estimatedInputCostUsdPerVideoSecondByResolution: HAPPYWAN_RATES,
     provider: HAPPYWAN_PROVIDER, providerModel: HAPPYWAN_MODEL,
+  },
+  'kling-4.5': {
+    id: 'kling-4.5', label: 'Kling 4.5 Preview', minOutputDuration: 3, maxOutputDuration: 45,
+    maxReferenceVideoDuration: 0, supportsVideoReference: false, supportsBaseVideoEdit: false,
+    defaultImageWorkflow: 'image-to-video', supportsExplicitImageToVideo: true, longVideoChunkSeconds: 45, maxPromptCharacters: 52000,
+    maxImageReferences: 2, maxVideoReferences: 0, maxAudioReferences: 0, maxTotalReferences: 2,
+    supportedResolutions: ['480p', '1080p'], defaultResolution: '480p',
+    supportedAspectRatios: ['16:9','9:16','1:1','4:3','3:4','21:9'],
+    estimatedCostPerSecondUsdByResolution: { '480p': .049, '1080p': .197 },
+    provider: 'fal-kling45', providerModel: 'kling/v4.5-preview/text-to-video',
   },
   'kling-4': {
     id: 'kling-4',
@@ -675,6 +685,7 @@ export function normalizeVideoModelId(model?: string | null): string {
   if (!model) return DEFAULT_MODEL_ID
   const normalized = String(model).trim().toLowerCase()
   if (['kling-o3', 'kling-o3-video', 'kling-v3-omni', 'kling-3', 'kling-3.0'].includes(normalized)) return 'kling'
+  if (['kling45', 'kling-4.5-preview', 'kling 4.5', 'kling 4.5 preview'].includes(normalized)) return 'kling-4.5'
   if (['kling4', 'kling-4.0', 'kling 4.0', 'kling 4'].includes(normalized)) return 'kling-4'
   if (['kling4-flash', 'kling-4.0-flash', 'kling 4.0 flash', 'kling 4 flash'].includes(normalized)) return 'kling-4-flash'
   if (['seedance25-flash', 'seedance-2-5-flash', 'seedance 2.5 flash'].includes(normalized)) return 'seedance-2.5-flash'
@@ -899,7 +910,7 @@ function getSeedanceProviderBase(model?: string | null): string | undefined {
 
 export function supportsNativeTextToVideo(model?: string | null): boolean {
   const id = normalizeVideoModelId(model)
-  return id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
+  return id === 'kling-4.5' || id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
 }
 
 export function resolveVideoProviderModel(options: {
@@ -935,6 +946,7 @@ export function resolveVideoProviderModel(options: {
     return options.operation === 'edit' ? `${prefix}-video-edit` : hasReferenceMedia ? `${prefix}-reference-to-video` : `${prefix}-text-to-video`
   }
 
+  if (route.model === 'kling-4.5') return hasReferenceMedia ? 'kling/v4.5-preview/image-to-video' : 'kling/v4.5-preview/text-to-video'
   if (route.model === 'fal-h3-max') return hasReferenceMedia ? 'minimax/h3-max/reference-to-video' : 'minimax/h3-max/text-to-video'
 
   if (route.model === 'minimax-h3-max') {
@@ -1190,7 +1202,7 @@ export function resolveVideoOutputDuration(options: {
   }
   if (options.requestedDuration != null) return options.requestedDuration
   if (normalizedModel === 'magi-2') return undefined
-  if (normalizedModel === 'minimax-h3-max') return 5
+  if (normalizedModel === 'kling-4.5' || normalizedModel === 'minimax-h3-max') return 5
   if (options.operation === 'extend' && normalizeVideoModelId(options.model) === 'google-omni') {
     return GOOGLE_OMNI_MAX_EXTEND_SECONDS
   }
@@ -1242,6 +1254,13 @@ export function validateVideoModelRequest(options: {
   const normalizedModel = normalizeVideoModelId(options.model)
   const retirementError = getVideoModelRetirementError(normalizedModel)
   if (retirementError) return retirementError
+  if (normalizedModel === 'kling-4.5') {
+    if (options.outputDuration != null && (!Number.isInteger(options.outputDuration) || options.outputDuration < 3 || options.outputDuration > 45))
+      return 'Kling 4.5 requires 3–45 whole seconds.'
+    if (options.operation && options.operation !== 'generate' || options.hasVideoReference || options.videoReferenceCount ||
+      options.audioReferenceCount || options.voiceReferenceCount || options.imageWorkflow === 'reference-to-video' || (options.imageReferenceCount ?? 0) > 2)
+      return 'Kling 4.5 accepts text or up to two boundary frames.'
+  }
   if (normalizedModel === HAPPYWAN_MODEL) {
     if (options.imageWorkflow === 'image-to-video') {
       return 'HappyWan uses images as subject references. First-frame, last-frame and dual-frame modes are unavailable.'

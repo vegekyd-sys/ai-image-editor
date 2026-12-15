@@ -87,6 +87,9 @@ async function pollVideoProvider(taskId: string, userId?: string): Promise<{ tas
   if (taskId.startsWith('video-retake-')) {
     const { advanceVideoRetake } = await import('@/lib/video-retake');
     return { taskId, ...await advanceVideoRetake(taskId, userId) };
+  } else if (taskId.startsWith('k45-')) {
+    const { pollKling45 } = await import('@/lib/fal-kling45');
+    return { taskId, ...await pollKling45(taskId, userId) };
   } else if (taskId.startsWith('video-pipeline-')) {
     const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline');
     return { taskId, ...await advanceVideoPipeline(taskId, userId) };
@@ -615,7 +618,7 @@ export async function GET(
                     v.url = pollResult.videoUrl;
                     return;
                   }
-                  const updatedMeta = { ...videoMeta, status: 'completed', videoUrl: pollResult.videoUrl, ...(pollResult.stage ? { pipelineStage: pollResult.stage, baseVideoUrl: pollResult.baseVideoUrl, enhancementStatus: pollResult.enhancementStatus, requestedResolution: pollResult.requestedResolution, resolution: pollResult.actualResolution ?? videoMeta.resolution } : {}) };
+                  const updatedMeta = { ...videoMeta, status: 'completed', videoUrl: pollResult.videoUrl, ...(pollResult.draftExpiresAt ? { draftExpiresAt: pollResult.draftExpiresAt } : {}), ...(pollResult.stage ? { pipelineStage: pollResult.stage, baseVideoUrl: pollResult.baseVideoUrl, enhancementStatus: pollResult.enhancementStatus, requestedResolution: pollResult.requestedResolution, resolution: pollResult.actualResolution ?? videoMeta.resolution } : {}) };
                   await admin.from('snapshots')
                     .update({ video_meta: updatedMeta })
                     .eq('id', v.snapshot_id);

@@ -232,6 +232,7 @@ export interface VideoSourceRange {
 }
 
 export interface VideoMeta {
+  draftExpiresAt?: number;
   retake?: { start: number; end: number; sourceUrl: string; audioMode?: 'original' | 'generated'; inputDuration?: number; generationDuration?: number };
   /** Explicit provenance for source uploads vs agent/provider outputs. */
   origin?: 'source-upload' | 'external-range' | 'generated';

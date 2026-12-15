@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
       outputFormat,
       webSearch,
       maxCredits,
-      billingRequestId,
+      draftTaskId, endFrameOnly, billingRequestId,
       videoUrls,
     } = await req.json()
     const selection = resolveRequestedVideoGeneration({ model: videoModel, duration, operation: videoOperation })
@@ -77,22 +77,29 @@ export async function POST(req: NextRequest) {
     const videoRoute = resolveVideoGenerationRoute({ model: selectedVideoModel, resolution: videoResolution })
     const native4k = isSeedance25Native4k(selectedVideoModel, videoRoute.resolution)
     const isMagi2 = selectedVideoModel === 'magi-2'
+    const kling45 = selectedVideoModel === 'kling-4.5'
+    if ((draftTaskId || endFrameOnly) && !kling45) return NextResponse.json({ error: 'Select Kling 4.5 Preview.' }, { status: 400 })
     const isHappyWan = selectedVideoModel === 'happywan'
-    if (isHappyWan) {
+    const usesReservation = isHappyWan || kling45
+    if (kling45 && (videoOperation && videoOperation !== 'generate' || imageWorkflow === 'reference-to-video')) {
+      return NextResponse.json({ error: 'Kling 4.5 accepts only generation with text or boundary frames.' }, { status: 400 })
+    }
+    if (kling45 && videoUrls?.length) return NextResponse.json({ error: 'Kling 4.5 does not accept video references.' }, { status: 400 })
+    if (usesReservation) {
       const resolutionError = validateVideoResolutionRequest({ model: selectedVideoModel, resolution: videoResolution })
       if (resolutionError) return NextResponse.json({ error: resolutionError }, { status: 400 })
       if (videoOperation != null && !['generate', 'edit', 'extend'].includes(videoOperation)) {
         return NextResponse.json({ error: 'HappyWan supports generate, edit and extend.' }, { status: 400 })
       }
       if (maxCredits != null && !z.number().int().positive().safeParse(maxCredits).success) {
-        return NextResponse.json({ error: 'HappyWan credit ceiling must be a positive integer.' }, { status: 400 })
+        return NextResponse.json({ error: 'Video credit ceiling must be a positive integer.' }, { status: 400 })
       }
     }
-    const requestId = isHappyWan ? billingRequestId ?? randomUUID() : undefined
-    if (isHappyWan && !z.string().uuid().safeParse(requestId).success) {
-      return NextResponse.json({ error: 'HappyWan requires a valid billing request UUID.' }, { status: 400 })
+    const requestId = usesReservation ? billingRequestId ?? randomUUID() : undefined
+    if (usesReservation && !z.string().uuid().safeParse(requestId).success) {
+      return NextResponse.json({ error: 'Video requires a valid billing request UUID.' }, { status: 400 })
     }
-    const submitVideo = isHappyWan
+    const submitVideo = usesReservation
       ? (input: Parameters<typeof createVideo>[0]) => submitMcpVideo(input, { userId, apiKeyId: apiKeyId ?? null, toolName: 'create_video' })
       : createVideo
     if (isMagi2) {
@@ -217,7 +224,7 @@ export async function POST(req: NextRequest) {
       reservedCredits = reservation.charged
     }
     const grokSubscriptionPreferred = selectedVideoModel === 'grok' && await isGrokSubscriptionAllowedUser(userId)
-    if (!grokSubscriptionPreferred && !native4k && !isMagi2 && !isHappyWan) {
+    if (!grokSubscriptionPreferred && !native4k && !isMagi2 && !usesReservation) {
       try {
         const billingStartedAt = performance.now()
         await reserveApiCredits()
@@ -235,10 +242,11 @@ export async function POST(req: NextRequest) {
       const skillResult = await submitVideo({
         script: prompt,
         images: inputImageUrls,
-        duration: effectiveDuration,
+        duration: draftTaskId ? duration : effectiveDuration,
         aspectRatio,
         videoModel: selectedVideoModel,
-        videoResolution: isHappyWan ? videoResolution : videoRoute.resolution,
+        draftTaskId, endFrameOnly,
+        videoResolution: usesReservation ? videoResolution : videoRoute.resolution,
         projectId,
         ...(requestId ? { billingRequestId: requestId, maxCredits, billingSource: apiKeyId ? 'mcp' : 'app' } : {}),
         billingToolName: toolName,
@@ -250,7 +258,7 @@ export async function POST(req: NextRequest) {
         referenceVideoMetas: isMagi2 && providerInputVideoUrl ? [{}, ...referenceVideoMetas] : referenceVideoMetas.length ? referenceVideoMetas : undefined,
         keepOriginalSound,
         videoOperation,
-        ...(isMagi2 || isHappyWan ? {
+        ...(isMagi2 || usesReservation ? {
           imageWorkflow,
           audioUrls: Array.isArray(audioUrls) ? audioUrls : undefined,
         } : {}),
@@ -272,14 +280,14 @@ export async function POST(req: NextRequest) {
         } : undefined,
       })
       providerDuration = durationMs(providerStartedAt)
-      if (isHappyWan && skillResult.billingQuote) billingQuote = skillResult.billingQuote
+      if (usesReservation && skillResult.billingQuote) billingQuote = skillResult.billingQuote
 
       if (disclosureQuote) {
         const quote = native4kQuoteResult(disclosureQuote)
         return NextResponse.json({ ...quote, error: quote.message }, { status: 409 })
       }
       if (!skillResult.success || !skillResult.taskId) {
-        if ((native4k || isMagi2 || isHappyWan) && skillResult.submissionUncertain) return NextResponse.json({
+        if ((native4k || isMagi2 || usesReservation) && skillResult.submissionUncertain) return NextResponse.json({
           error: skillResult.message, code: 'SUBMISSION_UNCERTAIN', retryable: false,
           message: 'Credits remain reserved. Reconcile the original request; do not submit another paid job.',
         }, { status: 409 })
@@ -300,7 +308,7 @@ export async function POST(req: NextRequest) {
       }
 
       const taskId = skillResult.taskId
-      if (native4k || isMagi2 || isHappyWan) acceptedProtectedTaskId = taskId
+      if (native4k || isMagi2 || usesReservation) acceptedProtectedTaskId = taskId
       const actualVideoModel = skillResult.videoModel || selectedVideoModel
       const actualVideoRoute = resolveVideoGenerationRoute({ model: actualVideoModel, resolution: videoRoute.resolution })
       const snapshotId = requestId ?? crypto.randomUUID()
@@ -308,7 +316,7 @@ export async function POST(req: NextRequest) {
         .filter(ref => !videoRefIndices.has(ref))
         .map(ref => originalImageUrlsByIndex[ref - 1])
         .filter((u): u is string => !!u && u.startsWith('http') && !u.endsWith('.mp4'))
-      const sourceUrls = [...referencedImageUrls, ...(inputVideoUrl ? [inputVideoUrl] : []), ...autoVideoUrls].filter(Boolean)
+      const sourceUrls = kling45 && !scriptRefs.length ? inputImageUrls.filter(url => url.startsWith('https://')) : [...referencedImageUrls, ...(inputVideoUrl ? [inputVideoUrl] : []), ...autoVideoUrls].filter(Boolean)
       const providerCostUsd = skillResult.provider === 'grok-subscription' ? undefined : billingQuote.supplierCostUsd
 
       const videoMeta: VideoMeta = {
@@ -337,11 +345,11 @@ export async function POST(req: NextRequest) {
         contentFilter: actualVideoModel === 'seedance-2.5' ? contentFilter !== false : undefined,
         createdAt: new Date().toISOString(),
         creditsCharged: reservedCredits,
-        ...(reservedCredits > 0 || isHappyWan ? { billingQuote } : {}),
+        ...(reservedCredits > 0 || usesReservation ? { billingQuote } : {}),
         ...(providerCostUsd != null ? { providerCostUsd } : {}),
       }
 
-      if (isHappyWan) {
+      if (usesReservation) {
         const existing = dbSnaps?.find(snapshot => snapshot.id === snapshotId)
         if (existing) return NextResponse.json({ snapshotId, taskId, videoMeta: existing.video_meta })
       }
@@ -378,7 +386,7 @@ export async function POST(req: NextRequest) {
       }
       persistDuration = durationMs(persistStartedAt)
 
-      if (error && isHappyWan && error.code === '23505') {
+      if (error && usesReservation && error.code === '23505') {
         const replay = await supabase.from('snapshots').select('video_meta').eq('project_id', projectId).eq('id', snapshotId).maybeSingle()
         if (replay.data) return NextResponse.json({ snapshotId, taskId, videoMeta: replay.data.video_meta })
       }

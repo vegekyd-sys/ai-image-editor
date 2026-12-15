@@ -91,6 +91,7 @@ const MULEROUTER_WAN_MAX_VIDEO_FILE_SIZE = 100 * 1024 * 1024;
 // Provider version shown next to a model id, so users know which release runs.
 const VIDEO_MODEL_LABELS = {
   'google-omni': 'Gemini Omni 1.2 Flash',
+  'kling-4.5': 'Kling 4.5 Preview',
   'kling-4': 'Kling 4.0',
   'kling-4-flash': 'Kling 4.0 Flash',
   'magi-2': 'MAGI-2 (EvoLink)',
@@ -2239,6 +2240,9 @@ Generation options:
   --help, -h                Show this help.
 
 Recent model choices:
+  kling-4.5     Kling 4.5 Preview, 3–45s, 480p draft (default) or 1080p. Text, --image start,
+                --image end --end-frame-only, or two ordered --image frames. To promote
+                within 14 days use --draft-task-id k45-... (separate 1080p charge).
   kling-4       Kling 4.0 standard: native text/image/video references, 3–30s, 720p/1080p.
                  Native edit preserves source audio; default for video retake.
   kling-4-flash  Kling 4.0 Flash (default): faster Kling 4.0 with the same inputs and edit route;
@@ -3739,6 +3743,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     const videos = [];
     const audios = [];
     const referenceVoices = [];
+    let draftTaskId, endFrameOnly;
     let script = '', duration = undefined, aspectRatio = undefined, videoModel = undefined, videoResolution = undefined, imageWorkflow = undefined, wait = false;
     let keepOriginalSound = false, videoOperation = undefined, extendDirection = undefined, outputFormat = undefined;
     let generateAudio = undefined, legacySeed = undefined, contentFilter = undefined, webSearch = false, billingRequestId = undefined, maxCredits = undefined;
@@ -3759,6 +3764,8 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       else if (args[i] === '--video-resolution' && args[i + 1]) videoResolution = args[++i];
       else if (args[i] === '--resolution' && args[i + 1]) videoResolution = args[++i];
       else if (args[i] === '--keep-original-sound') keepOriginalSound = true;
+      else if (args[i] === '--draft-task-id') draftTaskId = args[++i] || '';
+      else if (args[i] === '--end-frame-only') endFrameOnly = true;
       else if (args[i] === '--image-workflow' && args[i + 1]) imageWorkflow = args[++i];
       else if (args[i] === '--request-id' && args[i + 1]) billingRequestId = args[++i];
       else if (args[i] === '--max-credits' && args[i + 1]) maxCredits = Number(args[++i]);
@@ -3800,6 +3807,15 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     if (maxCredits != null && (!Number.isSafeInteger(maxCredits) || maxCredits <= 0)) { console.error('--max-credits must be a positive integer.'); process.exit(1); }
     const isFlash = selectedVideoModel === 'seedance-2.5-flash';
     const isMagi2 = selectedVideoModel === 'magi-2';
+    const kling45 = selectedVideoModel === 'kling-4.5';
+    if ((draftTaskId != null || endFrameOnly) && !kling45 || kling45 && (
+      draftTaskId != null && (!/^k45-(preview|root)-[a-zA-Z0-9_-]+$/.test(draftTaskId) || images.length || videoResolution && videoResolution !== '1080p') ||
+      images.length > 2 || endFrameOnly && images.length !== 1 || videos.length || audios.length ||
+      duration != null && (!Number.isInteger(duration) || duration < 3 || duration > 45) ||
+      videoResolution && !['auto', '480p', '1080p'].includes(videoResolution) ||
+      videoOperation && videoOperation !== 'generate' || generateAudio === false || webSearch || extendDirection || outputFormat === 'mov'
+    )) { console.error('Kling 4.5 requires 3–45s, 480p/1080p, text, start/end frames or one owned 1080p promotion.'); process.exit(1); }
+    if (draftTaskId) { videoResolution = '1080p'; script ||= 'Kling 4.5 Preview → 1080p'; }
     const isHappyWan = selectedVideoModel === 'happywan';
     const isSeedance25 = ['seedance-2.5', 'seedance-2.5-eco', 'seedance-2.5-native'].includes(selectedVideoModel);
     const isWan30 = selectedVideoModel === 'wan-3.0' || selectedVideoModel === 'wan-3.0-prime';
@@ -3815,7 +3831,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     const isKling4 = selectedVideoModel === 'kling-4' || isKling4Flash;
     const kling4Label = isKling4Flash ? 'Kling 4.0 Flash' : 'Kling 4.0';
     const kling4MaxSeconds = isKling4Flash ? 20 : 30;
-    const supportsNativeTextToVideo = isHappyWan || isMagi2 || isKling4 || isSeedanceModel || isWan30 || isMinimaxH3 || isFalH3Max || isFalReference || isGrok || isGoogleOmni;
+    const supportsNativeTextToVideo = kling45 || isHappyWan || isMagi2 || isKling4 || isSeedanceModel || isWan30 || isMinimaxH3 || isFalH3Max || isFalReference || isGrok || isGoogleOmni;
     if ((!isMagi2 && !script) || (!images.length && !videos.length && !audios.length && !referenceVoices.length && !supportsNativeTextToVideo)) {
       console.error('Usage: makaron video create --script "..." [--image <url>] [--video <file|url>] [--audio <file|url>] [--duration 30] [--video-model seedance-2.5|wan-3.0|wan-3.0-prime|kling-4|kling-4-flash|magi-2|minimax-h3|minimax-h3-max]');
       process.exit(1);
@@ -3976,7 +3992,8 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
         : { script, images, videoModel: selectedVideoModel, videoResolution };
     if (maxCredits != null) vArgs.maxCredits = maxCredits;
     if (imageWorkflow) vArgs.imageWorkflow = imageWorkflow;
-    if (isMagi2 || isHappyWan) {
+    if (kling45) Object.assign(vArgs, { draftTaskId, endFrameOnly });
+    if (kling45 || isMagi2 || isHappyWan) {
       vArgs.billingRequestId = billingRequestId || randomUUID();
       process.stderr.write(`Billing request: ${vArgs.billingRequestId}\n`);
     } else if (billingRequestId) vArgs.billingRequestId = billingRequestId;

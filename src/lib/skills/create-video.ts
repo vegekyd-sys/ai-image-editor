@@ -7,6 +7,8 @@ import { getVideoModelCapability, isKling4FamilyModel, normalizeVideoModelId, re
 const MAX_REFERENCE_VIDEO_PROBE_BYTES = 55 * 1024 * 1024;
 
 export interface CreateVideoInput {
+  draftTaskId?: string;
+  endFrameOnly?: boolean;
   /** Product Retake interval, in source-video seconds. */
   retake?: { start: number; end: number; audioMode?: 'original' | 'generated'; middleFrame?: {imageUrl:string;time:number}; endFrame?: {imageUrl:string}; correctedBoundaries?: {startUrl:string;endUrl:string}; cameraChange?: boolean; boundaryMode?: 'exact' | 'scene'; editMode?: 'modify' | 'replace' };
   /** Internal only, generated from the authenticated Retake source. */
@@ -343,6 +345,8 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   const retirementError = getVideoModelRetirementError(input.videoModel);
   if (retirementError || input.motionControl) return { success: false, retryable: false, message: retirementError || RETIRED_KLING_MESSAGE };
   if (normalizeVideoModelId(input.videoModel) === 'happywan' && !input.retake) return (await import('../modelstudio-happywan')).createHappyWanVideo(input);
+  if (normalizeVideoModelId(input.videoModel) === 'kling-4.5') return (await import('../fal-kling45')).submitKling45(input);
+  if (input.draftTaskId || input.endFrameOnly) return { success: false, retryable: false, message: 'Select Kling 4.5 Preview explicitly.' };
   if (input.retake) return (await import('../video-retake')).createVideoRetake(input);
   const selected = normalizeVideoModelId(input.videoModel);
   if (selected === 'seedance-2.5-eco' || selected === 'bytedance-video-upscale') {

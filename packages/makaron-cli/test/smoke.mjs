@@ -1507,6 +1507,18 @@ try {
     assert.equal(invalid.code, 1);
     assert.match(invalid.stderr, /3 to 30/);
     assert.equal(requests.length, afterValid);
+    const kling45 = ['video', 'create', '--video-model', 'kling-4.5'];
+    await expectSuccess([...kling45, '--script', 'Wave', '--image', 'https://cdn.example/end.png', '--end-frame-only', '--duration', '45']);
+    const end = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments;
+    assert.equal(end.endFrameOnly, true);
+    assert.equal(end.videoModel, 'kling-4.5');
+    await expectSuccess([...kling45, '--draft-task-id', 'k45-preview-test']);
+    const promotion = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments;
+    assert.equal(promotion.videoResolution, '1080p');
+    assert.equal(promotion.draftTaskId, 'k45-preview-test');
+    assert.ok(promotion.billingRequestId && promotion.billingRequestId !== end.billingRequestId);
+    await expectFailure([...kling45, '--script', 'Wrong tier', '--resolution', '720p']);
+    await expectFailure([...kling45, '--script', 'Too long', '--duration', '46']);
     for (const [duration, model] of [[20, 'kling-4-flash'], [21, 'seedance-2.5-eco'], [30, 'seedance-2.5-eco'], [31, 'happywan'], [45, 'happywan']]) {
       await expectSuccess(['video', 'create', '--script', 'A paper boat drifts at dawn', '--duration', String(duration)]);
       const args = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments;

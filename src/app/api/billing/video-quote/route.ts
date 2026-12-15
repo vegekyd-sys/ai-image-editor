@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   if (selection.model === undefined) return NextResponse.json({ error: selection.error }, { status: 400 })
   const model = selection.model
   const route = resolveVideoGenerationRoute({ model, resolution: data.resolution })
-  const error = data.model === 'auto' ? validateVideoModelRequest({
+  const error = data.model === 'auto' || model === 'kling-4.5' ? validateVideoModelRequest({
     model, resolution: data.resolution, outputDuration: data.durationSec, operation: data.operation,
     imageReferenceCount: data.imageCount, hasVideoReference: (data.referenceVideoDurationSec ?? 0) > 0,
     referenceVideoDuration: data.referenceVideoDurationSec,
