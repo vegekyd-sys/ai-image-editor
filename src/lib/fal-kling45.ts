@@ -57,7 +57,7 @@ export async function submitKling45(input: CreateVideoInput): Promise<CreateVide
       const draft = source.kling_draft
       if (source.status !== 'completed' || !source.quote.priceId.endsWith(':480p:generate') || !draft?.id ||
         !(draft.expires > Date.now()) || !(Date.parse(source.created_at) + fortnight > Date.now()))
-        throw new Error('Draft unavailable or expired. Use a completed draft within 14 days.')
+        throw new Error('Draft unavailable or expired. Use an unexpired 480p draft from your account.')
       duration = source.quote.durationSec
       if (input.duration != null && duration !== input.duration) throw new Error('Use the original draft duration.')
       endpoint = base + '/draft-to-video'

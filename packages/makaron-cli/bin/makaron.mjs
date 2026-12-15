@@ -2242,7 +2242,7 @@ Generation options:
 Recent model choices:
   kling-4.5     Kling 4.5 Preview, 3–45s, 480p draft (default) or 1080p. Text, --image start,
                 --image end --end-frame-only, or two ordered --image frames. To promote
-                within 14 days use --draft-task-id k45-... (separate 1080p charge).
+                before the reported expiry, use --draft-task-id k45-... (separate 1080p charge).
   kling-4       Kling 4.0 standard: native text/image/video references, 3–30s, 720p/1080p.
                  Native edit preserves source audio; default for video retake.
   kling-4-flash  Kling 4.0 Flash (default): faster Kling 4.0 with the same inputs and edit route;
