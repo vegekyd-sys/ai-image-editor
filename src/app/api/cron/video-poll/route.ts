@@ -5,6 +5,7 @@ import { handleVideoFailure } from '@/lib/video-lifecycle'
 import type { VideoMeta } from '@/types'
 import { reconcileMcpVideos } from '@/lib/billing/mcp-video'
 import { videoProviderFor } from '@/lib/video-providers'
+import { pruneVideoTaskChecks } from '@/lib/video-task-checks'
 import { keepsProcessingUntilStored, resolveVideoSnapshotStatus, settleRemotionExportSnapshot } from '@/lib/video-snapshot-status'
 import { isRemotionExportTaskId, remotionExportJobId } from '@/lib/remotion-export-flags'
 
@@ -147,6 +148,8 @@ export async function GET(req: NextRequest) {
     remotionError = err instanceof Error ? err.message : String(err)
     console.error('[cron/video-poll] Error running Remotion export worker:', err)
   }
+
+  await pruneVideoTaskChecks(admin).catch(() => {})
 
   return NextResponse.json({
     processed,

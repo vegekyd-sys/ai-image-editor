@@ -64,6 +64,15 @@ describe('get_video_status waiting', () => {
     expect(result.body.status).toBe('processing');
   });
 
+  it('checks again at the cadence the status engine suggests', async () => {
+    const { deps } = fakeClock([
+      { status: 'processing', nextPollAfterMs: 500 },
+      { status: 'completed', videoUrl: 'https://provider.example/v.mp4' },
+    ]);
+    await checkVideoStatus(video('s2', 'fal-h3max-1'), 60, deps);
+    expect(deps.sleep).toHaveBeenCalledWith(500, undefined);
+  });
+
   it('keeps checking on the server until the video completes, awaiting storage persistence', async () => {
     const persisted = vi.fn(async () => {});
     const { deps, resolve } = fakeClock([

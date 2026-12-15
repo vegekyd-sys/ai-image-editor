@@ -6,6 +6,8 @@ import { buildVideoFailureActions } from '@/lib/artifact-actions'
 import { isRemotionExportTaskId, remotionExportJobId } from '@/lib/remotion-export-flags'
 import { queryVideoTask, videoProviderFor, type VideoTaskResult } from '@/lib/video-providers'
 import { saveProviderVideo } from '@/lib/video-persist'
+import { getVideoSnapshotPollIntervalMs } from '@/lib/video-snapshot-polling'
+import { claimVideoTaskCheck } from '@/lib/video-task-checks'
 
 /**
  * The one place an async video snapshot moves forward. The App poll, the
@@ -262,6 +264,13 @@ export async function resolveVideoSnapshotStatus(options: {
   }
 
   const provider = videoProviderFor(videoMeta.taskId)
+  // Clients poll at this cadence; tell them, and let one query per half
+  // cadence reach the provider when several watch the same task. Retake and
+  // the upscale pipeline advance their own jobs on every check.
+  const nextPollAfterMs = getVideoSnapshotPollIntervalMs([{ videoMeta }])
+  if (!provider.storesOutput && !(await claimVideoTaskCheck(admin, videoMeta.taskId, Math.min(3_000, nextPollAfterMs / 2)))) {
+    return { body: { status: 'processing', ...where, nextPollAfterMs }, outcome: { status: 'processing' } }
+  }
   const result = await queryVideoTask(videoMeta.taskId, {
     userId: ownerUserId,
     storedVideoUrl: videoMeta.videoUrl || videoMeta.providerUrl,
@@ -317,7 +326,7 @@ export async function resolveVideoSnapshotStatus(options: {
     return failed(result.error, { ...videoMeta, status: 'failed', error: result.error })
   }
 
-  return { body, outcome: { status: 'processing' } }
+  return { body: { ...body, nextPollAfterMs }, outcome: { status: 'processing' } }
 }
 
 /**

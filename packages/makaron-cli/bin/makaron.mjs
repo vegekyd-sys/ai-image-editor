@@ -809,9 +809,10 @@ async function pollRun(baseUrl, headers, runId, opts = {}) {
   let replayPrefix = printedText;
   let replayBuffer = '';
   const start = Date.now();
+  let waitMs = 3000;
 
   while (true) {
-    await new Promise(r => setTimeout(r, 3000));
+    await new Promise(r => setTimeout(r, waitMs));
     const elapsed = Math.round((Date.now() - start) / 1000);
     if (elapsed >= AGENT_WAIT_TIMEOUT_SECONDS) {
       process.stderr.write(`\nStopped waiting after ${elapsed}s. Check the same run with makaron responses get ${runId} --wait.\n`);
@@ -841,6 +842,7 @@ async function pollRun(baseUrl, headers, runId, opts = {}) {
         return result;
       }
       data = await res.json();
+      waitMs = data.next_poll_after_ms || 3000;
       data = await reconcileRunWithProjectMedia(baseUrl, headers, data);
     } catch {
       continue;
@@ -1053,13 +1055,15 @@ async function pollVideo(baseUrl, headers, taskId, snapshotId) {
   const endpoint = snapshotId
     ? `${baseUrl}/api/video-snapshot/${snapshotId}`
     : `${baseUrl}/api/animate/${taskId}`;
+  let waitMs = 10_000;
   while (true) {
-    await new Promise(r => setTimeout(r, 10_000));
+    await new Promise(r => setTimeout(r, waitMs));
     const elapsed = Math.round((Date.now() - start) / 1000);
     try {
       const res = await fetch(endpoint, { headers });
       if (!res.ok) continue;
       const data = await res.json();
+      waitMs = data.nextPollAfterMs || 10_000;
       if (data.videoUrl) { process.stderr.write(`\r🎬 Video done (${elapsed}s): ${data.videoUrl}\n`); return data.videoUrl; }
       if (data.status === 'failed' || data.status === 'abandoned') { process.stderr.write(`\r🎬 Video ${data.status} (${elapsed}s)${data.error ? `: ${data.error}` : ''}\n`); return null; }
       process.stderr.write(`\r🎬 Video rendering... ${elapsed}s`);
@@ -1086,9 +1090,9 @@ async function pollMusic(baseUrl, headers, taskId) {
           process.stderr.write(`\r🎵 Music done (${elapsed}s): ${tracks.length} tracks\n`);
           tracks.forEach((t, i) => process.stderr.write(`   ${i + 1}. ${t.title} (${Math.round(t.duration)}s) — ${t.audioUrl}\n`));
         } else {
-          process.stderr.write(`\r🎵 Music done (${elapsed}s): ${trackUrl}\n`);
+          process.stderr.write(`\r🎵 Music done (${elapsed}s): ${trackUrl || data.message}\n`);
         }
-        return trackUrl;
+        return trackUrl || null;
       }
       if (streamUrl && elapsed > 20) process.stderr.write(`\r🎵 Music streaming: ${streamUrl}\n`);
       if (data.status === 'failed') { process.stderr.write(`\r🎵 Music failed (${elapsed}s)\n`); return null; }

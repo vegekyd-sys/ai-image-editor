@@ -37,6 +37,7 @@ vi.mock('@/lib/video-upscale-pipeline', () => ({ advanceVideoPipeline: p.pipelin
 vi.mock('@/lib/billing/mcp-video', () => ({ settleMcpVideoStatus: p.settle, reconcileMcpVideos: async () => 0 }))
 vi.mock('@/lib/seed-audio15-jobs', () => ({ reconcileSeedAudioTasks: async () => 0 }))
 vi.mock('@/lib/video-lifecycle', () => ({ handleVideoFailure: p.fail }))
+vi.mock('@/lib/video-task-checks', () => ({ claimVideoTaskCheck: async () => true, pruneVideoTaskChecks: async () => {} }))
 vi.mock('@/lib/video-poster-repair', () => ({ ensureVideoPosterForSnapshot: p.poster }))
 vi.mock('@/lib/mp4-probe', () => ({ probeMP4Dimensions: () => ({ width: 720, height: 1280 }), probeMP4Duration: () => 5.2 }))
 vi.mock('@/lib/supabase/storage', () => ({

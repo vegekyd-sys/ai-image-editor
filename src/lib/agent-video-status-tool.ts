@@ -119,7 +119,8 @@ export async function checkVideoStatus(
     if (await deps.inputChanged?.().catch(() => false)) {
       return { body: { ...body, interrupted: true }, snapshotId: snap.id, waitedSeconds: waited(), meta };
     }
-    await deps.sleep(Math.min(VIDEO_STATUS_POLL_INTERVAL_MS, remaining), signal);
+    const hint = typeof body.nextPollAfterMs === 'number' ? body.nextPollAfterMs : VIDEO_STATUS_POLL_INTERVAL_MS;
+    await deps.sleep(Math.min(Math.max(hint, 500), VIDEO_STATUS_POLL_INTERVAL_MS, remaining), signal);
     if (signal?.aborted) return { body, snapshotId: snap.id, waitedSeconds: waited(), meta };
     const fresh = await deps.readSnapshot(snap.id).catch(() => snap);
     if (!fresh) return { body: { status: 'missing' }, snapshotId: snap.id, waitedSeconds: waited(), meta };
