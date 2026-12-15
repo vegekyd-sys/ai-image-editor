@@ -191,8 +191,10 @@ export async function resolveVideoSnapshotStatus(options: {
   waitBriefly?: boolean
   /** Bound the provider download when the copy runs inline. */
   persistTimeoutMs?: number
+  /** Query the provider even if another caller just did (provider callbacks). */
+  force?: boolean
 }): Promise<VideoSnapshotStatusResult> {
-  const { admin, snap, ownerUserId, locale, defer, waitBriefly = true, persistTimeoutMs } = options
+  const { admin, snap, ownerUserId, locale, defer, waitBriefly = true, persistTimeoutMs, force = false } = options
   const snapshotId = snap.id
   const videoMeta = snap.video_meta as VideoMeta
   const where = { snapshotId, imageUrl: snap.image_url || undefined }
@@ -268,7 +270,7 @@ export async function resolveVideoSnapshotStatus(options: {
   // cadence reach the provider when several watch the same task. Retake and
   // the upscale pipeline advance their own jobs on every check.
   const nextPollAfterMs = getVideoSnapshotPollIntervalMs([{ videoMeta }])
-  if (!provider.storesOutput && !(await claimVideoTaskCheck(admin, videoMeta.taskId, Math.min(3_000, nextPollAfterMs / 2)))) {
+  if (!force && !provider.storesOutput && !(await claimVideoTaskCheck(admin, videoMeta.taskId, Math.min(3_000, nextPollAfterMs / 2)))) {
     return { body: { status: 'processing', ...where, nextPollAfterMs }, outcome: { status: 'processing' } }
   }
   const result = await queryVideoTask(videoMeta.taskId, {

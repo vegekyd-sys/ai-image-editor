@@ -1,4 +1,5 @@
 import { buildMagi2Payload } from './magi2'
+import { videoWebhookUrl } from './video-webhook'
 import { buildSeedance25FlashPayload } from './seedance25-flash'
 /**
  * Evolink Seedance 2.0 / 2.5 Video API Client
@@ -132,6 +133,8 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
     if (quality) payload.quality = quality
 
   }
+  const callbackUrl = videoWebhookUrl('evolink', '')
+  if (callbackUrl) payload.callback_url = callbackUrl
 
   console.log(`[evolink] Creating task: model=${model}, ${images.length} images${videoUrls?.length ? ` + ${videoUrls.length} videos` : ''}${audioUrls?.length ? ` + ${audioUrls.length} audios` : ''}, duration=${duration ?? 'default'}, ratio=${aspectRatio ?? 'default'}`)
 

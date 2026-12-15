@@ -205,3 +205,12 @@ HappyWan 结算这一行，A、B、C 各抄了一遍。
 **生成本身的耗时不会变**：服务商出片多久还是多久。
 
 xAI 和没配账户回调的 MuleRouter、百炼只能拿到“限频”这一半收益。
+
+## 七、实际落地（2026-12-15）
+
+- 第 4 步的限频没有写进 `video_meta`，而是用独立的 `video_task_checks(task_id, checked_at)` 表，避免触发快照的实时推送、也不和写 `video_meta` 抢。间隔取 App 轮询节奏的一半（fal H3 刚提交时 250ms，其余 2 秒），单个客户端永远不会被挡。迁移未执行前自动退回原行为。Retake、超分流水线不限频，它们每次都要推进自己的任务。
+- 回调只有一个入口 `/api/video-webhook`。回调地址里带“我们的任务前缀 + 签名”，收到后用服务商任务号拼回我们的任务 ID、按任务 ID 找到快照（新增表达式索引），再以 `force` 走同一个推进函数。
+- 开关：`VIDEO_WEBHOOK_SECRET`、`VIDEO_WEBHOOK_ORIGIN`（必须是公网 https）、`VIDEO_WEBHOOK_PROVIDERS`（如 `evolink,fal`），三者都配了才挂回调，默认全关。
+- 这一版挂上的：EvoLink（Seedance 2、MAGI-2、Kling 4）、fal（H3 Max Turbo、Sync 口型）。暂未挂：Gemini（Beta）、MiniMax（要握手）、方舟直连（当前不走）、超分流水线（任务 ID 对不上快照）、MuleRouter / 百炼（只能账户级配置）、xAI（不支持）。
+- 没有快照的 MCP 任务收到回调后不处理，仍由定时任务结算。
+- 两个迁移都只写了文件、没有执行：`20261215140000_video_task_checks.sql`、`20261215141000_snapshot_video_task_index.sql`（线上建索引请用 CONCURRENTLY 单独执行）。

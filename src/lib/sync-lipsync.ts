@@ -1,3 +1,4 @@
+import { videoWebhookUrl } from './video-webhook'
 const SUBMIT_URL = 'https://queue.fal.run/fal-ai/sync-lipsync/v3'
 const TASK_PREFIX = 'sync3-'
 
@@ -25,7 +26,8 @@ export async function createSyncLipsyncTask(input: {
   videoUrl: string
   audioUrl: string
 }): Promise<string> {
-  const response = await fetch(SUBMIT_URL, {
+  const callbackUrl = videoWebhookUrl('fal', TASK_PREFIX)
+  const response = await fetch(callbackUrl ? `${SUBMIT_URL}?fal_webhook=${encodeURIComponent(callbackUrl)}` : SUBMIT_URL, {
     method: 'POST',
     headers: {
       Authorization: `Key ${apiKey()}`,

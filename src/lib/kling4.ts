@@ -7,6 +7,7 @@
  * is not exposed by this adapter.
  */
 import { EvolinkSubmissionError } from './evolink'
+import { videoWebhookUrl } from './video-webhook'
 import { getVideoModelCapability, resolveVideoProviderModel } from './video-model-capabilities'
 
 export type Kling4Model = 'kling-4' | 'kling-4-flash'
@@ -61,7 +62,8 @@ export function buildKling4Payload(input: Kling4Input): Record<string, unknown> 
 }
 
 export async function createKling4Task(input: Kling4Input): Promise<string> {
-  const payload = buildKling4Payload(input)
+  const callbackUrl = videoWebhookUrl('evolink', '')
+  const payload = { ...buildKling4Payload(input), ...(callbackUrl ? { callback_url: callbackUrl } : {}) }
   const label = getVideoModelCapability(input.model ?? 'kling-4').label
   const key = process.env.EVOLINK_API_KEY?.trim()
   if (!key) throw new Error('EVOLINK_API_KEY not configured')

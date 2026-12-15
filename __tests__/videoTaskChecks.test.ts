@@ -115,6 +115,18 @@ describe('status engine with the check lease', () => {
     expect(body).toMatchObject({ status: 'processing', nextPollAfterMs: 4_000 })
   })
 
+  it('lets a provider callback through the lease', async () => {
+    claim.mockResolvedValue(false)
+    const { resolveVideoSnapshotStatus } = await import('@/lib/video-snapshot-status')
+    await resolveVideoSnapshotStatus({
+      admin: {} as never, force: true,
+      snap: { id: 'snap', project_id: 'p', video_meta: { status: 'processing', taskId: 'kling-task-1' } },
+      ownerUserId: 'owner', locale: 'en', defer: () => {},
+    })
+    expect(claim).not.toHaveBeenCalled()
+    expect(kling).toHaveBeenCalledOnce()
+  })
+
   it('always advances jobs Makaron runs itself', async () => {
     claim.mockResolvedValue(false)
     const { body } = await resolve('video-pipeline-1')

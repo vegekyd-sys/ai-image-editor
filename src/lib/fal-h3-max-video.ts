@@ -1,3 +1,4 @@
+import { videoWebhookUrl } from './video-webhook'
 import { ProviderImageInputError, validateProviderImages } from './provider-image-preflight'
 
 const LEGACY_QUEUE_BASE = 'https://queue.fal.run/minimax/h3-max'
@@ -119,7 +120,8 @@ export async function createFalH3MaxVideoTask(input: FalH3MaxTaskInput): Promise
 
   const auth = headers()
   await input.onBeforeSubmit?.()
-  const response = await fetch(`https://queue.fal.run/${endpoint}`, {
+  const callbackUrl = videoWebhookUrl('fal', TURBO_TASK_PREFIX)
+  const response = await fetch(`https://queue.fal.run/${endpoint}${callbackUrl ? `?fal_webhook=${encodeURIComponent(callbackUrl)}` : ''}`, {
     method: 'POST',
     headers: auth,
     body: JSON.stringify(payload),
