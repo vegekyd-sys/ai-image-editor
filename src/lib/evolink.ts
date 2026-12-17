@@ -30,6 +30,7 @@ export interface EvolinkTaskInput {
 }
 
 export interface EvolinkTaskResult {
+  draftExpiresAt?: number
   taskId: string
   status: 'pending' | 'processing' | 'completed' | 'failed'
   videoUrl?: string
@@ -170,11 +171,12 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
 }
 
 /** Query an Evolink task for status + result. */
-export async function getEvolinkTask(taskId: string): Promise<EvolinkTaskResult> {
+export async function getEvolinkTask(taskId: string, expectedModelPrefix?: string): Promise<EvolinkTaskResult> {
   const apiKey = getEvolinkVideoApiKey()
 
   const response = await fetch(`${BASE_URL}/v1/tasks/${encodeURIComponent(taskId)}`, {
     cache: 'no-store',
+    ...(expectedModelPrefix ? { redirect: 'error' as const } : {}),
     signal: AbortSignal.timeout(15_000),
     headers: {
       'Authorization': `Bearer ${apiKey}`,
@@ -188,6 +190,9 @@ export async function getEvolinkTask(taskId: string): Promise<EvolinkTaskResult>
 
   const data = await response.json()
 
+  if (expectedModelPrefix && (data.id !== taskId || typeof data.model !== 'string' || !data.model.startsWith(expectedModelPrefix))) {
+    throw new Error('Unexpected EvoLink task receipt. Check the original task again.')
+  }
   if (typeof data.model === 'string' && data.model.startsWith('magi-2-') && data.status === 'completed'
     && (typeof data.results?.[0] !== 'string' || !data.results[0].startsWith('https://'))) {
     throw new Error('EvoLink MAGI-2 completed without a playable video URL.')
@@ -202,5 +207,6 @@ export async function getEvolinkTask(taskId: string): Promise<EvolinkTaskResult>
   const error = data.error?.message || undefined
   const errorCode = typeof data.error?.code === 'string' ? data.error.code : undefined
 
-  return { taskId, status, videoUrl, error, ...(errorCode ? { errorCode } : {}) }
+  const draftExpiresAt = typeof data.draft_expires_at === 'string' ? Date.parse(data.draft_expires_at) : NaN
+  return { taskId, status, videoUrl, error, ...(Number.isFinite(draftExpiresAt) ? { draftExpiresAt } : {}), ...(errorCode ? { errorCode } : {}) }
 }

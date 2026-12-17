@@ -345,7 +345,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   const retirementError = getVideoModelRetirementError(input.videoModel);
   if (retirementError || input.motionControl) return { success: false, retryable: false, message: retirementError || RETIRED_KLING_MESSAGE };
   if (normalizeVideoModelId(input.videoModel) === 'happywan' && !input.retake) return (await import('../modelstudio-happywan')).createHappyWanVideo(input);
-  if (normalizeVideoModelId(input.videoModel) === 'kling-4.5') return (await import('../fal-kling45')).submitKling45(input);
+  if (normalizeVideoModelId(input.videoModel) === 'kling-4.5') return (await import('../kling45')).submitKling45(input);
   if (input.draftTaskId || input.endFrameOnly) return { success: false, retryable: false, message: 'Select Kling 4.5 Preview explicitly.' };
   if (input.retake) return (await import('../video-retake')).createVideoRetake(input);
   const selected = normalizeVideoModelId(input.videoModel);

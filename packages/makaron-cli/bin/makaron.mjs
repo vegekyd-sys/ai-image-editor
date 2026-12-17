@@ -1192,8 +1192,12 @@ async function listProjectMedia(baseUrl, headers, projectId, opts = {}) {
     const range = sourceRange
       ? ` source ${formatSeconds(sourceRange.start_sec)}-${formatSeconds(sourceRange.end_sec)}s`
       : '';
+    const expires = new Date(item.draft_expires_at ?? NaN);
+    const promotion = item.task_id?.startsWith('k45-') && Number.isFinite(expires.getTime())
+      ? `\n      ${item.task_id} · 480p draft · ${expires.getTime() > Date.now() ? 'convert by' : 'expired'} ${expires.toISOString()}`
+      : '';
     const url = item.url ? `\n      ${item.url}` : '';
-    console.log(`  ${String(item.index).padStart(2)}. ${ref} [${item.type}${status}${duration}${dimensions}${range}]${description}${url}`);
+    console.log(`  ${String(item.index).padStart(2)}. ${ref} [${item.type}${status}${duration}${dimensions}${range}]${description}${promotion}${url}`);
   }
   return data;
 }
@@ -2241,7 +2245,7 @@ Generation options:
 
 Recent model choices:
   kling-4.5     Kling 4.5 Preview, 3–45s, 480p draft (default) or 1080p. Text, --image start,
-                --image end --end-frame-only, or two ordered --image frames. To promote
+                or two ordered --image frames (JPG/PNG). To promote on the original channel
                 before the reported expiry, use --draft-task-id k45-... (separate 1080p charge).
   kling-4       Kling 4.0 standard: native text/image/video references, 3–30s, 720p/1080p.
                  Native edit preserves source audio; default for video retake.
@@ -3809,12 +3813,12 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     const isMagi2 = selectedVideoModel === 'magi-2';
     const kling45 = selectedVideoModel === 'kling-4.5';
     if ((draftTaskId != null || endFrameOnly) && !kling45 || kling45 && (
-      draftTaskId != null && (!/^k45-(preview|root)-[a-zA-Z0-9_-]+$/.test(draftTaskId) || images.length || videoResolution && videoResolution !== '1080p') ||
-      images.length > 2 || endFrameOnly && images.length !== 1 || videos.length || audios.length ||
+      draftTaskId != null && (!/^k45-(evo|preview|root)-[a-zA-Z0-9_-]+$/.test(draftTaskId) || images.length || videoResolution && videoResolution !== '1080p') ||
+      images.length > 2 || endFrameOnly || videos.length || audios.length ||
       duration != null && (!Number.isInteger(duration) || duration < 3 || duration > 45) ||
       videoResolution && !['auto', '480p', '1080p'].includes(videoResolution) ||
       videoOperation && videoOperation !== 'generate' || generateAudio === false || webSearch || extendDirection || outputFormat === 'mov'
-    )) { console.error('Kling 4.5 requires 3–45s, 480p/1080p, text, start/end frames or one owned 1080p promotion.'); process.exit(1); }
+    )) { console.error('Kling 4.5 requires 3–45s, 480p/1080p, text, a first frame with optional last frame, or an owned draft for 1080p.'); process.exit(1); }
     if (draftTaskId) { videoResolution = '1080p'; script ||= 'Kling 4.5 Preview → 1080p'; }
     const isHappyWan = selectedVideoModel === 'happywan';
     const isSeedance25 = ['seedance-2.5', 'seedance-2.5-eco', 'seedance-2.5-native'].includes(selectedVideoModel);

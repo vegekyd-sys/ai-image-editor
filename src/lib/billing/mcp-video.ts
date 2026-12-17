@@ -1,3 +1,4 @@
+import { kling45Provider } from '@/lib/kling45-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { createHash, randomUUID } from 'node:crypto'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
@@ -45,7 +46,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
       if (input.retake) return createVideo({ ...input, userId: owner.userId });
       if (previous.fingerprint !== fingerprint) throw new Error('Billing request conflict: parameters changed.')
       return { success: Boolean(previous.task_id), taskId: previous.task_id ?? undefined,
-        ...(kling45 ? { provider: 'fal-kling45', videoModel: 'kling-4.5', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
+        ...(kling45 ? { provider: kling45Provider(previous.task_id), videoModel: 'kling-4.5', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
         ...(isHappyWan ? { provider: happyWanTaskProvider(previous.task_id), videoModel: 'happywan', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
         retryable: false,
         message: previous.task_id ? `Existing video. Task ID: ${previous.task_id}` : `Request ${requestId}: ${previous.status}. Do not create another provider job.` }
@@ -103,7 +104,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
     if (!row.created) {
       replay = {
         success: Boolean(row.task_id), taskId: row.task_id ?? undefined,
-        ...(kling45 ? { provider: 'fal-kling45', videoModel: 'kling-4.5', outputDuration: quote.durationSec, billingQuote: quote } : {}),
+        ...(kling45 ? { provider: kling45Provider(row.task_id), videoModel: 'kling-4.5', outputDuration: quote.durationSec, billingQuote: quote } : {}),
         ...(isHappyWan ? { provider: happyWanTaskProvider(row.task_id), videoModel: 'happywan', outputDuration: quote.durationSec, billingQuote: quote } : {}),
         retryable: false,
         message: row.task_id ? `Existing video. Task ID: ${row.task_id}` : `Request ${requestId} already exists (${row.status}); do not resubmit the provider job.`,

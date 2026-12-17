@@ -348,10 +348,12 @@ npx makaron-cli analyze --video input.mp4 "describe the key actions and pacing"
 
 # 3a. Submit reference-to-video rendering (images must be public URLs from step 1 or uploaded)
 # Kling 4.5 Preview (3–45 whole seconds). Omit images for text. One image starts,
-# --end-frame-only ends, two images set ordered endpoints. Frames determine aspect.
+# two images set ordered endpoints (JPG/PNG). The first frame sets aspect.
 npx makaron-cli video create --video-model kling-4.5 --resolution 480p --duration 5 --script "Wave twice"
-# Separate 1080p charge, same owner before returned expiry (at most 14 days).
-npx makaron-cli video create --video-model kling-4.5 --draft-task-id k45-preview-REPLACE
+# Separate 1080p charge before reported expiry (new drafts up to 7 days). Same owner and channel.
+# To quote, use the original task ID and original seconds.
+npx makaron-cli price video --model kling-4.5 --resolution 1080p --duration 5 --draft-task-id k45-evo-REPLACE
+npx makaron-cli video create --video-model kling-4.5 --draft-task-id k45-evo-REPLACE
 npx makaron-cli video create --script "Shot 1 (5s): <<<image_1>>> ..." --image https://...jpg --duration 5 --video-model kling-4
 npx makaron-cli video create --script "Shot 1 (20s): <<<image_1>>> ..." --image https://...jpg --duration 20 --video-model kling-4-flash
 

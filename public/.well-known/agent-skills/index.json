@@ -6,7 +6,7 @@
       "type": "skill-md",
       "description": "Use Makaron CLI to generate AI images, videos, music, and motion designs. Trigger when user needs creative media production — photo editing, video generation, video editing, music composition, or design creation. Requires `npx makaron-cli` and MAKARON_API_KEY env var.",
       "url": "/.well-known/agent-skills/makaron/SKILL.md",
-      "digest": "sha256:e0d682894670abb53bb77c9caf3aeff757c4d336759b8aeb9652ad7b200c90e6"
+      "digest": "sha256:a54e08e4bef9bf82a6189b9f26a36042b5463b710e12ffad9c62548a01b21b3a"
     }
   ]
 }

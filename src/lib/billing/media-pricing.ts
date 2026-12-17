@@ -1,3 +1,4 @@
+import { kling45PriceModel } from '@/lib/kling45-contract'
 import { HAPPYWAN_MODEL, HAPPYWAN_RATES } from '@/lib/happywan-contract'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { getVideoModelCapability, normalizeVideoModelId, resolveVideoGenerationRoute, type VideoGenerationOperation, type VideoResolutionInput } from '@/lib/video-model-capabilities'
@@ -57,6 +58,7 @@ export interface MediaQuote {
 }
 
 export interface VideoQuoteInput {
+  draftTaskId?: string
   model?: string | null
   resolution?: VideoResolutionInput
   operation?: VideoGenerationOperation
@@ -176,9 +178,11 @@ export function calculateMediaQuote(price: MediaPrice, input: Omit<VideoQuoteInp
   }
 }
 
-export function videoPriceId(input: Pick<VideoQuoteInput, 'model' | 'resolution' | 'operation'>): string {
+export function videoPriceId(input: Pick<VideoQuoteInput, 'model' | 'resolution' | 'operation' | 'draftTaskId'>): string {
   const route = resolveVideoGenerationRoute(input)
-  return `video:${normalizeVideoModelId(input.model)}:${route.resolution}:${input.operation ?? 'generate'}`
+  const model = normalizeVideoModelId(input.model)
+  if (input.draftTaskId && (model !== 'kling-4.5' || route.resolution !== '1080p')) throw new PricingUnavailableError('Invalid draft quote.')
+  return `video:${model === 'kling-4.5' ? kling45PriceModel(input.draftTaskId) : model}:${route.resolution}:${input.operation ?? 'generate'}`
 }
 
 export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: readonly MediaPrice[]): Promise<MediaQuote> {

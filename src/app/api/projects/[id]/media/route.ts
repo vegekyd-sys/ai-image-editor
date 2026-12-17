@@ -100,6 +100,10 @@ export async function GET(
         ...(description ? { description } : {}),
         ...(snapshot.design_path && type !== 'video' ? { codePath: snapshot.design_path } : {}),
         ...(videoMeta?.taskId ? { task_id: videoMeta.taskId, taskId: videoMeta.taskId } : {}),
+        ...(authUserId && authUserId === project.user_id && videoMeta?.taskId?.startsWith('k45-') ? {
+          resolution: videoMeta.resolution,
+          ...(videoMeta.draftExpiresAt ? { draft_expires_at: videoMeta.draftExpiresAt } : {}),
+        } : {}),
         ...(typeof videoMeta?.duration === 'number' ? { duration: videoMeta.duration } : {}),
         ...(typeof videoMeta?.width === 'number' ? { width: videoMeta.width } : {}),
         ...(typeof videoMeta?.height === 'number' ? { height: videoMeta.height } : {}),

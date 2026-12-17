@@ -34,7 +34,7 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
   }
 
   try {
-    if (taskId.startsWith('k45-')) return await (await import('../fal-kling45')).pollKling45(taskId, input.userId);
+    if (taskId.startsWith('k45-')) return await (await import('../kling45')).pollKling45(taskId, input.userId);
     if (taskId.startsWith('video-retake-')) {
       return await (await import('../video-retake')).advanceVideoRetake(taskId, input.userId);
     }

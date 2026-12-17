@@ -1,3 +1,4 @@
+import { kling45TaskPattern } from '@/lib/kling45-contract'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { submitMcpVideo } from '@/lib/billing/mcp-video'
@@ -79,6 +80,9 @@ export async function POST(req: NextRequest) {
     const isMagi2 = selectedVideoModel === 'magi-2'
     const kling45 = selectedVideoModel === 'kling-4.5'
     if ((draftTaskId || endFrameOnly) && !kling45) return NextResponse.json({ error: 'Select Kling 4.5 Preview.' }, { status: 400 })
+    if (kling45 && (endFrameOnly || draftTaskId != null && (typeof draftTaskId !== 'string' || !kling45TaskPattern.test(draftTaskId) || videoResolution !== '1080p' || imageUrls?.length))) {
+      return NextResponse.json({ error: 'Use a first frame with an optional last frame, or promote a draft alone at 1080p.' }, { status: 400 })
+    }
     const isHappyWan = selectedVideoModel === 'happywan'
     const usesReservation = isHappyWan || kling45
     if (kling45 && (videoOperation && videoOperation !== 'generate' || imageWorkflow === 'reference-to-video')) {
@@ -207,6 +211,7 @@ export async function POST(req: NextRequest) {
     const videoSec = effectiveDuration === -1 ? referenceVideoDuration ?? 10 : effectiveDuration || 10
     const { filteredImages } = filterAndRemapImages(prompt, inputImageUrls, videoCapability.maxImageReferences ?? 7)
     let billingQuote = await quoteVideo({
+      draftTaskId: draftTaskId,
       model: selectedVideoModel,
       resolution: videoRoute.resolution,
       durationSec: videoSec,

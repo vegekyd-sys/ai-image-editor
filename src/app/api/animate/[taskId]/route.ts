@@ -64,7 +64,7 @@ export async function GET(
       result = { taskId, ...await advanceVideoRetake(taskId, 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId) }
       return NextResponse.json(result)
     } else if (taskId.startsWith('k45-')) {
-      const { pollKling45 } = await import('@/lib/fal-kling45')
+      const { pollKling45 } = await import('@/lib/kling45')
       result = { taskId, ...await pollKling45(taskId, 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId) }
     } else if (taskId.startsWith('video-pipeline-')) {
       const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline')

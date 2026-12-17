@@ -1,3 +1,4 @@
+import { kling45TaskPattern } from '@/lib/kling45-contract'
 import { tool } from 'ai';
 import { z } from 'zod';
 import { calculateMediaQuote, getMediaPrices, quoteVideo, videoPriceId, type MediaQuote } from './billing/media-pricing';
@@ -12,6 +13,7 @@ const quantity = z.number().finite().nonnegative();
 export const modelPriceRequestSchema = z.object({
   kind: z.enum(['image', 'video', 'audio']),
   model: z.string().min(1).describe('Exact model from capabilities. For an unselected video generation use auto with the target duration. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route.'),
+  draft_task_id: z.string().regex(kling45TaskPattern).optional().describe('For a Kling 4.5 conversion always include the original Makaron draft task ID to quote its channel. Use 1080p and original duration.'),
   resolution: z.string().optional().describe('Output resolution. Always pass the requested size here, e.g. "2K" for images or "720p" for videos. Omit only to quote the model default.'),
   operation: z.enum(['generate', 'edit', 'extend']).optional(),
   duration_seconds: z.number().finite().positive().optional().describe('Requested output seconds. For HappyWan edit, use the first source clip length; include all video inputs separately.'),
@@ -90,6 +92,8 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
   if (!parsed.success) return unresolved(request, 'unsupported', 'Invalid estimate quantities or parameters.');
   const r = parsed.data;
   try {
+    if (r.draft_task_id && (r.kind !== 'video' || r.model !== 'kling-4.5' || r.resolution?.toLowerCase() !== '1080p' || r.image_count || r.video_reference_count || r.audio_reference_count))
+      return unresolved(r, 'unsupported', 'Quote a Kling 4.5 draft at 1080p without media.');
     if (r.kind === 'video') {
       if (r.model === 'auto' && r.operation && r.operation !== 'generate') {
         return unresolved(r, 'unsupported', 'Choose a video model when estimating an edit or extension.');
@@ -133,7 +137,7 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       if (invalid) return unresolved(r, 'unsupported', invalid);
       // Token-priced reference media cannot be estimated from counts alone.
       const prices = await getMediaPrices();
-      const priceId = pricing?.basePriceId ?? videoPriceId({ model, resolution, operation: r.operation });
+      const priceId = pricing?.basePriceId ?? videoPriceId({ model, resolution, operation: r.operation, draftTaskId: r.draft_task_id });
       const price = prices.find(p => p.id === priceId);
       if (!price?.is_active) return unresolved(r, 'unknown', 'Exact active media_pricing row is unavailable.');
       if (r.video_reference_count && pricing?.requiresReferenceTariff && price.video_reference_usd_per_second == null) {
@@ -142,7 +146,7 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       if (r.image_count && price.input_tokens_per_image_pixel && !r.reference_image_pixels) missing.push('reference_image_pixels');
       if (r.audio_reference_count && price.input_tokens_per_audio_second && !r.reference_audio_seconds) missing.push('reference_audio_seconds');
       if (missing.length) return unresolved(r, 'needs_inputs', 'Reference token billing needs measured dimensions/durations.', missing);
-      const quote = await quoteVideo({ model, resolution, operation: r.operation, durationSec: r.duration_seconds!, imageCount: r.image_count,
+      const quote = await quoteVideo({ model, resolution, operation: r.operation, draftTaskId: r.draft_task_id, durationSec: r.duration_seconds!, imageCount: r.image_count,
         referenceVideoDurationSec: r.reference_video_seconds, referenceImagePixels: r.reference_image_pixels,
         referenceAudioDurationSec: r.reference_audio_seconds, contentFilter: r.content_filter, outputFps: r.output_fps }, prices);
       return { ...mediaEstimate(r, model, quote, { baseCredits: quote.baseCredits, upscaleCredits: quote.upscaleCredits,

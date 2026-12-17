@@ -47,7 +47,6 @@ export default function AnimateSheet({
   const kling45 = videoModel === 'kling-4.5';
   const usesReservation = kling45 || isHappyWan;
   const [draftId, setDraftId] = useState('');
-  const [endOnly, setEndOnly] = useState(false);
   const drafts = kling45 ? snapshots.filter(s => s.videoMeta?.taskId?.startsWith('k45-') &&
     s.videoMeta.resolution === '480p' && s.videoMeta.status === 'completed' && s.videoMeta.duration) : [];
   const draft = drafts.find(s => s.id === draftId)?.videoMeta;
@@ -95,7 +94,7 @@ export default function AnimateSheet({
   const tooManyImages = (isMagi2 || usesReservation) && imageCount > (videoCapability.maxImageReferences ?? 10);
   const validImageCount = !tooManyImages && (isMagi2 || usesReservation || imageCount > 0);
   const [quote, setQuote] = useState<{ key: string; credits: number } | null>(null);
-  const quoteKey = JSON.stringify({ model: videoModel, resolution: draft ? '1080p' : videoResolution, durationSec: quoteDuration, imageCount, ...(isHappyWan ? { operation: happyWanOperation, referenceVideoDurationSec: happyWanSource?.videoMeta?.duration ?? undefined } : {}), ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
+  const quoteKey = JSON.stringify({ model: videoModel, resolution: draft ? '1080p' : videoResolution, durationSec: quoteDuration, imageCount, draftTaskId: draft?.taskId, ...(isHappyWan ? { operation: happyWanOperation, referenceVideoDurationSec: happyWanSource?.videoMeta?.duration ?? undefined } : {}), ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
   useEffect(() => {
     if (isDetail || quoteDuration == null) return;
     const controller = new AbortController();
@@ -175,7 +174,7 @@ export default function AnimateSheet({
       const body = {
         projectId, imageUrls: urls, prompt: draft ? t('animate.k45.promote') : prompt.trim(),
         duration: usesReservation ? quoteDuration : duration, videoModel, videoResolution: draft ? '1080p' : videoResolution,
-        ...(kling45 ? { draftTaskId: draft?.taskId, endFrameOnly: imageCount === 1 && endOnly,
+        ...(kling45 ? { draftTaskId: draft?.taskId,
           aspectRatio: imageCount || draft ? undefined : happyWanAspect } : {}),
         ...(isHappyWan ? { videoOperation: happyWanOperation, videoUrl: happyWanSource?.videoMeta?.videoUrl,
           aspectRatio: happyWanOperation === 'generate' ? happyWanAspect : 'auto', generateAudio: happyWanAudio } : {}),
@@ -204,7 +203,7 @@ export default function AnimateSheet({
       submittingVideo.current = false;
     }
   }, [prompt, projectId, activeUrls, duration, videoModel, videoResolution, isMagi2, isHappyWan, quote, quoteKey,
-    happyWanOperation, happyWanSource, happyWanAspect, happyWanAudio, draft, draftId, expired, endOnly, imageCount, kling45, usesReservation, quoteDuration, validImageCount, onStateChange, t]);
+    happyWanOperation, happyWanSource, happyWanAspect, happyWanAudio, draft, draftId, expired, imageCount, kling45, usesReservation, quoteDuration, validImageCount, onStateChange, t]);
 
   const canGenerate = (!kling45 || !draftId || Boolean(draft)) && !expired && (draft ? status !== 'submitting' && status !== 'polling' : prompt.trim().length > 0 && status === 'ready') && validImageCount && (!kling45 || quote?.key === quoteKey)
     && (!isHappyWan || (quote?.key === quoteKey && (happyWanOperation === 'generate' || Boolean(happyWanSource))));
@@ -754,7 +753,7 @@ export default function AnimateSheet({
                   </label>}
                   {draft?.draftExpiresAt && <p role="status">{expired ? t('animate.k45.expired') :
                     t('animate.k45.until', new Date(draft.draftExpiresAt).toLocaleString())}</p>}
-                  {imageCount === 1 && <label><input type="checkbox" checked={endOnly} onChange={e => setEndOnly(e.target.checked)} /> {t('animate.k45.end')}</label>}
+                  {imageCount > 0 && !draft && <p>{t('animate.k45.frames')}</p>}
                   {!draft && !imageCount && <label>{t('animate.happywan.aspect')}
                     <select className="ml-2 bg-transparent" value={happyWanAspect ?? 'auto'} onChange={e => setHappyWanAspect(e.target.value as VideoAspectRatioInput)}>
                       <option value="auto">{t('model.resolution.auto')}</option>

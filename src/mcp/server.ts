@@ -471,7 +471,7 @@ Models:
 - grok — one Makaron selector with split xAI routing: Grok Imagine Video 1.5 for text generation (up to 1080p) or feature/reference generation (1-7 images or preset voices, up to 720p, native audio), and Grok Imagine Video for one-video edit/extend (up to 720p)
 - google-omni — Gemini Omni 1.2 Flash via Google, fast 3-15s text/image/video generation, editing, and forward extension with multi-speaker dialogue, 360p/720p/upscaled 1080p/4k, up to 6 image references without a video reference, one video reference for edit/extend, native generated audio, no uploaded audio references
 - minimax-h3 — MiniMax H3 direct API, native text-to-video plus up to 9 image / 3 video / 3 audio references, 4-15s, public 768p/2K, default 768P
-- kling-4.5 — Kling 4.5 Preview, 3–45s, 480p draft or 1080p. Text, start, end or ordered start/end pair.
+- kling-4.5 — Kling 4.5 Preview, 3–45s, 480p draft or 1080p. Text, JPG/PNG start or ordered start/end pair.
 - kling-4 — Kling 4.0 via EvoLink: text or image/video references, integer 3–30s, 720p/1080p; editing preserves source audio.
 - kling-4-flash (default) — Kling 4.0 Flash via EvoLink: faster Kling 4.0; same inputs (text, up to 10 images / 5 videos, typed edit), integer 3–20s, 720p only, reference/source video <=20s total. Never substitute it for kling-4 or vice versa.
 - fal-h3-max — FAL H3 Max, native T2V or image/video/audio R2V, integer 5–15s, 480p/768p/1080p default 768p. Up to 9 images + 3 videos + 3 audios, 12 total. Video/audio each 2–15s and modality total <=15s. Use generate plus feature references for video modifications.
@@ -483,8 +483,8 @@ Shot 1 (2s): Wide shot, <<<media_1>>> ...
 Shot 2 (3s): Close-up, <<<media_2>>> ...
 Style: Cinematic, warm golden light.`,
     {
-      draftTaskId: z.string().min(1).optional().describe('Kling 4.5 only. Promote your completed Makaron 480p task before its reported expiration (up to 14 days). Choose 1080p and no images. Separate charge.'),
-      endFrameOnly: z.boolean().optional().describe('Kling 4.5 only. Use a single image as the last frame.'),
+      draftTaskId: z.string().min(1).optional().describe('Kling 4.5 only. Promote your completed Makaron 480p task before its reported expiration (new drafts up to 7 days). Choose 1080p and no images. Separate charge.'),
+      endFrameOnly: z.literal(false).optional().describe('Omit. A last frame requires a first frame.'),
       script: z.string().describe('Video script using <<<media_N>>> markers. Required and non-blank on every MAGI-2 route.'),
       maxCredits: z.number().int().positive().optional().describe('HappyWan accepts an optional preflight credit ceiling. For Native 4K, omit first for a no-charge total quote. Disclose the total Makaron credits before setting this ceiling. Only explicit native 4K or explicit Native + 4K selection qualifies, never ordinary/HD requests or automatic failure recovery.'),
       billingRequestId: z.string().uuid().optional().describe('Optional stable request UUID. Reuse when retrying the same billed submission to avoid duplicate charges/jobs.'),

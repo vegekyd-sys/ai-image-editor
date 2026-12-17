@@ -12,7 +12,8 @@ const state = vi.hoisted(() => ({
 vi.mock('@/lib/api-auth', () => ({ authenticateRequest: state.authenticate }))
 vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: vi.fn() }))
 vi.mock('@/lib/external-video-range', () => ({ publishExternalVideoRanges: state.publish }))
-import { POST } from '@/app/api/projects/[id]/media/route'
+import { getSupabaseAdmin } from '@/lib/supabase/service'
+import { GET, POST } from '@/app/api/projects/[id]/media/route'
 
 const projectId = '12345678-1234-4234-8234-123456789abc'
 const client = { from: state.from }
@@ -79,4 +80,20 @@ describe('project media publication identifiers', () => {
     state.publish.mockRejectedValue(new Error('source range end must be greater than start'))
     expect((await post(projectId)).status).toBe(400)
   })
+})
+
+it.each(['owner','viewer'])('reopens a Kling draft for %s without exposing the private receipt',async userId=>{
+  const video_meta = {taskId:'k45-evo-task-unified-example',resolution:'480p',draftExpiresAt:1800000000000,draft_id:'private'}
+  const query = {
+    select:()=>query, eq:()=>query,
+    maybeSingle:async()=>({data:{id:projectId,user_id:'owner',is_public:true}}),
+    order:async()=>({data:[{type:'video',video_meta}]}),
+  }
+  vi.mocked(getSupabaseAdmin).mockReturnValue({from:()=>query} as unknown as ReturnType<typeof getSupabaseAdmin>)
+  state.authenticate.mockResolvedValue({auth:{userId}})
+  const response=await GET(new NextRequest('https://example.com/api/projects/project/media'),{params:Promise.resolve({id:projectId})})
+  const {media}=await response.json()
+  expect(media[0].task_id).toBe(video_meta.taskId)
+  expect(media[0].draft_expires_at).toBe(userId==='owner'?video_meta.draftExpiresAt:undefined)
+  expect(JSON.stringify(media)).not.toContain('private')
 })

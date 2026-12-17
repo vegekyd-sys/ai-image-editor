@@ -38,7 +38,7 @@ export interface VideoModelCapability {
   defaultResolution?: VideoResolution
   supportedAspectRatios?: VideoAspectRatio[]
   estimatedCostPerSecondUsdByResolution?: Partial<Record<VideoResolution, number>>
-  provider?: 'fal-kling45' | 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
+  provider?: 'evolink-kling45' | 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
   providerModel?: string
   /** Selection policy is exposed with capabilities; live totals still come from quoteVideo. */
   highCostResolutions?: VideoResolution[]
@@ -121,8 +121,8 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
     maxImageReferences: 2, maxVideoReferences: 0, maxAudioReferences: 0, maxTotalReferences: 2,
     supportedResolutions: ['480p', '1080p'], defaultResolution: '480p',
     supportedAspectRatios: ['16:9','9:16','1:1','4:3','3:4','21:9'],
-    estimatedCostPerSecondUsdByResolution: { '480p': .049, '1080p': .197 },
-    provider: 'fal-kling45', providerModel: 'kling/v4.5-preview/text-to-video',
+    estimatedCostPerSecondUsdByResolution: { '480p': .0441, '1080p': .1773 },
+    provider: 'evolink-kling45', providerModel: 'kling-v4.5-preview-text-to-video',
   },
   'kling-4': {
     id: 'kling-4',
@@ -946,7 +946,7 @@ export function resolveVideoProviderModel(options: {
     return options.operation === 'edit' ? `${prefix}-video-edit` : hasReferenceMedia ? `${prefix}-reference-to-video` : `${prefix}-text-to-video`
   }
 
-  if (route.model === 'kling-4.5') return hasReferenceMedia ? 'kling/v4.5-preview/image-to-video' : 'kling/v4.5-preview/text-to-video'
+  if (route.model === 'kling-4.5') return hasReferenceMedia ? 'kling-v4.5-preview-image-to-video' : 'kling-v4.5-preview-text-to-video'
   if (route.model === 'fal-h3-max') return hasReferenceMedia ? 'minimax/h3-max/reference-to-video' : 'minimax/h3-max/text-to-video'
 
   if (route.model === 'minimax-h3-max') {
