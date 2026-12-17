@@ -47,6 +47,12 @@ not invoke OpenMontage Python tools, HyperFrames, or unexposed provider APIs.
 
 Return a submitted or completed video with the selected model, duration, references, and next action made explicit.
 
+## Muse Video 2
+
+Use `muse-video-2` when selected. Request 4–30 whole seconds at 720p with native sound. For a locked opening, use one image alone with `image_workflow="image-to-video"`. Otherwise use text or up to 20 image and 5 audio references (first 30s each). Bind timeline media with `<<<media_N>>>` and audio with `<<<audio_N>>>`. Describe who speaks, what moves and when sound cues land.
+
+Use `video_operation="edit"` for changes to footage or generate with video references (up to five MP4s, ≥4s each and ≤30s total). For `extend`, give one video ≥4s and describe only what happens next. The last 30s provide context. Return only the new clip unless the user asks to join it. Quotes include processed input video and new output seconds.
+
 ## Kling 4.0
 
 Explicit `kling-4.5` Preview supports 3–45s text or a JPG/PNG first frame and optional last frame. Default 480p drafts can be promoted with draft_task_id to separately billed 1080p before the reported expiration (up to 7 days for new drafts). Keep the same account, original channel and duration. Include draft_task_id in conversion quotes. Do not switch models.

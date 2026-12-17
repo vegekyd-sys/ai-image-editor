@@ -63,6 +63,9 @@ export async function GET(
       const { advanceVideoRetake } = await import('@/lib/video-retake')
       result = { taskId, ...await advanceVideoRetake(taskId, 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId) }
       return NextResponse.json(result)
+    } else if (taskId.startsWith('muse2-')) {
+      const { pollMuse } = await import('@/lib/fal-muse')
+      result = { taskId, ...await pollMuse(taskId, 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId) }
     } else if (taskId.startsWith('k45-')) {
       const { pollKling45 } = await import('@/lib/kling45')
       result = { taskId, ...await pollKling45(taskId, 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId) }

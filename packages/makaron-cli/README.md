@@ -494,6 +494,15 @@ npx makaron-cli video script --image img1.jpg "cinematic story"
 npx makaron-cli analyze --video input.mp4 "describe the key actions and pacing"
 
 # 3a. Submit reference-to-video rendering (images must be public URLs from step 1 or uploaded)
+# Meta Muse Video 2, 720p with sound, 4–30 whole seconds (default 5).
+# Reference up to 20 images, 5 audio files (first 30s each), 5 MP4s (each >=4s, total <=30s).
+npx makaron-cli video create --video-model muse-video-2 --duration 10 --image hero.png --audio beat.wav --script "Cut to @Image1 on each downbeat of @Audio1"
+npx makaron-cli video create --video-model muse-video-2 --image start.png --image-workflow image-to-video --script "Dolly in"
+npx makaron-cli video create --video-model muse-video-2 --video scene.mp4 --video-operation edit --script "Restyle @Video1 in ink"
+# Extend one MP4 from its last 30s. Only the new segment is returned.
+# Processed input and generated output seconds both count toward the total.
+npx makaron-cli video create --video-model muse-video-2 --video scene.mp4 --video-operation extend --duration 6 --script "The hat flies back"
+
 # Kling 4.5 Preview (3–45 whole seconds). Omit images for text. One image starts,
 # two images set ordered endpoints (JPG/PNG). The first frame sets aspect.
 npx makaron-cli video create --video-model kling-4.5 --resolution 480p --duration 5 --script "Wave twice"

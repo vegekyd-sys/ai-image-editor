@@ -210,6 +210,12 @@ export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: reado
     // for 24fps or underquote a source above 30fps.
     return calculateMediaQuote({ ...price, output_usd_per_second: price.output_usd_per_second * (fps > 30 ? 2 : 1) }, input)
   }
+  if (price.model_id === 'muse-video-2') {
+    const source = input.referenceVideoDurationSec ?? 0
+    if (source > 0 && !(price.input_usd_per_second > 0)) throw new PricingUnavailableError('Missing Muse video input rate.')
+    // Continuation only sends the last 30s of a longer source to Meta.
+    if (input.operation === 'extend') return calculateMediaQuote(price, { ...input, referenceVideoDurationSec: Math.min(30, source) })
+  }
   if (price.model_id === HAPPYWAN_MODEL) {
     price = { ...price, updated_at: `${price.updated_at}|modelstudio-singapore-standard` }
   }

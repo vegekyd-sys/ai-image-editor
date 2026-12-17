@@ -1507,6 +1507,19 @@ try {
     assert.equal(invalid.code, 1);
     assert.match(invalid.stderr, /3 to 30/);
     assert.equal(requests.length, afterValid);
+    const muse = ['video', 'create', '--video-model', 'muse-video-2', '--script', 'Edit @Video1 to @Audio1'];
+    await expectFailure([...muse, '--duration', '31']);
+    await expectFailure([...muse, '--video-operation', 'extend']);
+    await expectFailure([...muse, '--resolution', '1080p']);
+    await expectSuccess([...muse, '--video', 'https://cdn.example/clip.mp4', '--audio', 'https://cdn.example/beat.wav',
+      '--video-operation', 'edit', '--duration', '7']);
+    const editMuse = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params;
+    assert.equal(editMuse.name, 'makaron_create_video');
+    assert.equal(editMuse.arguments.videoModel, 'muse-video-2');
+    assert.equal(editMuse.arguments.operation, 'edit');
+    assert.equal(editMuse.arguments.duration, 7);
+    assert.ok(editMuse.arguments.billingRequestId);
+    assert.deepEqual(editMuse.arguments.audioUrls, ['https://cdn.example/beat.wav']);
     const kling45 = ['video', 'create', '--video-model', 'kling-4.5'];
     await expectFailure([...kling45, '--script', 'Wave', '--image', 'https://cdn.example/end.png', '--end-frame-only']);
     await expectSuccess([...kling45, '--script', 'Wave', '--image', 'https://cdn.example/start.png', '--duration', '45']);

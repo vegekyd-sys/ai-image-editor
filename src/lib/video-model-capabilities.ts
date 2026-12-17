@@ -38,7 +38,7 @@ export interface VideoModelCapability {
   defaultResolution?: VideoResolution
   supportedAspectRatios?: VideoAspectRatio[]
   estimatedCostPerSecondUsdByResolution?: Partial<Record<VideoResolution, number>>
-  provider?: 'evolink-kling45' | 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
+  provider?: 'fal-muse' | 'evolink-kling45' | 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
   providerModel?: string
   /** Selection policy is exposed with capabilities; live totals still come from quoteVideo. */
   highCostResolutions?: VideoResolution[]
@@ -101,6 +101,18 @@ export const DEFAULT_VIDEO_REPLICATION_MODEL_ID = 'wan-3.0-prime'
 export const DEFAULT_VIDEO_REPLICATION_RESOLUTION: VideoResolution = '720p'
 
 const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
+  'muse-video-2': {
+    id: 'muse-video-2', label: 'Muse Video 2', minOutputDuration: 4, maxOutputDuration: 30,
+    supportedDurations: Array.from({ length: 27 }, (_, i) => i + 4),
+    maxReferenceVideoDuration: 30, supportsVideoReference: true, supportsBaseVideoEdit: true,
+    supportsVideoExtend: true, maxImageReferences: 20, maxVideoReferences: 5,
+    maxAudioReferences: 5, maxTotalReferences: 30, maxPromptCharacters: 10_000,
+    defaultImageWorkflow: 'reference-to-video', supportsExplicitImageToVideo: true, longVideoChunkSeconds: 30,
+    supportedResolutions: ['720p'], defaultResolution: '720p',
+    supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    estimatedCostPerSecondUsd: .08, estimatedInputCostUsdPerVideoSecond: .08,
+    provider: 'fal-muse', providerModel: 'meta/muse-video-2/text-to-video',
+  },
   [HAPPYWAN_MODEL]: {
     id: HAPPYWAN_MODEL, label: 'HappyWan', minOutputDuration: 2, maxOutputDuration: 45,
     maxReferenceVideoDuration: 45, supportsVideoReference: true, supportsBaseVideoEdit: true,
@@ -685,6 +697,7 @@ export function normalizeVideoModelId(model?: string | null): string {
   if (!model) return DEFAULT_MODEL_ID
   const normalized = String(model).trim().toLowerCase()
   if (['kling-o3', 'kling-o3-video', 'kling-v3-omni', 'kling-3', 'kling-3.0'].includes(normalized)) return 'kling'
+  if (['muse video 2', 'muse-video-2.0', 'muse2'].includes(normalized)) return 'muse-video-2'
   if (['kling45', 'kling-4.5-preview', 'kling 4.5', 'kling 4.5 preview'].includes(normalized)) return 'kling-4.5'
   if (['kling4', 'kling-4.0', 'kling 4.0', 'kling 4'].includes(normalized)) return 'kling-4'
   if (['kling4-flash', 'kling-4.0-flash', 'kling 4.0 flash', 'kling 4 flash'].includes(normalized)) return 'kling-4-flash'
@@ -910,7 +923,7 @@ function getSeedanceProviderBase(model?: string | null): string | undefined {
 
 export function supportsNativeTextToVideo(model?: string | null): boolean {
   const id = normalizeVideoModelId(model)
-  return id === 'kling-4.5' || id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
+  return id === 'muse-video-2' || id === 'kling-4.5' || id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
 }
 
 export function resolveVideoProviderModel(options: {
@@ -946,6 +959,13 @@ export function resolveVideoProviderModel(options: {
     return options.operation === 'edit' ? `${prefix}-video-edit` : hasReferenceMedia ? `${prefix}-reference-to-video` : `${prefix}-text-to-video`
   }
 
+  if (route.model === 'muse-video-2') {
+    const mode = options.operation === 'extend' ? 'continue-video'
+      : options.hasVideoReference || options.operation === 'edit' ? 'video-to-video'
+      : options.imageWorkflow === 'image-to-video' ? 'image-to-video'
+      : hasReferenceMedia ? 'reference-to-video' : 'text-to-video'
+    return 'meta/muse-video-2/' + mode
+  }
   if (route.model === 'kling-4.5') return hasReferenceMedia ? 'kling-v4.5-preview-image-to-video' : 'kling-v4.5-preview-text-to-video'
   if (route.model === 'fal-h3-max') return hasReferenceMedia ? 'minimax/h3-max/reference-to-video' : 'minimax/h3-max/text-to-video'
 
@@ -1085,6 +1105,10 @@ export function estimateVideoProviderCostUsd(options: {
   // $0.01/s. Generation/reference modes use the 1.5 resolution table above.
   const perSecond = isGrokVideoInput ? 0.07 : route.estimatedCostPerSecondUsd
   if (perSecond == null) return undefined
+  if (normalizedModel === 'muse-video-2') {
+    const source = options.referenceVideoDurationSec ?? 0
+    return (options.durationSec + (options.operation === 'extend' ? Math.min(30, source) : source)) * perSecond
+  }
   if (normalizedModel === HAPPYWAN_MODEL) {
     return (options.durationSec + (options.referenceVideoDurationSec ?? 0)) * perSecond
   }
@@ -1202,7 +1226,7 @@ export function resolveVideoOutputDuration(options: {
   }
   if (options.requestedDuration != null) return options.requestedDuration
   if (normalizedModel === 'magi-2') return undefined
-  if (normalizedModel === 'kling-4.5' || normalizedModel === 'minimax-h3-max') return 5
+  if (normalizedModel === 'muse-video-2' || normalizedModel === 'kling-4.5' || normalizedModel === 'minimax-h3-max') return 5
   if (options.operation === 'extend' && normalizeVideoModelId(options.model) === 'google-omni') {
     return GOOGLE_OMNI_MAX_EXTEND_SECONDS
   }
@@ -1254,6 +1278,21 @@ export function validateVideoModelRequest(options: {
   const normalizedModel = normalizeVideoModelId(options.model)
   const retirementError = getVideoModelRetirementError(normalizedModel)
   if (retirementError) return retirementError
+  if (normalizedModel === 'muse-video-2') {
+    const videos = options.videoReferenceCount ?? Number(Boolean(options.hasVideoReference))
+    if (options.outputDuration != null && !capability.supportedDurations!.includes(options.outputDuration))
+      return 'Muse Video 2 requires 4–30 whole seconds.'
+    if (options.operation && !['generate', 'edit', 'extend'].includes(options.operation))
+      return 'Invalid Muse Video 2 operation.'
+    if (options.operation === 'edit' && !videos || options.operation === 'extend' && videos !== 1)
+      return 'Muse editing requires a source. Extension takes exactly one source video.'
+    if (options.imageWorkflow === 'image-to-video' && (videos || options.audioReferenceCount || options.imageReferenceCount != null && options.imageReferenceCount !== 1))
+      return 'Muse first-frame mode requires one image alone.'
+    if (options.voiceReferenceCount) return 'Use audio files for Muse voice references.'
+    if (options.referenceVideoMetas?.some(m => m.durationSec != null && m.durationSec < 4)
+      || options.referenceVideoDuration != null && options.referenceVideoDuration < videos * 4)
+      return 'Each Muse source must run at least four seconds.'
+  }
   if (normalizedModel === 'kling-4.5') {
     if (options.outputDuration != null && (!Number.isInteger(options.outputDuration) || options.outputDuration < 3 || options.outputDuration > 45))
       return 'Kling 4.5 requires 3–45 whole seconds.'
@@ -1433,7 +1472,7 @@ export function validateVideoModelRequest(options: {
   }
 
   const acceptedReferenceDuration = capability.maxReferenceVideoDuration + (capability.referenceVideoDurationTolerance ?? 0)
-  if (options.referenceVideoDuration != null && options.referenceVideoDuration > acceptedReferenceDuration) {
+  if (!(normalizedModel === 'muse-video-2' && options.operation === 'extend') && options.referenceVideoDuration != null && options.referenceVideoDuration > acceptedReferenceDuration) {
     return `${capability.label} reference video duration must be ${capability.maxReferenceVideoDuration.toFixed(1).replace(/\.0$/, '')} seconds or less. Read skills/video-ffmpeg-lab/SKILL.md, then use run_code runtime="node" with FFmpeg to split the source video first, submit one generation task per chunk, and concatenate the results.`
   }
 
