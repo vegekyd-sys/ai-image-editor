@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import Changelog from '@/components/Changelog'
+import { translate } from '@/lib/locales'
 import ModelSelector from '@/components/ModelSelector'
 import { LocaleProvider } from '@/lib/i18n'
 
@@ -18,4 +20,12 @@ it('offers explicit Muse Video 2 at 720p without changing Auto', async () => {
   expect(auto).toHaveBeenCalledWith(false)
   expect(model).toHaveBeenCalledWith('muse-video-2')
   expect(resolution).toHaveBeenCalledWith('720p')
+})
+
+it.each(['zh', 'zh-Hant', 'ja', 'en'] as const)('announces Muse Video 2 in the %s changelog', locale => {
+  render(<Changelog locale={locale} onClose={vi.fn()} />)
+  const title = screen.getByText(translate(locale, 'changelog.museVideo2.title'))
+  expect(title.parentElement?.textContent).toContain('2026-12-18')
+  expect(screen.getByText(translate(locale, 'changelog.museVideo2.item1')).textContent).toMatch(/4.30.*720p/)
+  screen.getByText(translate(locale, 'changelog.museVideo2.item2'))
 })

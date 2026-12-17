@@ -85,17 +85,6 @@ export async function getMediaPrices(): Promise<MediaPrice[]> {
   const { data, error } = await getSupabaseAdmin().from('media_pricing').select('*').order('id')
   if (error || !data?.length) throw new PricingUnavailableError('Media pricing unavailable. Please retry after pricing is configured.')
   const prices = data as MediaPrice[]
-  if (process.env.VERCEL_ENV === 'preview' && process.env.MUSE_PREVIEW_PRICING === '1') {
-    for (const operation of ['generate', 'edit', 'extend']) {
-      const id = 'video:muse-video-2:720p:' + operation
-      if (!prices.some(p => p.id === id)) prices.push({
-        id, kind: 'video', model_id: 'muse-video-2', resolution: '720p', operation,
-        output_usd_per_second: .08, input_usd_per_second: .08, input_usd_per_image: 0,
-        free_image_references: 20, markup: 2, unfiltered_multiplier: 1,
-        is_active: true, updated_at: 'muse-preview-1',
-      })
-    }
-  }
   if (process.env.VERCEL_ENV === 'preview' && process.env.HAPPYWAN_PREVIEW_PRICING === '1') {
     for (const [resolution, rate] of Object.entries(HAPPYWAN_RATES)) {
       for (const operation of ['generate', 'edit', 'extend']) {
