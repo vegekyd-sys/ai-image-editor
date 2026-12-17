@@ -89,3 +89,22 @@ it('checks ownership and distinguishes a persisted inference failure from a poll
   expect((await getVideoStatus(request)).status).toBe('failed')
   expect(stubs.settle).toHaveBeenCalledWith('owner', taskId, 'failed')
 })
+
+it('settles a completed Muse job with a typed downstream 500 but retries gateway errors', async () => {
+  const request = { taskId: 'muse2-456', userId: 'owner' }
+  const complete = () => send.mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
+  complete().mockResolvedValueOnce(new Response('Bad Gateway', { status: 500 }))
+  expect((await getVideoStatus(request)).queryFailed).toBe(true)
+  complete().mockResolvedValueOnce(Response.json({
+    detail: [{ type: 'downstream_service_error', loc: ['query'] }],
+  }, { status: 500 }))
+  expect((await getVideoStatus(request)).queryFailed).toBe(true)
+  expect(stubs.settle).not.toHaveBeenCalled()
+  complete().mockResolvedValueOnce(Response.json({
+    detail: [{ type: 'downstream_service_error', loc: ['body'], input: { prompt: 'private input' } }],
+  }, { status: 500 }))
+  const result = await getVideoStatus(request)
+  expect(result.status).toBe('failed')
+  expect(JSON.stringify(result)).not.toContain('private input')
+  expect(stubs.settle).toHaveBeenCalledExactlyOnceWith('owner', request.taskId, 'failed')
+})

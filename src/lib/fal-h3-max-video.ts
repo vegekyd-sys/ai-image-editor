@@ -167,13 +167,16 @@ export async function pollFalQueue(taskId: string, queueBase: string, requestId:
   if (resultResponse.status >= 500) {
     const failure = await resultResponse.clone().json().catch(() => ({}))
     if (Array.isArray(failure.detail) && failure.detail.some((item: { type?: string; loc?: string[] }) =>
-      item?.type === 'downstream_service_unavailable' && item.loc?.[0] === 'body')) {
+      item?.loc?.[0] === 'body' && (
+        item.type === 'downstream_service_unavailable' ||
+        (taskId.startsWith('muse2-') && resultResponse.status === 500 && item.type === 'downstream_service_error')
+      ))) {
       return { taskId, status: 'failed', error: `${label === 'MiniMax H3 Max' ? 'FAL H3' : label} generation failed: downstream service unavailable. No video was produced.` }
     }
   }
   // COMPLETED means the queue job ended, not that inference succeeded. Fal
   // returns terminal validation/content failures as 422 from the result URL.
-  // Auth, rate limits, missing result and 5xx remain polling errors, not refunds.
+  // Auth, rate limits, missing result and untyped 5xx remain polling errors, not refunds.
   if (resultResponse.status === 422) {
     const failure = await resultResponse.json().catch(() => ({}))
     return { taskId, status: 'failed', error: errorMessage(failure ?? {}, `${label} generation failed: provider rejected the input (HTTP 422).`) }
