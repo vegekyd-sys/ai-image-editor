@@ -98,7 +98,7 @@ export async function GET(req: NextRequest) {
       continue
     }
     const isHappyWan = happyWanTaskProvider(vm.taskId)
-    const needsPermanentSource = vm.model === 'magi-2' || isHappyWan
+    const needsPermanentSource = vm.taskId.startsWith('muse2-') || vm.model === 'magi-2' || isHappyWan
     const createdAt = vm.createdAt || snap.created_at
     const createdAtMs = new Date(createdAt).getTime()
     const age = Number.isFinite(createdAtMs) ? Date.now() - createdAtMs : 0
@@ -109,6 +109,9 @@ export async function GET(req: NextRequest) {
       if (vm.taskId.startsWith('video-retake-')) {
         const { advanceVideoRetake } = await import('@/lib/video-retake')
         result = { taskId: vm.taskId, ...await advanceVideoRetake(vm.taskId, ownerUserId) }
+      } else if (vm.taskId.startsWith('muse2-')) {
+        const { pollMuse } = await import('@/lib/fal-muse')
+        result = { taskId: vm.taskId, ...await pollMuse(vm.taskId, ownerUserId) }
       } else if (vm.taskId.startsWith('k45-')) {
         const { pollKling45 } = await import('@/lib/kling45')
         result = { taskId: vm.taskId, ...await pollKling45(vm.taskId, ownerUserId) }

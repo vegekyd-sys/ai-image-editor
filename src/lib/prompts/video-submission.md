@@ -38,6 +38,10 @@ Hard constraints:
 - If the generated video is an intermediate artifact, pass `completion_actions` so CUI/CLI can show the next step after rendering finishes. These actions are user-confirmed by default; do not rely on the user remembering what to do next. For local video repair, include exact replaceStart/replaceEnd/replacementDuration and say to trim/fit the patch to that duration before merging so the final video keeps the original duration.
 - The script must have been shown to the user and confirmed before this tool is called, unless the user's current request explicitly asks for direct submission without confirmation or the system prompt supplies the trusted Skill template launch exception.
 
+## Muse Video 2
+
+For explicit Muse Video 2 requests keep the selected model, distinguish a locked opening from character and sound references, and write a sequence with audible action cues. Continuation returns new footage only. Join it to the original when a complete movie is requested.
+
 ## Kling 4.5 Preview
 
 Only when explicitly selected, use `kling-4.5` Preview for 3–45 whole seconds. Use no markers for text, one JPG/PNG for a start frame, two for ordered start/end. No last frame alone. Frame aspect follows input. Default 480p is a draft. Promote only on a separate paid request with draft_task_id (owned Makaron task), original duration, 1080p and no media. Quote conversions with the same draft_task_id. Respect the returned expiry (up to 7 days for new drafts). Never regenerate or switch providers to recover a draft.

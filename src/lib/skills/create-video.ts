@@ -25,6 +25,7 @@ export interface CreateVideoInput {
   videoUrl?: string;                    // Reference video URL (explicit from agent)
   videoReferType?: 'base' | 'feature';  // default: 'base'
   videoUrls?: string[];                 // Auto-detected video references from timeline
+  timelineVideoIndices?: number[]; // Internal media marker indices, in videoUrls order.
   audioUrls?: string[];                 // SeeDance reference audios (0-3)
   referenceVoiceIds?: string[];         // xAI preset voice ids (0-3)
   referenceVideoDuration?: number;       // Timeline video duration; output should match when editing video
@@ -345,6 +346,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   const retirementError = getVideoModelRetirementError(input.videoModel);
   if (retirementError || input.motionControl) return { success: false, retryable: false, message: retirementError || RETIRED_KLING_MESSAGE };
   if (normalizeVideoModelId(input.videoModel) === 'happywan' && !input.retake) return (await import('../modelstudio-happywan')).createHappyWanVideo(input);
+  if (normalizeVideoModelId(input.videoModel) === 'muse-video-2') return (await import('../fal-muse')).submitMuse(input);
   if (normalizeVideoModelId(input.videoModel) === 'kling-4.5') return (await import('../kling45')).submitKling45(input);
   if (input.draftTaskId || input.endFrameOnly) return { success: false, retryable: false, message: 'Select Kling 4.5 Preview explicitly.' };
   if (input.retake) return (await import('../video-retake')).createVideoRetake(input);

@@ -264,6 +264,9 @@ export async function GET(
       result = { taskId: videoMeta.taskId, ...await advanceVideoRetake(videoMeta.taskId, ownerUserId) }
       if (result.status === 'completed' && result.videoUrl) repairVideoPosterAfterResponse({ admin, ownerUserId, projectId: snap.project_id, snapshotId, videoUrl: result.videoUrl, currentImageUrl: snap.image_url })
       return NextResponse.json({ ...result, snapshotId, imageUrl: snap.image_url || undefined })
+    } else if (videoMeta.taskId.startsWith('muse2-')) {
+      const { pollMuse } = await import('@/lib/fal-muse')
+      result = { taskId: videoMeta.taskId, ...await pollMuse(videoMeta.taskId, ownerUserId) }
     } else if (videoMeta.taskId.startsWith('k45-')) {
       const { pollKling45 } = await import('@/lib/kling45')
       result = { taskId: videoMeta.taskId, ...await pollKling45(videoMeta.taskId, ownerUserId) }

@@ -85,6 +85,17 @@ export async function getMediaPrices(): Promise<MediaPrice[]> {
   const { data, error } = await getSupabaseAdmin().from('media_pricing').select('*').order('id')
   if (error || !data?.length) throw new PricingUnavailableError('Media pricing unavailable. Please retry after pricing is configured.')
   const prices = data as MediaPrice[]
+  if (process.env.VERCEL_ENV === 'preview' && process.env.MUSE_PREVIEW_PRICING === '1') {
+    for (const operation of ['generate', 'edit', 'extend']) {
+      const id = 'video:muse-video-2:720p:' + operation
+      if (!prices.some(p => p.id === id)) prices.push({
+        id, kind: 'video', model_id: 'muse-video-2', resolution: '720p', operation,
+        output_usd_per_second: .08, input_usd_per_second: .08, input_usd_per_image: 0,
+        free_image_references: 20, markup: 2, unfiltered_multiplier: 1,
+        is_active: true, updated_at: 'muse-preview-1',
+      })
+    }
+  }
   if (process.env.VERCEL_ENV === 'preview' && process.env.HAPPYWAN_PREVIEW_PRICING === '1') {
     for (const [resolution, rate] of Object.entries(HAPPYWAN_RATES)) {
       for (const operation of ['generate', 'edit', 'extend']) {
@@ -209,6 +220,12 @@ export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: reado
     // The supplier publishes 30fps and 60fps bands; never assume a discount
     // for 24fps or underquote a source above 30fps.
     return calculateMediaQuote({ ...price, output_usd_per_second: price.output_usd_per_second * (fps > 30 ? 2 : 1) }, input)
+  }
+  if (price.model_id === 'muse-video-2') {
+    const source = input.referenceVideoDurationSec ?? 0
+    if (source > 0 && !(price.input_usd_per_second > 0)) throw new PricingUnavailableError('Missing Muse video input rate.')
+    // Continuation only sends the last 30s of a longer source to Meta.
+    if (input.operation === 'extend') return calculateMediaQuote(price, { ...input, referenceVideoDurationSec: Math.min(30, source) })
   }
   if (price.model_id === HAPPYWAN_MODEL) {
     price = { ...price, updated_at: `${price.updated_at}|modelstudio-singapore-standard` }

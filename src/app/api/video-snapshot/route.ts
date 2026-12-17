@@ -84,7 +84,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Use a first frame with an optional last frame, or promote a draft alone at 1080p.' }, { status: 400 })
     }
     const isHappyWan = selectedVideoModel === 'happywan'
-    const usesReservation = isHappyWan || kling45
+    const isMuse = selectedVideoModel === 'muse-video-2'
+    const usesReservation = isHappyWan || isMuse || kling45
     if (kling45 && (videoOperation && videoOperation !== 'generate' || imageWorkflow === 'reference-to-video')) {
       return NextResponse.json({ error: 'Kling 4.5 accepts only generation with text or boundary frames.' }, { status: 400 })
     }
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
       const resolutionError = validateVideoResolutionRequest({ model: selectedVideoModel, resolution: videoResolution })
       if (resolutionError) return NextResponse.json({ error: resolutionError }, { status: 400 })
       if (videoOperation != null && !['generate', 'edit', 'extend'].includes(videoOperation)) {
-        return NextResponse.json({ error: 'HappyWan supports generate, edit and extend.' }, { status: 400 })
+        return NextResponse.json({ error: 'Use generate, edit or extend.' }, { status: 400 })
       }
       if (maxCredits != null && !z.number().int().positive().safeParse(maxCredits).success) {
         return NextResponse.json({ error: 'Video credit ceiling must be a positive integer.' }, { status: 400 })
@@ -176,7 +177,7 @@ export async function POST(req: NextRequest) {
       }
     }
     const acceptedReferenceDuration = videoCapability.maxReferenceVideoDuration + (videoCapability.referenceVideoDurationTolerance ?? 0)
-    if (referenceVideoDuration != null && referenceVideoDuration > acceptedReferenceDuration) {
+    if (!(isMuse && videoOperation === 'extend') && referenceVideoDuration != null && referenceVideoDuration > acceptedReferenceDuration) {
       return NextResponse.json({ error: `Reference video duration too long (${referenceVideoDuration.toFixed(1).replace(/\.0$/, '')}s). Maximum ${videoCapability.maxReferenceVideoDuration}s with small metadata tolerance.` }, { status: 400 })
     }
     const effectiveDuration = resolveVideoOutputDuration({
@@ -185,14 +186,14 @@ export async function POST(req: NextRequest) {
       model: selectedVideoModel,
       operation: videoOperation,
     })
-    const extraVideoUrls: string[] = isHappyWan && Array.isArray(videoUrls) ? videoUrls : []
+    const extraVideoUrls: string[] = (isHappyWan || isMuse) && Array.isArray(videoUrls) ? videoUrls : []
     if (extraVideoUrls.length + autoVideoUrls.length + Number(Boolean(inputVideoUrl)) > (videoCapability.maxVideoReferences ?? 10)) {
       return NextResponse.json({ error: 'Too many video references.' }, { status: 400 })
     }
     const originalVideoUrls = [...(inputVideoUrl ? [inputVideoUrl] : []), ...autoVideoUrls, ...extraVideoUrls]
     let providerInputVideoUrl = inputVideoUrl
     let providerAutoVideoUrls = [...autoVideoUrls, ...extraVideoUrls]
-    if (originalVideoUrls.length > 0 && !isHappyWan) {
+    if (originalVideoUrls.length > 0 && !isHappyWan && !isMuse) {
       const { prepareProviderVideoReferences } = await import('@/lib/provider-video-reference')
       const prepared = await prepareProviderVideoReferences({
         supabase,
@@ -258,6 +259,7 @@ export async function POST(req: NextRequest) {
         reservedUpscaleCredits: reservedCredits > 0 ? billingQuote.upscaleCredits ?? 0 : 0,
         videoUrl: providerInputVideoUrl,
         videoReferType,
+        ...(isMuse ? { timelineVideoIndices: [...videoRefIndices] } : {}),
         videoUrls: providerAutoVideoUrls.length ? providerAutoVideoUrls : undefined,
         referenceVideoDuration,
         referenceVideoMetas: isMagi2 && providerInputVideoUrl ? [{}, ...referenceVideoMetas] : referenceVideoMetas.length ? referenceVideoMetas : undefined,
@@ -321,7 +323,8 @@ export async function POST(req: NextRequest) {
         .filter(ref => !videoRefIndices.has(ref))
         .map(ref => originalImageUrlsByIndex[ref - 1])
         .filter((u): u is string => !!u && u.startsWith('http') && !u.endsWith('.mp4'))
-      const sourceUrls = kling45 && !scriptRefs.length ? inputImageUrls.filter(url => url.startsWith('https://')) : [...referencedImageUrls, ...(inputVideoUrl ? [inputVideoUrl] : []), ...autoVideoUrls].filter(Boolean)
+      const sourceImages = (kling45 || isMuse) && !scriptRefs.length ? inputImageUrls.filter(url => url.startsWith('https://')) : referencedImageUrls
+      const sourceUrls = [...sourceImages, ...originalVideoUrls].filter(Boolean)
       const providerCostUsd = skillResult.provider === 'grok-subscription' ? undefined : billingQuote.supplierCostUsd
 
       const videoMeta: VideoMeta = {

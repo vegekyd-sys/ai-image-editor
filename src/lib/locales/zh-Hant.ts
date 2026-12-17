@@ -68,6 +68,10 @@ const zhHant = {
   "design.moveScale": "移動 / 縮放",
   "design.edit": "編輯",
 
+  'model.muse2.name': 'Muse Video 2',
+  'model.muse2.desc': '4–30 秒有聲影片。支援多圖和聲音參考、影片改編與續寫。',
+  'animate.muse2.limit': '最多可用 20 張參考圖。',
+  'animate.muse2.frame': '將唯一圖片作為首幀',
   'model.kling45.name': 'Kling 4.5 Preview',
   'model.kling45.desc': '3–45 秒有聲影片，適合風格化動畫。480p 草稿到期前可另付費轉為 1080p。',
   'animate.k45.limit': '最多兩張圖，依序為首幀、尾幀。',
