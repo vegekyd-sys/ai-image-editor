@@ -49,6 +49,6 @@ Return a submitted or completed video with the selected model, duration, referen
 
 ## Kling 4.0
 
-Explicit `kling-4.5` Preview supports 3–45s text and start/end frames. Default 480p drafts can be promoted with draft_task_id to separately billed 1080p before the reported expiration (at most 14 days). Keep the same account and duration. Do not switch models.
+Explicit `kling-4.5` Preview supports 3–45s text or a JPG/PNG first frame and optional last frame. Default 480p drafts can be promoted with draft_task_id to separately billed 1080p before the reported expiration (up to 7 days for new drafts). Keep the same account, original channel and duration. Include draft_task_id in conversion quotes. Do not switch models.
 
 Opt in with `kling-4`: native text/reference generation, integer 3–30s at 720p/1080p; max 10 images / 5 videos, no audio references. Video inputs each >=3s, total <=30s. Typed edit requires exactly one video and preserves its audio/canvas. Keyframe I2V and extend are not exposed. Retake defaults to Kling 4.0 at 720p and supports original audio only. `kling-4-flash` (Kling 4.0 Flash) is the faster, lower-cost variant with the same inputs and edit route, but integer 3–20s, 720p only and video inputs <=20s total. Never substitute one Kling 4 variant for the other.

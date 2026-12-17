@@ -71,7 +71,7 @@ const zhHant = {
   'model.kling45.name': 'Kling 4.5 Preview',
   'model.kling45.desc': '3–45 秒有聲影片，適合風格化動畫。480p 草稿到期前可另付費轉為 1080p。',
   'animate.k45.limit': '最多兩張圖，依序為首幀、尾幀。',
-  'animate.k45.end': '僅作尾幀',
+  'animate.k45.frames': '第一張圖作為首幀，第二張可選，作為尾幀。支援 JPG 和 PNG。',
   'animate.k45.new': '新生成',
   'animate.k45.promote': '草稿轉 1080p（另計點數）',
   'animate.k45.until': (date: string) => `轉換期限 ${date}`,

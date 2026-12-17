@@ -110,7 +110,7 @@ export async function GET(req: NextRequest) {
         const { advanceVideoRetake } = await import('@/lib/video-retake')
         result = { taskId: vm.taskId, ...await advanceVideoRetake(vm.taskId, ownerUserId) }
       } else if (vm.taskId.startsWith('k45-')) {
-        const { pollKling45 } = await import('@/lib/fal-kling45')
+        const { pollKling45 } = await import('@/lib/kling45')
         result = { taskId: vm.taskId, ...await pollKling45(vm.taskId, ownerUserId) }
       } else if (vm.taskId.startsWith('video-pipeline-')) {
         const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline')

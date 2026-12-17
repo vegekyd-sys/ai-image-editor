@@ -1,6 +1,6 @@
 {
   "name": "makaron-cli",
-  "version": "0.17.45",
+  "version": "0.17.46",
   "description": "Talk to Makaron Agent from the terminal — create projects, edit images, generate videos",
   "type": "module",
   "scripts": {

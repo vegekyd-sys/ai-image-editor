@@ -30,9 +30,18 @@ function basisCost(q: ReturnType<typeof calculateMediaQuote>) {
 }
 describe('read-only Agent price awareness', () => {
   it('quotes Kling 4.5 draft and final independently', async () => {
-    for (const [resolution, credits] of [['480p', 49], ['1080p', 197]] as const) {
+    for (const [resolution, credits] of [['480p', 45], ['1080p', 178]] as const) {
       expect(await estimateModelPrice(request({ model: 'kling-4.5', resolution }))).toMatchObject({ status: 'estimated', credits });
     }
+  });
+  it('quotes legacy and current promotions on their own tariffs and fails closed without the migration', async () => {
+    const promotion = (draft_task_id:string) => estimateModelPrice(request({model:'kling-4.5',resolution:'1080p',draft_task_id}));
+    expect(await promotion('k45-preview-old')).toMatchObject({credits:197});
+    expect(await promotion('k45-root-old')).toMatchObject({credits:197});
+    expect(await promotion('k45-evo-new')).toMatchObject({credits:178});
+    db.rows.media_pricing=db.rows.media_pricing.filter(r=>r.model_id!=='kling-4.5-evolink');
+    expect(await promotion('k45-evo-new')).toMatchObject({status:'unknown'});
+    expect(await promotion('k45-preview-old')).toMatchObject({credits:197});
   });
   it('discovers every active image and video model without reading pricing or duplicating a client model list', async () => {
     const result = await queryModelPrices({ requests: [] });

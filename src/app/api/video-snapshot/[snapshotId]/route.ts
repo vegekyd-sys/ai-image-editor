@@ -265,7 +265,7 @@ export async function GET(
       if (result.status === 'completed' && result.videoUrl) repairVideoPosterAfterResponse({ admin, ownerUserId, projectId: snap.project_id, snapshotId, videoUrl: result.videoUrl, currentImageUrl: snap.image_url })
       return NextResponse.json({ ...result, snapshotId, imageUrl: snap.image_url || undefined })
     } else if (videoMeta.taskId.startsWith('k45-')) {
-      const { pollKling45 } = await import('@/lib/fal-kling45')
+      const { pollKling45 } = await import('@/lib/kling45')
       result = { taskId: videoMeta.taskId, ...await pollKling45(videoMeta.taskId, ownerUserId) }
     } else if (videoMeta.taskId.startsWith('video-pipeline-')) {
       const { advanceVideoPipeline } = await import('@/lib/video-upscale-pipeline')

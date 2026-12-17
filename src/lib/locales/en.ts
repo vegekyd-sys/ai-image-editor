@@ -912,7 +912,7 @@ const en = {
   'model.kling45.name': 'Kling 4.5 Preview',
   'model.kling45.desc': '3–45s videos with sound, ideal for stylized animation. Convert a 480p draft to 1080p before it expires for an extra fee.',
   'animate.k45.limit': 'Use up to two images, start then end.',
-  'animate.k45.end': 'End frame only',
+  'animate.k45.frames': 'Use a JPG or PNG for the first frame. A second image sets the last frame.',
   'animate.k45.new': 'New generation',
   'animate.k45.promote': 'Convert draft to 1080p (separate charge)',
   'animate.k45.until': (date: string) => `Convert by ${date}`,

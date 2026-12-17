@@ -1142,7 +1142,7 @@ const ja = {
   'model.kling45.name': 'Kling 4.5 Preview',
   'model.kling45.desc': '音声付きの動画を3〜45秒で生成。個性的なアニメーションに。480pの下書きは期限内なら別料金で1080pに変換できます。',
   'animate.k45.limit': '画像は開始、終了の順に最大2枚です。',
-  'animate.k45.end': '終了フレームのみ',
+  'animate.k45.frames': '1枚目は開始フレーム、任意の2枚目は終了フレームです。JPG と PNG に対応しています。',
   'animate.k45.new': '新規生成',
   'animate.k45.promote': '下書きを1080pに変換（別料金）',
   'animate.k45.until': (date: string) => `変換期限 ${date}`,

@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 
 const quoteKinds = ['image', 'video', 'audio'];
 const textFields = {
-  resolution: 'resolution', operation: 'operation', aspect: 'aspect_ratio', background: 'background',
+  'draft-task-id': 'draft_task_id', resolution: 'resolution', operation: 'operation', aspect: 'aspect_ratio', background: 'background',
   quality: 'image_quality', 'image-reasoning': 'image_reasoning_effort', 'output-format': 'output_format',
 };
 const numberFields = {
@@ -34,6 +34,7 @@ Usage:
                               Use auto to quote a new video by its output duration
   --duration <seconds>        Requested output duration for video/audio
   --resolution <tier>         Output resolution (for example 720p or 2K)
+  --draft-task-id <id>        Kling 4.5 conversion, with 1080p and the original duration
   --operation <mode>          generate, edit or extend
   --image-count <n>            All input images, including the edit base (default 0)
   --video-reference-count <n> --reference-video-seconds <seconds>

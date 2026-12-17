@@ -40,7 +40,7 @@ Hard constraints:
 
 ## Kling 4.5 Preview
 
-Only when explicitly selected, use `kling-4.5` Preview for 3–45 whole seconds. Use no markers for text, one for a start frame (or end_frame_only for last), two for ordered start/end. Frame aspect follows input. Default 480p is a draft. Promote only on a separate paid request with draft_task_id (owned Makaron task), original duration, 1080p and no media. Respect the returned expiry even when shorter than 14 days. Never regenerate or switch providers to recover a draft.
+Only when explicitly selected, use `kling-4.5` Preview for 3–45 whole seconds. Use no markers for text, one JPG/PNG for a start frame, two for ordered start/end. No last frame alone. Frame aspect follows input. Default 480p is a draft. Promote only on a separate paid request with draft_task_id (owned Makaron task), original duration, 1080p and no media. Quote conversions with the same draft_task_id. Respect the returned expiry (up to 7 days for new drafts). Never regenerate or switch providers to recover a draft.
 
 ## Seedance 2.5 Eco and video enhancement
 

@@ -1,3 +1,5 @@
+import { kling45Provider, kling45PriceModel, kling45TaskPattern as taskPattern } from './kling45-contract'
+import { getEvolinkVideoApiKey, getEvolinkTask } from './evolink'
 import sharp from 'sharp'
 import { getSupabaseAdmin } from './supabase/service'
 import { readProviderImage } from './provider-image-preflight'
@@ -8,10 +10,10 @@ import type { CreateVideoInput, CreateVideoResult } from './skills/create-video'
 import type { GetVideoStatusResult } from './skills/get-video-status'
 
 const model = 'kling-4.5'
-const base = 'kling/v4.5-preview'
+const falBase = 'kling/v4.5-preview'
+const evoBase = 'kling-v4.5-preview-'
 const table = 'mcp_video_reservations'
-const fortnight = 14 * 86400000
-const taskPattern = /^k45-(root|preview)-([a-zA-Z0-9_-]+)$/
+const week = 7 * 86400000
 
 async function receipt(taskId: string, owner?: string) {
   if (!owner || !taskPattern.test(taskId)) throw new Error('Invalid Kling task.')
@@ -22,10 +24,10 @@ async function receipt(taskId: string, owner?: string) {
 }
 
 async function frame(url: string) {
-  const bytes = await readProviderImage(url, 30_000_000, { falAsset: true })
+  const bytes = await readProviderImage(url, 30_000_000, { falAsset: true, evolinkAsset: true })
   const { width, height, format } = await sharp(bytes).metadata()
   if (!width || !height || Math.min(width,height) < 300 || Math.max(width,height) > 2.5 * Math.min(width,height)
-    || !['jpeg','png','webp'].includes(format)) throw new Error('Use JPEG, PNG or WebP, ≥300px per side, 2:5–5:2.')
+    || !['jpeg','png'].includes(format)) throw new Error('Use JPEG or PNG, ≥300px per side, 2:5–5:2.')
   return url
 }
 
@@ -44,7 +46,8 @@ export async function submitKling45(input: CreateVideoInput): Promise<CreateVide
     let payload: Record<string, unknown>
     if (input.draftTaskId != null && (typeof input.draftTaskId !== 'string' || !taskPattern.test(input.draftTaskId)))
       throw new Error('Invalid Kling draft task.')
-    if (input.endFrameOnly != null && typeof input.endFrameOnly !== 'boolean') throw new Error('Invalid end frame option.')
+    if (input.endFrameOnly != null && input.endFrameOnly !== false) throw new Error('A last frame requires a first frame.')
+    const fal = kling45Provider(input.draftTaskId) === 'fal-kling45'
     const marked = /<<<(?:media|image)_\d+>>>/.test(input.script)
     const { filteredImages: images, finalPrompt } = marked
       ? filterAndRemapImages(input.script, input.images, Infinity)
@@ -55,49 +58,55 @@ export async function submitKling45(input: CreateVideoInput): Promise<CreateVide
       if (input.images.some(Boolean) || input.endFrameOnly || resolution !== '1080p') throw new Error('Promote a draft alone at 1080p.')
       const source = await receipt(input.draftTaskId, input.userId)
       const draft = source.kling_draft
-      if (source.status !== 'completed' || !source.quote.priceId.endsWith(':480p:generate') || !draft?.id ||
-        !(draft.expires > Date.now()) || !(Date.parse(source.created_at) + fortnight > Date.now()))
+      if (source.status !== 'completed' || source.quote.priceId !== `video:${kling45PriceModel(input.draftTaskId)}:480p:generate` || !draft?.id ||
+        !(draft.expires > Date.now()) || !(Date.parse(source.created_at) + (fal ? 2 : 1) * week > Date.now()))
         throw new Error('Draft unavailable or expired. Use an unexpired 480p draft from your account.')
       duration = source.quote.durationSec
       if (input.duration != null && duration !== input.duration) throw new Error('Use the original draft duration.')
-      endpoint = base + '/draft-to-video'
-      payload = { draft_id: draft.id }
+      if (!fal && draft.id !== taskPattern.exec(input.draftTaskId)![2]) throw new Error('Invalid draft receipt.')
+      endpoint = fal ? falBase + '/draft-to-video' : evoBase + 'draft-to-video'
+      payload = fal ? { draft_id: draft.id } : { model: endpoint, source_task_id: draft.id }
     } else {
-      if (images.length > 2 || input.endFrameOnly && images.length !== 1 || marked && !images.length)
-        throw new Error('Provide a start frame, end frame or ordered start/end pair.')
+      if (images.length > 2 || marked && !images.length)
+        throw new Error('Provide a start frame or ordered start/end pair.')
       const prompt = finalPrompt.trim().replace(/<<<(?:media|image)_(\d+)>>>/g, (_, index) => {
         if (!images[Number(index)-1]) throw new Error('Missing boundary frame.')
-        return '@image_' + (input.endFrameOnly ? 2 : index)
+        return '@image_' + index
       })
       const chars = Array.from(prompt)
       const ascii = chars.filter(c => c.charCodeAt(0) < 128).length
-      if (!prompt || ascii / 52000 + (chars.length - ascii) / 22000 > 1) throw new Error('Missing or oversized Kling prompt.')
-      endpoint = base + (images.length ? '/image-to-video' : '/text-to-video')
-      payload = { prompt, duration, resolution, enable_safety_checker: true }
+      if (!prompt || Buffer.byteLength(prompt) > 60000 || ascii / 52000 + (chars.length - ascii) / 22000 > 1) throw new Error('Missing or oversized Kling prompt.')
+      endpoint = evoBase + (images.length ? 'image-to-video' : 'text-to-video')
+      payload = { model: endpoint, prompt, duration, quality: resolution }
       if (images.length) {
         const frames = await Promise.all(images.map(frame))
-        if (!input.endFrameOnly) payload.start_image_url = frames[0]
-        if (input.endFrameOnly || frames.length === 2) payload.end_image_url = frames.at(-1)
+        payload.image_start = frames[0]
+        if (frames.length === 2) payload.image_end = frames[1]
       } else {
         const ratio = input.aspectRatio ?? '16:9'
         if (ratio !== 'auto' && !getVideoModelCapability(model).supportedAspectRatios?.includes(ratio)) throw new Error('Unsupported Kling ratio.')
-        payload.aspect_ratio = ratio
+        payload.aspect_ratio = ratio === 'auto' ? 'adaptive' : ratio
       }
     }
     if (!Number.isInteger(duration) || duration < 3 || duration > 45) throw new Error('Kling requires 3–45 whole seconds.')
-    const headers = falQueueHeaders()
-    await input.onBeforeProviderSubmit({ model, durationSec: duration, resolution, imageCount: images.length })
+    const headers = fal ? falQueueHeaders() : {
+      Authorization: 'Bearer ' + getEvolinkVideoApiKey(), 'Content-Type': 'application/json',
+    }
+    await input.onBeforeProviderSubmit({ model, durationSec: duration, resolution, imageCount: images.length, draftTaskId: input.draftTaskId })
     submitted = true
-    const response = await fetch('https://queue.fal.run/' + endpoint, { method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error' })
+    const url = fal ? 'https://queue.fal.run/' + endpoint : 'https://api.evolink.ai/v1/videos/generations'
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(60000) })
     if (!response.ok) {
-      submitted = ![400,401,402,403,404,422,429].includes(response.status)
+      submitted = ![400,401,402,403,404,410,413,415,422,429].includes(response.status)
+      if (response.status === 410 && input.draftTaskId) throw new Error('Draft unavailable or expired.')
       throw new Error('Kling 4.5 submission HTTP ' + response.status)
     }
-    const { request_id, status_url } = await response.json()
-    if (typeof request_id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(request_id)) throw new Error('Missing fal receipt.')
-    const queue = typeof status_url === 'string' && status_url.includes('/kling/requests/') ? 'root' : 'preview'
-    const taskId = 'k45-' + queue + '-' + request_id
-    return { success: true, taskId, provider: 'fal-kling45', providerModel: endpoint, videoModel: model,
+    const body = await response.json()
+    const id = fal ? body.request_id : body.id
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id) || (!fal && (!id.startsWith('task-unified-') || body.model && body.model !== endpoint))) throw new Error('Missing Kling receipt.')
+    const queue = !fal ? 'evo' : typeof body.status_url === 'string' && body.status_url.includes('/kling/requests/') ? 'root' : 'preview'
+    const taskId = 'k45-' + queue + '-' + id
+    return { success: true, taskId, provider: fal ? 'fal-kling45' : 'evolink-kling45', providerModel: endpoint, videoModel: model,
       outputDuration: duration, status: 'processing', message: 'Kling 4.5 Preview. Task ID: ' + taskId }
   } catch (error) {
     return { success: false, retryable: false, submissionUncertain: submitted, message: error instanceof Error ? error.message : 'Kling submission failed.' }
@@ -107,14 +116,23 @@ export async function submitKling45(input: CreateVideoInput): Promise<CreateVide
 export async function pollKling45(taskId: string, owner?: string): Promise<GetVideoStatusResult> {
   const row = await receipt(taskId, owner)
   const [,queue,id] = taskPattern.exec(taskId)!
+  const evo = queue === 'evo'
   const isDraft = row.quote.priceId.endsWith(':480p:generate')
-  const result = await pollFalQueue(taskId, 'https://queue.fal.run/' + (queue === 'preview' ? base : 'kling'), id, 'Kling 4.5', async body => {
-    if (!isDraft || row.kling_draft || typeof body.draft_id !== 'string' || !Number.isSafeInteger(body.draft_expires_at)) return
-    const kling_draft = { id: body.draft_id, expires: Math.min(Number(body.draft_expires_at), Date.parse(row.created_at) + fortnight) }
+  const saveDraft = async (handle: unknown, expiry: unknown) => {
+    if (!isDraft || row.kling_draft || typeof handle !== 'string' || !handle || typeof expiry !== 'number' || !Number.isSafeInteger(expiry)) return
+    const kling_draft = { id: handle, expires: Math.min(expiry, Date.parse(row.created_at) + (evo ? 1 : 2) * week) }
     const { error } = await getSupabaseAdmin().from(table).update({ kling_draft }).eq('task_id', taskId).eq('user_id', owner!)
     if (error) throw new Error('Retry this task to save the draft receipt.')
     row.kling_draft = kling_draft
-  })
+  }
+  const result = evo
+    ? { ...await getEvolinkTask(id, evoBase), taskId }
+    : await pollFalQueue(taskId, 'https://queue.fal.run/' + (queue === 'preview' ? falBase : 'kling'), id, 'Kling 4.5',
+      body => saveDraft(body.draft_id, body.draft_expires_at))
+  if (evo && result.status === 'completed') {
+    if (!result.videoUrl?.startsWith('https://')) throw new Error('Missing Kling result URL. Check this task again.')
+    if ('draftExpiresAt' in result) await saveDraft(id, result.draftExpiresAt)
+  }
   const { settleMcpVideoStatus } = await import('./billing/mcp-video')
   await settleMcpVideoStatus(owner!, taskId, result.status)
   return { ...result, draftExpiresAt: row.kling_draft?.expires, success: result.status !== 'failed', message: result.error || (row.kling_draft

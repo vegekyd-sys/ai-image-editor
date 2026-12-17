@@ -35,23 +35,28 @@ const draft = () => ({quote:{durationSec:5,priceId:'video:kling-4.5:480p:generat
 beforeEach(()=>{
   vi.resetAllMocks()
   vi.stubEnv('FAL_KEY','test')
+  vi.stubEnv('EVOLINK_API_KEY','evo-key')
   vi.stubGlobal('fetch',fetchMock)
   state.read.mockImplementation(filters=>({data:filters.user_id==='me' && filters.model_id===model && filters.task_id===task ? draft():null}))
   state.rpc.mockResolvedValue({data:{created:true}})
   state.quote.mockResolvedValue({credits:49})
-  fetchMock.mockImplementation(async()=>Response.json({request_id:'job',status_url:'https://queue.fal.run/kling/v4.5-preview/requests/job/status'}))
+  fetchMock.mockImplementation(async()=>Response.json({id:'task-unified-123',request_id:'job',status_url:'https://queue.fal.run/kling/v4.5-preview/requests/job/status'}))
 })
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals()})
 
-it.each(['text','start','end','pair'])('routes %s without implicit references', async mode=>{
+it.each(['text','start','pair'])('routes %s without implicit references', async mode=>{
   const image = 'data:image/png;base64,'+(await sharp({create:{width:640,height:360,channels:3,background:'red'}}).png().toBuffer()).toString('base64')
   const images = mode==='text'?[]:mode==='pair'?[image,image]:[image]
   const result = await createVideo({...request, images, endFrameOnly:mode==='end'})
   expect(result.success).toBe(true)
   expect(result.providerModel).toBe(resolveVideoProviderModel({model,imageReferenceCount:images.length}))
   const body=JSON.parse(fetchMock.mock.calls[0][1].body)
-  expect(Boolean(body.start_image_url)).toBe(['pair','start'].includes(mode))
-  expect(Boolean(body.end_image_url)).toBe(['pair','end'].includes(mode))
+  expect(Boolean(body.image_start)).toBe(['pair','start'].includes(mode))
+  expect(Boolean(body.image_end)).toBe(mode==='pair')
+  expect(body.quality).toBe('480p')
+  expect(result.taskId).toBe('k45-evo-task-unified-123')
+  expect(fetchMock.mock.calls[0][0]).toBe('https://api.evolink.ai/v1/videos/generations')
+  expect(body.model).toBe(result.providerModel)
   expect(body.aspect_ratio).toBe(mode==='text'?'16:9':undefined)
   expect(reserve).toHaveBeenCalledWith({model,resolution:'480p',durationSec:5,imageCount:images.length})
 })
@@ -70,7 +75,7 @@ it('reopens by owner and promotes with only the private handle, billing original
   const result=await createVideo({...promotion,duration:undefined})
   expect(result.providerModel).toBe('kling/v4.5-preview/draft-to-video')
   expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({draft_id:'secret'})
-  expect(reserve).toHaveBeenCalledWith({model,durationSec:5,resolution:'1080p',imageCount:0})
+  expect(reserve).toHaveBeenCalledWith({model,durationSec:5,resolution:'1080p',imageCount:0,draftTaskId:task})
 })
 it.each(['owner','duration','expired','14days','invalid','wrong-tier','missing-frame'])('blocks %s before charging',async reason=>{
   const input={...promotion}
@@ -98,4 +103,49 @@ it('fails closed on cost ceiling, invalid duration, references and unsupported r
     expect(validateVideoModelRequest({model,...opts})).toBeTruthy()
   expect(state.rpc).not.toHaveBeenCalled()
   expect(fetchMock).not.toHaveBeenCalled()
+})
+
+const evoTask = 'k45-evo-task-unified-123'
+const evoRow = () => ({
+  ...draft(), quote:{durationSec:5,priceId:'video:kling-4.5-evolink:480p:generate'},
+  kling_draft:{ id:'task-unified-123', expires:Date.now()+3600000 },
+})
+
+it('persists the EvoLink deadline, polls the original task and promotes without media',async()=>{
+  state.read.mockReturnValueOnce({data:{...evoRow(),status:'submitted',kling_draft:null}})
+    .mockReturnValue({data:evoRow()})
+  const expiry = Date.now()+600000
+  fetchMock.mockResolvedValueOnce(Response.json({id:'task-unified-123',model:'kling-v4.5-preview-image-to-video',status:'completed',results:['https://files.evolink.ai/v.mp4'],draft_expires_at:new Date(expiry).toISOString()}))
+  const r = await getVideoStatus({taskId:evoTask,userId:'me'})
+  expect(fetchMock.mock.calls[0][0]).toBe('https://api.evolink.ai/v1/tasks/task-unified-123')
+  expect(r.draftExpiresAt).toBe(expiry)
+  expect(state.write).toHaveBeenCalledWith({kling_draft:{id:'task-unified-123',expires:expiry}})
+  expect(state.write.mock.invocationCallOrder[0]).toBeLessThan(state.rpc.mock.invocationCallOrder[0])
+  const result=await createVideo({...promotion,draftTaskId:evoTask})
+  expect(result.provider).toBe('evolink-kling45')
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({model:'kling-v4.5-preview-draft-to-video',source_task_id:'task-unified-123'})
+  expect(reserve).toHaveBeenCalledWith(expect.objectContaining({draftTaskId:evoTask,resolution:'1080p',durationSec:5}))
+})
+
+it.each(['foreign receipt','other channel','7 days','end only','oversized','missing key'])('rejects %s before reservation without fallback',async reason=>{
+  const row=evoRow()
+  if(reason==='foreign receipt')row.kling_draft.id='other'
+  if(reason==='other channel')row.quote.priceId=draft().quote.priceId
+  if(reason==='7 days')row.created_at=new Date(Date.now()-7*86400000).toISOString()
+  state.read.mockReturnValue({data:row})
+  if(reason==='missing key')vi.stubEnv('EVOLINK_API_KEY','')
+  const input=reason==='end only'?{...request,endFrameOnly:true}:reason==='oversized'?{...request,script:'字'.repeat(20001)}:{...promotion,draftTaskId:evoTask}
+  expect((await createVideo(input)).success).toBe(false)
+  expect(reserve).not.toHaveBeenCalled()
+  expect(fetchMock).not.toHaveBeenCalled()
+})
+
+it('keeps an incomplete EvoLink result unsettled and refunds a confirmed failure',async()=>{
+  state.read.mockReturnValue({data:evoRow()})
+  fetchMock.mockResolvedValueOnce(Response.json({id:'task-unified-123',model:'kling-v4.5-preview-image-to-video',status:'completed',results:[]}))
+    .mockResolvedValueOnce(Response.json({id:'task-unified-123',model:'kling-v4.5-preview-image-to-video',status:'failed',error:{message:'failed'}}))
+  expect((await getVideoStatus({taskId:evoTask,userId:'me'})).queryFailed).toBe(true)
+  expect(state.rpc).not.toHaveBeenCalled()
+  expect((await getVideoStatus({taskId:evoTask,userId:'me'})).status).toBe('failed')
+  expect(state.rpc).toHaveBeenCalledWith('settle_mcp_video',expect.objectContaining({p_failed:true,p_task_id:evoTask}))
 })
