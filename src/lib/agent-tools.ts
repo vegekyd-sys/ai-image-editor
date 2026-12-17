@@ -858,22 +858,18 @@ async function fetchImageBuffer(
   return buf;
 }
 
-/** Refresh ctx.snapshotImages from DB — replaces base64 entries with Storage URLs, video snapshots with video URLs. */
-async function refreshSnapshotUrls(ctx: AgentContext): Promise<AgentSnapshotIndexRow[]> {
+async function readSnapshotIndex(ctx: AgentContext): Promise<AgentSnapshotIndexRow[]> {
   if (!ctx.supabase || !ctx.projectId) return [];
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const { data: dbSnaps, error } = await ctx.supabase
         .from('snapshots')
-        .select('id, image_url, sort_order, type, video_meta')
+        .select('id, image_url, sort_order, type, video_meta, design_path')
         .eq('project_id', ctx.projectId)
         .order('sort_order');
       if (error) throw error;
       if (!dbSnaps?.length) return [];
-      const rows = dbSnaps as AgentSnapshotIndexRow[];
-      const nextUrls = rebuildAgentSnapshotUrls(rows, ctx.snapshotImages);
-      ctx.snapshotImages.splice(0, ctx.snapshotImages.length, ...nextUrls);
-      return rows;
+      return dbSnaps as AgentSnapshotIndexRow[];
     } catch (error) {
       if (attempt === 2) {
         console.warn('[agent] failed to refresh timeline Media Index after 3 attempts:', error);
@@ -883,6 +879,16 @@ async function refreshSnapshotUrls(ctx: AgentContext): Promise<AgentSnapshotInde
     }
   }
   return [];
+}
+
+/** Refresh ctx.snapshotImages from DB — replaces base64 entries with Storage URLs, video snapshots with video URLs. */
+async function refreshSnapshotUrls(ctx: AgentContext): Promise<AgentSnapshotIndexRow[]> {
+  const rows = await readSnapshotIndex(ctx);
+  if (rows.length) {
+    const nextUrls = rebuildAgentSnapshotUrls(rows, ctx.snapshotImages);
+    ctx.snapshotImages.splice(0, ctx.snapshotImages.length, ...nextUrls);
+  }
+  return rows;
 }
 
 /**
@@ -897,7 +903,7 @@ async function validateFreshMediaIndex(ctx: AgentContext, index: number): Promis
   return validateImageIndex(ctx.snapshotImages, index);
 }
 
-function isVideoUrl(url?: string): boolean {
+function isVideoUrl(url?: string | null): boolean {
   return /\.(mp4|mov|webm)(?:\?|$)/i.test(url || '');
 }
 
@@ -4321,15 +4327,15 @@ Returns the rendered image so you can see it with your vision.`,
 
         // Load composition payload from a specific snapshot if media_index provided.
         if (targetMediaIndex !== undefined && ctx.supabase && ctx.userId) {
-          const v = await validateFreshMediaIndex(ctx, targetMediaIndex);
-          if (v.error) return { error: v.error };
+          // A published composition can occupy a timeline slot before its poster exists.
+          // Resolve the ordered row first and only require a media URL for the video path.
+          if (!Number.isInteger(targetMediaIndex) || targetMediaIndex < 1) {
+            return { error: `Invalid index ${targetMediaIndex}. Available: 1-${ctx.snapshotImages.length}` };
+          }
+          const idx = targetMediaIndex - 1;
+          const snapshots = ctx.snapshotImages[idx] ? await readSnapshotIndex(ctx) : await refreshSnapshotUrls(ctx);
+          const snap = snapshots[idx];
           try {
-            const { data: snaps } = await ctx.supabase
-              .from('snapshots')
-              .select('type, image_url, design_path, video_meta')
-              .eq('project_id', ctx.projectId)
-              .order('sort_order', { ascending: true });
-            const snap = snaps?.[v.idx] as { type?: string; image_url?: string; design_path?: string; video_meta?: Record<string, unknown> } | undefined;
             if (snap?.design_path && snap.type !== 'video') {
               const storagePath = `${ctx.userId}/workspace/${snap.design_path}`;
               const { data: urlData } = ctx.supabase.storage.from('images').getPublicUrl(storagePath);
@@ -4338,6 +4344,8 @@ Returns the rendered image so you can see it with your vision.`,
                 if (res.ok) design = await res.json();
               }
             } else {
+              const v = validateImageIndex(ctx.snapshotImages, targetMediaIndex);
+              if (v.error) return { error: v.error };
               const meta = snap?.video_meta;
               const videoUrl = typeof meta?.videoUrl === 'string' ? meta.videoUrl : '';
               const fallbackUrl = isVideoUrl(ctx.snapshotImages[v.idx]) ? ctx.snapshotImages[v.idx] : (isVideoUrl(snap?.image_url) ? snap?.image_url || '' : '');
