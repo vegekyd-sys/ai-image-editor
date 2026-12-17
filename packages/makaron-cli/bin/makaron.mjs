@@ -2271,9 +2271,10 @@ Recent model choices:
   wan-3.0-prime   Faster Wan 3.0 tier; 2-30s; 480p through 4k; multimodal refs.
   wan-3.0         Wan standard tier with the same public duration/resolution range.
   seedance-2.5-flash  4-30s; 480p/720p;10 images/5 videos/5 audios; edit follows source.
-  --image-workflow <id> Seedance 2.5 Flash: reference-to-video (default) or image-to-video (1-2 first/last frames).
+  --image-workflow <id> Muse Video 2 uses references by default or image-to-video for one first frame.
+                        Seedance 2.5 Flash: reference-to-video (default) or image-to-video (1-2 first/last frames).
   --request-id <uuid> Reuse this ID with identical arguments to recover the original billed task.
-  --max-credits <integer> HappyWan and native 4K spending ceiling; omit for a quote with no generation.
+  --max-credits <integer> Optional spending ceiling for Muse Video 2 and HappyWan. Native 4K quotes first when omitted.
   seedance-2.5-native Native 480p/720p/1080p/4k; 4k is high-cost, explicit opt-in only.
   seedance-2.5    Defaults to Eco; 4-30s; 1080p default, 720p/2k/4k; multimodal refs.
   seedance-2.5-eco  480p generation → ByteDance Fast; 1080p default, 2k/4k.

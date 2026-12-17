@@ -3,7 +3,8 @@ INSERT INTO public.media_pricing (
   id, kind, model_id, resolution, operation, output_usd_per_second,
   input_usd_per_second, input_usd_per_image, free_image_references, markup, unfiltered_multiplier
 )
-SELECT 'video:muse-video-2:720p:' || mode.operation,
-       'video', 'muse-video-2', '720p', mode.operation, 0.08, 0.08, 0, 20, 2, 1
-FROM (VALUES ('generate'), ('edit'), ('extend')) AS mode(operation)
+VALUES
+('video:muse-video-2:720p:generate', 'video', 'muse-video-2', '720p', 'generate', 0.08, 0.08, 0, 20, 2, 1),
+('video:muse-video-2:720p:edit', 'video', 'muse-video-2', '720p', 'edit', 0.08, 0.08, 0, 20, 2, 1),
+('video:muse-video-2:720p:extend', 'video', 'muse-video-2', '720p', 'extend', 0.08, 0.08, 0, 20, 2, 1)
 ON CONFLICT (id) DO NOTHING;
