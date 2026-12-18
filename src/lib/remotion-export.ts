@@ -1,3 +1,4 @@
+import { UnboundRemotionClipSourceError, unboundRemotionClipSourceMessage } from '@/lib/remotion-clip-source-validation'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createHash } from 'node:crypto'
 import { VERSION as REMOTION_VERSION } from 'remotion/version'
@@ -566,6 +567,9 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
     await completeStudioRunForExport(job)
     return job
   }
+
+  const clipSourceError = unboundRemotionClipSourceMessage(fingerprintSource.code)
+  if (clipSourceError) throw new UnboundRemotionClipSourceError(clipSourceError)
 
   const metadata: Record<string, unknown> = {}
   if (input.name) metadata.name = input.name
