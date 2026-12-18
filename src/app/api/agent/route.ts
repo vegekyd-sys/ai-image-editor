@@ -102,7 +102,11 @@ export async function POST(req: NextRequest) {
     // All four gates below are read-only and independent. Start them together;
     // no rejected request reaches the side-effecting credit check or a write.
     const endProjectLoad = perf.span('load_project', { projectId });
-    const projectPromise = supabase.from('projects').select('timeline_version').eq('id', projectId).single();
+    // API-key requests use an admin client. Scope the read explicitly, and
+    // share the same query result between admission and the stream.
+    const projectPromise = Promise.resolve(
+      supabase.from('projects').select('timeline_version').eq('id', projectId).eq('user_id', userId).maybeSingle(),
+    );
     const codexSubscriptionAllowedPromise = isDynamicCodexSubscriptionUserAllowed(userId);
     const skillLaunchContextPromise = verifySkillLaunchContext(supabase, rawSkillLaunchContext, userId);
     const activeRunPromise = isNormalMode
@@ -111,19 +115,24 @@ export async function POST(req: NextRequest) {
     codexSubscriptionAllowedPromise.catch(() => { /* surfaced by Promise.all below */ });
     skillLaunchContextPromise.catch(() => { /* surfaced by Promise.all below */ });
     activeRunPromise.catch(() => { /* surfaced by Promise.all below */ });
-    const timelineVersionPromise = Promise.resolve(projectPromise).then(({ data: projectRow }) => {
-      const timelineVersion = (projectRow as Record<string, unknown>)?.timeline_version as number ?? 1;
-      endProjectLoad({ timelineVersion });
-      return timelineVersion;
+    const timelineVersionPromise = projectPromise.then(({ data, error }) => {
+      endProjectLoad({ found: !!data, timelineVersion: data?.timeline_version ?? null, errorCode: error?.code });
+      return data?.timeline_version ?? 1;
     });
     timelineVersionPromise.catch(() => { /* surfaced when awaited by the stream */ });
 
     const endGate = perf.span('authorize_request', { userId });
-    const [codexSubscriptionAllowed, skillLaunchContext] = await Promise.all([
+    const [codexSubscriptionAllowed, skillLaunchContext, project] = await Promise.all([
       codexSubscriptionAllowedPromise,
       skillLaunchContextPromise,
+      // Lightweight turns such as naming can run before project creation.
+      isNormalMode ? projectPromise : null,
     ]);
     const activeRun = await activeRunPromise;
+    if (project?.error) throw new Error(`Failed to load Agent project: ${project.error.message}`);
+    if (isNormalMode && !project?.data) {
+      return NextResponse.json({ error: 'Project not found' }, { status: 404 });
+    }
     if (requestedAgentModel === ASTRA_CODEX_PLAN_PREFERENCE && !codexSubscriptionAllowed) {
       return NextResponse.json(
         { error: translate(locale, 'agent.error.codexModelUnavailable') },
@@ -318,8 +327,12 @@ export async function POST(req: NextRequest) {
         next_attempt_at: null,
         metadata: runMetadata,
       });
+      endRunCreate({ ok: !runInsertError, runId: runInsertError ? null : runId });
+      // The project may have been deleted after admission.
+      if (runInsertError?.code === '23503' && runInsertError.message.includes('"agent_runs_project_id_fkey"')) {
+        return NextResponse.json({ error: 'Project not found' }, { status: 404 });
+      }
       if (runInsertError) throw new Error(`Failed to create inline durable Agent Run: ${runInsertError.message}`);
-      endRunCreate({ runId: runId || null });
     }
 
     const encoder = new TextEncoder();
