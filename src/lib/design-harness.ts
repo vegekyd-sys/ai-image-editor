@@ -11,6 +11,7 @@ import type { EditableField } from '@/types';
 import {
   type EditableCoverage,
 } from './editor/editable-manifest';
+import { missingCompositionImageProps } from './remotion-required-image-props';
 import { compileEditableManifestWithProvenance } from './editor/editable-provenance-compiler';
 import {
   buildRemotionEvaluatorBody,
@@ -144,6 +145,8 @@ export function validateDesignReport(result: DesignResult): DesignValidationRepo
   // Check 5: Image URLs valid
   const urlError = checkImageUrls(result.code);
   if (urlError) blocking.push(urlError);
+  const imageBindingError = missingCompositionImageProps(result.code, result.props);
+  if (imageBindingError) blocking.push(imageBindingError);
 
   // Check 6: Editable metadata is best-effort. A bad or stale field must never
   // make an otherwise playable composition fail publication or ask the Agent

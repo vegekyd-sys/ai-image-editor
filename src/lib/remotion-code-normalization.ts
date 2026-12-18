@@ -30,6 +30,26 @@ ${compiled}
 }`;
 }
 
+export function pickRemotionComponentName(code: string): string {
+  const names = [
+    ...Array.from(code.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g), m => m[1]),
+    ...Array.from(code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g), m => m[1]),
+  ];
+
+  const preferred = ['Composition', 'Design', 'AgentDesign', 'DevLog', 'App', 'Main', 'Scene'];
+  for (const name of preferred) {
+    if (names.includes(name)) return name;
+  }
+
+  const descriptive = [...names].reverse().find(name =>
+    /(?:Composition|Design)$/i.test(name) &&
+    !/(?:Caption|Badge|Label|Title|Subtitle|Overlay)$/i.test(name)
+  );
+  if (descriptive) return descriptive;
+
+  return names[names.length - 1] || 'Design';
+}
+
 /** Distinguish a natural Remotion module from the legacy outer run_code body. */
 export function isDirectRemotionCompositionSource(code: string): boolean {
   if (/\breturn\s*\{\s*type\s*:\s*['"](?:render|design|patch)['"]/.test(code)) return false;

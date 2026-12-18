@@ -6,6 +6,7 @@ import { resolveLayerizeFontsForServerRender } from './layerize-fonts-server';
  * Unscoped operations, failures and cancellations stop their VM immediately.
  */
 
+import { pickRemotionComponentName as pickRemotionServerComponentName } from './remotion-code-normalization';
 import { remotionChromiumOptions } from './remotion-gl';
 import { createHash, randomUUID } from 'node:crypto';
 import { after } from 'next/server';
@@ -20,6 +21,8 @@ import { collectPreviewMediaSources, localizePreviewMedia, PREVIEW_MEDIA_PREFETC
 import { PREVIEW_BATCH_SCRIPT } from './remotion-preview-batch';
 import {readPreviewCheckpoint,writePreviewCheckpoint} from './remotion-preview-checkpoint';
 import { resolveCompositionAudioForRender, type ProjectAudioScope } from './composition-audio.server';
+
+export { pickRemotionServerComponentName };
 
 function readEnv(name: string): string | undefined {
   const value = process.env[name]?.replace(/\\[rn]|[\r\n]/g, '').trim();
@@ -51,26 +54,6 @@ export function normalizeRemotionServerCode(code: string): string {
     .replace(/\bwindow\.Remotion\./g, '')
     .replace(/\bRemotion\./g, '')
     .trim();
-}
-
-export function pickRemotionServerComponentName(code: string): string {
-  const names = [
-    ...Array.from(code.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g), m => m[1]),
-    ...Array.from(code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g), m => m[1]),
-  ];
-
-  const preferred = ['Composition', 'Design', 'AgentDesign', 'DevLog', 'App', 'Main', 'Scene'];
-  for (const name of preferred) {
-    if (names.includes(name)) return name;
-  }
-
-  const descriptive = [...names].reverse().find(name =>
-    /(?:Composition|Design)$/i.test(name) &&
-    !/(?:Caption|Badge|Label|Title|Subtitle|Overlay)$/i.test(name)
-  );
-  if (descriptive) return descriptive;
-
-  return names[names.length - 1] || 'Design';
 }
 
 export function prepareRemotionCodeForSandbox(code: string): string {
