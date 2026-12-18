@@ -23,6 +23,7 @@ export interface ModelTerminationAssessment {
   retryable: boolean;
   code?: 'context_length_exceeded' | 'reference_image_unavailable' | 'codex_model_unavailable' | 'stream_error' | 'missing_finish' | 'truncated' | 'provider_error' | 'content_filter' | 'unfinished_tool_turn' | 'attempt_budget_handoff' | 'non_retryable_tool_failure';
   detail?: string;
+  providerOutageStatus?: 500 | 503;
 }
 
 export function shouldStopAfterTerminalToolFailure(input: {
@@ -103,6 +104,9 @@ export function classifyModelTermination(
       retryable: true,
       code: 'stream_error',
       detail: describeModelStreamError(observation.streamError),
+      // The SDK supplies this separately from response text, which can echo user input.
+      ...(observation.provider === 'deepseek' && (error.statusCode === 500 || error.statusCode === 503)
+        ? { providerOutageStatus: error.statusCode } : {}),
     };
   }
 

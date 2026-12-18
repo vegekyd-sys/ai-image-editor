@@ -270,6 +270,23 @@ export interface ProviderAttemptObservation {
   metadata?: Record<string, unknown> | null;
 }
 
+// Each run keeps its existing attempt budget. Consecutive outages spread it
+// out across cron ticks, while unrelated handoffs start a fresh backoff.
+export function deepSeekOutageRetryDelayMs(
+  attemptsNewestFirst: ProviderAttemptObservation[],
+  modelId: string,
+): number {
+  let delay = 60_000;
+  for (const attempt of attemptsNewestFirst) {
+    const status = attempt.metadata?.providerOutageStatus;
+    if (attempt.terminal_code !== 'stream_error' || attempt.metadata?.provider !== 'deepseek'
+      || attempt.metadata?.model !== modelId || (status !== 500 && status !== 503)) break;
+    delay *= 2;
+    if (delay >= 240_000) break;
+  }
+  return delay;
+}
+
 export function countConsecutiveRetryableProviderFailures(
   attemptsNewestFirst: ProviderAttemptObservation[],
   modelId: string,
