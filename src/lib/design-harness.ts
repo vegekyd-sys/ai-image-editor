@@ -8,6 +8,8 @@ import { parse } from '@babel/parser';
 import traverse from '@babel/traverse';
 import { transform as sucraseTransform } from 'sucrase';
 import type { EditableField } from '@/types';
+import { normalizeCompositionAnimation } from './composition-duration';
+import { findMissingRemotionVideoSources } from './remotion-missing-video-source';
 import {
   type EditableCoverage,
 } from './editor/editable-manifest';
@@ -16,6 +18,7 @@ import {
   buildRemotionEvaluatorBody,
   DYNAMIC_DESIGN_SCOPE_NAMES,
   normalizeRemotionScopeDeclarations,
+  pickRemotionComponentName,
 } from './remotion-code-normalization';
 
 export interface DesignResult {
@@ -144,6 +147,22 @@ export function validateDesignReport(result: DesignResult): DesignValidationRepo
   // Check 5: Image URLs valid
   const urlError = checkImageUrls(result.code);
   if (urlError) blocking.push(urlError);
+
+  // Both render and patch validate the resolved draft before autosave and Player preview.
+  if (/\b(?:OffthreadVideo|Html5Video|Video)\b/.test(result.code)) {
+    const code = normalizeRemotionScopeDeclarations(result.code);
+    const missing = findMissingRemotionVideoSources(
+      code, pickRemotionComponentName(code), normalizeCompositionAnimation(code, result.animation), result.props ?? {},
+    );
+    if (missing.length) {
+      blocking.push(
+        `Missing Remotion video sources: ${missing.join('; ')}. `
+        + 'Bind each listed prop in composition.props (or the patch result’s props) and fill any missing source keys '
+        + 'with the intended video from the Media Index (<<<media_N>>>) or a readable video URL. '
+        + 'Guard optional videos when unavailable, then retry run_code.',
+      );
+    }
+  }
 
   // Check 6: Editable metadata is best-effort. A bad or stale field must never
   // make an otherwise playable composition fail publication or ask the Agent
