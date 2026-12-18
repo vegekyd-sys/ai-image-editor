@@ -1,6 +1,7 @@
 import { existsSync } from 'fs'
 import { mkdtemp, readFile, rm, truncate, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
+import { Readable } from 'stream'
 import path from 'path'
 import * as workspace from '@/lib/workspace'
 import { runNodeMediaCode } from '@/lib/media-sandbox'
@@ -63,14 +64,14 @@ describe('isolated Agent Node runtime', () => {
         exitCode: 0,
         stderr: async () => '',
       })),
-      readFileToBuffer: vi.fn(async ({ path: filePath }: { path: string }) => {
+      readFile: vi.fn(async ({ path: filePath }: { path: string }) => {
         if (filePath === '/vercel/sandbox/agent-result.json') {
-          return Buffer.from(JSON.stringify({
+          return Readable.from(Buffer.from(JSON.stringify({
             result: { type: 'video', path: remoteOutput, contentType: 'video/mp4' },
-            outputs: [{ path: remoteOutput, relativePath: 'demo.mp4' }],
-          }))
+            outputs: [{ path: remoteOutput, relativePath: 'demo.mp4', size: outputBody.length }],
+          })))
         }
-        if (filePath === remoteOutput) return outputBody
+        if (filePath === remoteOutput) return Readable.from(outputBody)
         return null
       }),
       stop: vi.fn(async () => {}),
@@ -145,13 +146,13 @@ describe('isolated Agent Node runtime', () => {
         exitCode: 1,
         stderr: async () => 'npm ERR! package unavailable\nffmpeg: invalid filter graph',
       })),
-      readFileToBuffer: vi.fn(async ({ path: filePath }: { path: string }) => {
+      readFile: vi.fn(async ({ path: filePath }: { path: string }) => {
         if (filePath === '/vercel/sandbox/agent-result.json') {
-          return Buffer.from(JSON.stringify({
+          return Readable.from(Buffer.from(JSON.stringify({
             error: 'Error: Agent program failed',
             result: null,
             outputs: [],
-          }))
+          })))
         }
         return null
       }),
