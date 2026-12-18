@@ -113,6 +113,7 @@ import { layerizeModelOutput } from './layerize-delivery';
 import { sourceRangeFromVideoMeta } from './media-source-range';
 import { materializeSeedAudioReference } from './seed-audio-reference';
 import { resolveAudioRefs, resolveCompositionAudioProps } from './audio-reference-resolver';
+import { bindCompositionAudioMarkers } from './composition-audio-markers';
 import { isGrokSubscriptionAllowedUser } from './grok-subscription';
 import { compileVideoReplicationPrompt } from './video-replication-prompt';
 import { preserveOptionalToolFields } from './agent-tool-schema';
@@ -351,6 +352,7 @@ export async function getStudioRunCheckpoint(ctx: AgentContext): Promise<StudioR
 
 export interface AudioAttachment {
   audioUrl: string;
+  compositionAudioId?: string;
   title?: string;
   duration?: number;
   trackIndex?: number;
@@ -482,6 +484,19 @@ function resolveSeedAudioReferences(
     };
   }
   return { references };
+}
+
+// Newly generated audio has not passed through the next turn's project context yet.
+async function generatedTrackIds(ctx: AgentContext, urls: string[]) {
+  const { supabase, projectId, userId } = ctx;
+  if (!supabase || !projectId || !userId || !urls.length) return;
+  try {
+    const { readProjectAudioIds } = await import('./composition-audio.server');
+    return await readProjectAudioIds({ supabase, projectId, userId }, urls);
+  } catch {
+    // A lookup failure must never turn a completed, billable generation into a retry.
+    console.warn('[audio] Project track lookup unavailable after generation');
+  }
 }
 
 function addAudioAttachment(ctx: AgentContext, audio: AudioAttachment | null | undefined): number {
@@ -1436,6 +1451,7 @@ interface AgentToolFactoryScope {
   locale?: string;
   durableVisionBridge: boolean;
   serializeVideoSubmission: SerializeVideoSubmission;
+  compositionSourcesWrittenInRun: Map<string, string>;
 }
 
 function stagePublishedLayerDesign(ctx: AgentContext, result: {
@@ -4930,7 +4946,7 @@ Use this to read skill instructions (SKILL.md), reference images, or your memory
 }
 
 function createWriteCodeFileTool(
-  { ctx }: AgentToolFactoryScope,
+  { ctx, compositionSourcesWrittenInRun }: AgentToolFactoryScope,
 ) {
   return tool({
       description: `Create or replace a first-class code file in the project workspace.
@@ -4956,10 +4972,16 @@ Use this for substantial programmable video or media work: write the Remotion/No
         const savePath = filePath || (kind === 'node'
           ? `${ctx.projectId}/media-code/${slug}.js`
           : `${ctx.projectId}/code/${slug}.js`);
-        const result = await workspace.writeFile(savePath, content, ctx.supabase, ctx.userId, 'text/javascript');
+        const source = kind === 'composition' && isDirectRemotionCompositionSource(content)
+          ? bindCompositionAudioMarkers(content, ctx.audioAttachments)
+          : content;
+        const result = await workspace.writeFile(savePath, source, ctx.supabase, ctx.userId, 'text/javascript');
         if (!result.success) {
           return { success: false, message: `Write failed: ${result.error}` };
         }
+        // Legacy scripts return the composition source only when run_code executes them.
+        if (kind === 'composition' && /<<<audio_/i.test(source)) compositionSourcesWrittenInRun.set(savePath, source);
+        else compositionSourcesWrittenInRun.delete(savePath);
         (ctx as any).__lastCodeFilePath = savePath;
         (ctx as any).__lastCodeFileRuntime = kind;
         return {
@@ -5331,7 +5353,7 @@ function createDeleteFileTool(
 }
 
 function createRunCodeTool(
-  { ctx }: AgentToolFactoryScope,
+  { ctx, compositionSourcesWrittenInRun }: AgentToolFactoryScope,
 ) {
   return tool({
       description: "Execute JavaScript. Before writing or executing code, read prompts/agent-coding.md once; it returns the full execution, persistence, runtime, and verification contracts. For editable Remotion also read prompts/remotion-composition.md and, for new or major visuals, skills/_shared/remotion-director-contract.md. For file-level MP4 work read skills/video-ffmpeg-lab/SKILL.md. Substantial code: write_code_file then run_code(code_path). Short patches/utilities may use inline code. Use composition for editable work (design is its legacy alias); node for file operations. Pass timeline indices in media_refs and workspace files in workspace_paths. Return one supported result object as documented by the coding guide. Do not fall back to node for imperfect editable previews; repair the saved composition.",
@@ -5751,7 +5773,7 @@ function createRunCodeTool(
             if (Array.isArray(result.edits) && patchedScriptText === null) {
               const edited = applyTextEdits(code, result.edits);
               if ('error' in edited) return { type: 'text' as const, content: edited.error };
-              code = edited.text;
+              code = bindCompositionAudioMarkers(edited.text, ctx.audioAttachments, baseDesign.code);
             }
             const mergedProps = mergePatchProps(baseDesign.props, resolveCompositionAudioProps(result.props, ctx.audioAttachments));
             const patched = {
@@ -5842,7 +5864,13 @@ function createRunCodeTool(
             });
             if (promiseError) return { type: 'text' as const, content: promiseError };
             // ── Composition harness: compile + image reference checks ──
-            const resolvedCode = resolveMediaMarkersInString(result.code, ctx.snapshotImages);
+            // A saved source can outlive the Audio Index that authored it.
+            const authoredThisRun = !composition_parts && (composition?.code || code?.trim()
+              || (code_path && compositionSourcesWrittenInRun.get(code_path) === executableCode));
+            const boundCode = authoredThisRun
+              ? bindCompositionAudioMarkers(result.code, ctx.audioAttachments)
+              : result.code;
+            const resolvedCode = resolveMediaMarkersInString(boundCode, ctx.snapshotImages);
             const inheritsDesignProps = resolvedComposition && !composition && !composition_parts;
             const audioResolvedProps = inheritsDesignProps
               ? result.props
@@ -6169,17 +6197,20 @@ ${formatAudioCapabilitiesForAgent()}`,
         });
         if (!result.success) return result;
         const assetLabel = kind === 'voiceover' ? 'voiceover master' : kind === 'translation' ? 'translated voice master' : kind === 'mixed' ? 'unified soundtrack' : kind === 'music' ? 'music' : 'audio';
-        const takes = (result.takes?.length ? result.takes : result.audioUrl ? [{
+        const generated = result.takes?.length ? result.takes : result.audioUrl ? [{
           audioUrl: result.audioUrl,
           providerAudioUrl: result.providerAudioUrl || result.audioUrl,
           duration: result.duration ?? 0,
           title: result.title || title || 'Generated audio',
           tags: '',
           trackIndex: result.trackIndex,
-        }] : []).map(take => ({
+        }] : [];
+        const ids = await generatedTrackIds(ctx, generated.map(take => take.audioUrl));
+        const takes = generated.map(take => ({
           ...take,
           audioIndex: addAudioAttachment(ctx, {
             audioUrl: take.audioUrl,
+            compositionAudioId: ids?.get(take.audioUrl) ?? undefined,
             title: take.title,
             duration: take.duration,
             trackIndex: take.trackIndex,
@@ -6235,6 +6266,7 @@ export function createTools(ctx: AgentContext, runtime: AgentModelRuntime, local
     locale,
     durableVisionBridge,
     serializeVideoSubmission,
+    compositionSourcesWrittenInRun: new Map(),
   };
 
 const tools = preserveOptionalToolFields({
@@ -6297,7 +6329,9 @@ const tools = preserveOptionalToolFields({
         const job = await getSeed15({ userId: ctx.userId, projectId: ctx.projectId }, request_id);
         const track = job.tracks?.[0];
         if (!track || job.status !== 'completed') return job;
+        const ids = await generatedTrackIds(ctx, [track.audioUrl]);
         const audioIndex = addAudioAttachment(ctx, {
+          compositionAudioId: ids?.get(track.audioUrl) ?? undefined,
           audioUrl: track.audioUrl, title: track.title, duration: track.duration, trackIndex: job.firstTrackIndex,
         });
         return { ...job, ...track, success: true, trackIndex: job.firstTrackIndex, audioIndex };
