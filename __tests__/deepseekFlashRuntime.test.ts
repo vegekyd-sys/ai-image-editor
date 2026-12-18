@@ -93,3 +93,52 @@ describe('DeepSeek Flash wire contract', () => {
     }
   });
 });
+
+describe('DeepSeek Flash image dimension limits', () => {
+  it.each([[1, 8192], [15, 4096]])('resizes oversized tool evidence when sending %s image(s)', async (imageCount, maxSide) => {
+    vi.stubEnv('DEEPSEEK_API_KEY', 'test-only');
+    const sharp = (await import('sharp')).default;
+    const source = await sharp({ create: { width: maxSide + 128, height: 260, channels: 4, background: '#11223380' } }).png().toBuffer();
+    const small = await sharp({ create: { width: 30, height: 32, channels: 4, background: '#11223380' } }).png().toBuffer();
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      sent.push(...body.messages.flatMap((message: { content: unknown }) =>
+        Array.isArray(message.content) ? message.content.flatMap(part => part.type === 'image_url' ? [part.image_url.url] : []) : [],
+      ));
+      for (const url of sent) {
+        const metadata = await sharp(Buffer.from(url.split(',')[1], 'base64')).metadata();
+        if (metadata.width! > maxSide || metadata.height! > maxSide) {
+          return Response.json({ error: { message: 'Image too large', type: 'invalid_request_error' } }, { status: 400 });
+        }
+      }
+      return Response.json({
+        id: 'vision-dimensions', object: 'chat.completion', created: 1, model: 'deepseek-flash',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'Ready' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 },
+      });
+    }));
+    try {
+      const runtime = createAgentModelRuntime('deepseek-flash', 'dimension-test');
+      const modelFile = (data: Buffer) => ({ type: 'file' as const, data: { type: 'data' as const, data }, mediaType: 'image/png' });
+      const history: ModelMessage[] = [
+        { role: 'user', content: [{ type: 'text', text: 'Inspect the tool evidence.' }, ...Array.from({ length: imageCount - 1 }, () => modelFile(small))] },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'image-1', toolName: 'read_file', input: {} }] },
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'image-1', toolName: 'read_file', output: {
+          type: 'content', value: [modelFile(source)],
+        } }] },
+      ];
+      const result = await generateText({
+        model: runtime.model, messages: runtime.normalizeMessages(history), providerOptions: getAgentProviderOptions(runtime), maxRetries: 0,
+      });
+      expect(result.text).toBe('Ready');
+      expect(sent).toHaveLength(imageCount);
+      expect(sent.slice(0, -1)).toEqual(Array(imageCount - 1).fill(`data:image/png;base64,${small.toString('base64')}`));
+      const resized = await sharp(Buffer.from(sent.at(-1)!.split(',')[1], 'base64')).metadata();
+      expect(resized).toMatchObject({ width: maxSide, height: Math.round(260 * maxSide / (maxSide + 128)), hasAlpha: true });
+      expect((await sharp(source).metadata()).width).toBe(maxSide + 128);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

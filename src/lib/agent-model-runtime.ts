@@ -13,6 +13,7 @@ import {
 } from './agent-models';
 import { normalizeToolCallInputs } from './tool-inputs';
 import { normalizeDeepSeekToolVision } from './deepseek-tool-vision';
+import { createDeepSeekImageDimensions } from './deepseek-image-dimensions';
 import {
   createAgentWebSearchTool as createNativeWebSearchTool,
   isAgentWebSearchEnabled,
@@ -108,7 +109,7 @@ export function createAgentModelRuntime(
       const deepseek = createDeepSeek({ apiKey });
       return {
         spec,
-        model: deepseek.chat(spec.providerModelId),
+        model: wrapLanguageModel({ model: deepseek.chat(spec.providerModelId), middleware: createDeepSeekImageDimensions() }),
         normalizeMessages: (messages) => normalizeDeepSeekToolVision(normalizeToolCallInputs(messages)),
       };
     }
