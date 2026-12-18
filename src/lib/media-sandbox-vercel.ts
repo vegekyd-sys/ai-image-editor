@@ -29,7 +29,14 @@ interface SandboxOutputManifest {
   relativePath: string
 }
 
+interface SandboxSave {
+  path: string
+  workspacePath?: string
+  contentType?: string
+}
+
 interface SandboxExecutionManifest {
+  saves?: SandboxSave[]
   result: unknown
   outputs: SandboxOutputManifest[]
 }
@@ -205,65 +212,70 @@ async function downloadFile(url, filePath) {
   };
 }
 
-const requestedOutputs = [];
+const pendingSaves = [];
 
-function outputTarget(localPath) {
-  const resolved = path.resolve(localPath);
-  if (resolved === OUTPUT_DIR || resolved.startsWith(OUTPUT_DIR + path.sep)) return resolved;
-  return path.join(OUTPUT_DIR, path.basename(resolved));
+function trackSave(promise) {
+  // Register before the script can return; observe rejections immediately,
+  // then propagate them through the runner's normal result/error channel.
+  promise.catch(() => {});
+  pendingSaves.push(promise);
+  return promise;
 }
 
-async function saveOutput(localPath, workspacePath, contentType) {
-  const sourcePath = path.resolve(localPath);
-  const targetPath = outputTarget(sourcePath);
-  await fsp.mkdir(path.dirname(targetPath), {recursive: true});
-  if (sourcePath !== targetPath) await fsp.copyFile(sourcePath, targetPath);
-  const output = {path: targetPath, workspacePath, contentType};
-  requestedOutputs.push(output);
-  return {success: true, ...output};
+async function stageFile(sourcePath) {
+  // Each save is a snapshot: callers can overwrite the same scratch file
+  // between awaited saves, or save different files with the same basename.
+  const dir = await fsp.mkdtemp(path.join(OUTPUT_DIR, 'file-'));
+  const target = path.join(dir, path.basename(sourcePath));
+  await fsp.copyFile(sourcePath, target, fs.constants.COPYFILE_FICLONE);
+  return target;
 }
 
-async function saveToWorkspace(workspacePath, content, contentType) {
-  const target = path.join(OUTPUT_DIR, path.basename(workspacePath));
-  await fsp.mkdir(path.dirname(target), {recursive: true});
-  await fsp.writeFile(target, Buffer.isBuffer(content) ? content : String(content));
-  const output = {path: target, workspacePath, contentType};
-  requestedOutputs.push(output);
-  return {success: true, ...output};
+function saveOutput(localPath, workspacePath, contentType) {
+  const source = path.resolve(localPath);
+  return trackSave(stageFile(source).then(target =>
+    ({success: true, source, path: target, workspacePath, contentType})));
 }
 
-function resultOutputs(result) {
-  const values = [];
-  if (result && typeof result === 'object') {
-    if (typeof result.path === 'string') values.push(result);
-    if (Array.isArray(result.outputs)) values.push(...result.outputs);
-  }
-  values.push(...requestedOutputs);
-  return values.filter(item => item && typeof item.path === 'string');
+function saveToWorkspace(workspacePath, content, contentType) {
+  return trackSave((async () => {
+    const dir = await fsp.mkdtemp(path.join(OUTPUT_DIR, 'file-'));
+    const target = path.join(dir, path.basename(workspacePath));
+    await fsp.writeFile(target, Buffer.isBuffer(content) ? content : String(content));
+    return {success: true, path: target, workspacePath, contentType};
+  })());
 }
 
-async function materializeOutputs(result) {
-  const seen = new Set();
-  for (const output of resultOutputs(result)) {
-    const sourcePath = path.resolve(output.path);
-    if (!fs.existsSync(sourcePath)) continue;
-    const targetPath = outputTarget(sourcePath);
-    await fsp.mkdir(path.dirname(targetPath), {recursive: true});
-    if (targetPath !== sourcePath) await fsp.copyFile(sourcePath, targetPath);
-    output.path = targetPath;
-    seen.add(targetPath);
+async function materializeOutputs(result, saves) {
+  const files = new Set();
+  const sources = new Set(saves.map(save => save.source));
+  const values = Array.isArray(result?.outputs) ? result.outputs : [result];
+  for (const output of values) {
+    if (!output || typeof output !== 'object') continue;
+    const key = ['path', 'file', 'outputPath'].find(key => typeof output[key] === 'string');
+    if (!key) continue;
+    if (saves.some(save => save.workspacePath === output[key])) continue;
+    const source = path.resolve(output[key]);
+    if (sources.has(source)) {
+      const matches = saves.filter(save => save.source === source &&
+        (!output.workspacePath || output.workspacePath === save.workspacePath));
+      if (matches.length !== 1) throw new Error('Ambiguous saved output; return the exact workspace path');
+      output[key] = matches[0].path;
+    } else if (!source.startsWith(OUTPUT_DIR + path.sep) && fs.existsSync(source)) {
+      output[key] = await stageFile(source);
+    }
   }
 
   async function walk(directory) {
-    const entries = await fsp.readdir(directory, {withFileTypes: true}).catch(() => []);
+    const entries = await fsp.readdir(directory, {withFileTypes: true});
     for (const entry of entries) {
       const fullPath = path.join(directory, entry.name);
       if (entry.isDirectory()) await walk(fullPath);
-      else seen.add(fullPath);
+      else if (!sources.has(fullPath)) files.add(fullPath);
     }
   }
   await walk(OUTPUT_DIR);
-  return [...seen].map(filePath => ({
+  return [...files].map(filePath => ({
     path: filePath,
     relativePath: path.relative(OUTPUT_DIR, filePath),
   }));
@@ -318,8 +330,9 @@ async function main() {
     }
   }
 
-  const outputs = await materializeOutputs(result);
-  await fsp.writeFile(RESULT_PATH, JSON.stringify({result, outputs}));
+  const saves = await Promise.all(pendingSaves);
+  const outputs = await materializeOutputs(result, saves);
+  await fsp.writeFile(RESULT_PATH, JSON.stringify({result, outputs, saves}));
 }
 
 main().catch(async error => {
@@ -332,7 +345,7 @@ main().catch(async error => {
 
 export async function runNodeMediaCodeInVercelSandbox(
   options: VercelMediaSandboxOptions,
-): Promise<{ result: unknown; sandboxId: string }> {
+): Promise<{ result: unknown; sandboxId: string; saves: SandboxSave[] }> {
   const { Sandbox } = await import('@vercel/sandbox')
   const snapshotId = process.env.MEDIA_SANDBOX_SNAPSHOT_ID
   const createOptions = {
@@ -348,6 +361,7 @@ export async function runNodeMediaCodeInVercelSandbox(
   }
   stage('create')
   const sandbox = await Sandbox.create(createOptions)
+  let executed = false
 
   try {
     stage('prepare_inputs')
@@ -446,6 +460,7 @@ export async function runNodeMediaCodeInVercelSandbox(
       clearTimeout(timer)
     }
 
+    executed = true
     stage('read_result', { exitCode: command.exitCode })
     const manifestBuffer = await sandbox.readFileToBuffer({ path: SANDBOX_RESULT_PATH })
     const stderr = await command.stderr().catch(() => '')
@@ -474,17 +489,30 @@ export async function runNodeMediaCodeInVercelSandbox(
         .join(path.sep)
       const localPath = path.join(options.localOutputDir, relativePath || safeFileName(output.path, 'output.bin'))
       const body = await sandbox.readFileToBuffer({ path: output.path })
-      if (!body) continue
+      if (!body) throw new VercelMediaSandboxExecutionError('Sandbox output was not retrieved')
       await mkdir(path.dirname(localPath), { recursive: true })
       await writeFile(localPath, body)
       pathMap.set(output.path, localPath)
     }
 
+    const saves = (manifest.saves || []).map(save => {
+      // A VM path is never a path on the host. Only bind retrieved files.
+      const localPath = pathMap.get(save.path)
+      if (!localPath) throw new VercelMediaSandboxExecutionError('Sandbox save did not produce a file')
+      return { path: localPath, workspacePath: save.workspacePath, contentType: save.contentType }
+    })
     stage('complete')
     return {
       result: rewriteSandboxPaths(manifest.result, pathMap),
+      saves,
       sandboxId: sandbox.sandboxId,
     }
+  } catch (error) {
+    // Never replay a completed VM program locally if delivery fails.
+    if (executed && !(error instanceof VercelMediaSandboxExecutionError)) {
+      throw new VercelMediaSandboxExecutionError(error instanceof Error ? error.message : 'Sandbox output retrieval failed')
+    }
+    throw error
   } finally {
     await sandbox.stop().catch(() => {})
   }

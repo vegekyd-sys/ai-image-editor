@@ -2,23 +2,12 @@ import sharp from 'sharp';
 import type { NativeVisionImageInput } from './agent-image-analysis';
 
 import { convertIcoToPng, isIcoImage, isIcoMime, MAX_ICO_BYTES, normalizeInlineIcon } from './ico-image';
+import { parseOwnedStorageObject } from './supabase/storage';
 import { readProviderImage } from './provider-image-preflight';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_BATCH_BYTES = 16 * 1024 * 1024;
 const MAX_IMAGES = 8;
-
-/** Only owned storage gets the general-purpose CDN prefetch. */
-function isOwnedImage(source: string): boolean {
-  try {
-    const url = new URL(source);
-    const configured = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const origins = new Set(['https://cdn.makaron.app', 'https://www.makaron.app', 'https://makaron.app', 'https://sdyrtztrjgmmpnirswxt.supabase.co']);
-    if (configured) origins.add(new URL(configured).origin);
-    return url.protocol === 'https:' && !url.username && !url.password
-      && origins.has(url.origin) && url.pathname.startsWith('/storage/v1/object/');
-  } catch { return false; }
-}
 
 /**
  * Inline owned and previously imported originals for DeepSeek. Normalize legacy ICO snapshots in memory,
@@ -34,7 +23,7 @@ export async function prepareAgentImageTransport(
   return Promise.all(images.map(async (image) => {
     if (image.transportPrepared) return image;
     const inlineIcon = /^data:image\/[\w.+-]+;base64,AAABA/.test(image.source);
-    const owned = isOwnedImage(image.source);
+    const owned = Boolean(parseOwnedStorageObject(image.source));
     let icoUrl = false;
     if (!inlineIcon) {
       try { icoUrl = /\.ico$/i.test(new URL(image.source).pathname); } catch { /* not a URL */ }

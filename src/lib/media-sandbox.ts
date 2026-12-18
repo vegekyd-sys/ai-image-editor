@@ -355,23 +355,30 @@ async function listFilesRecursive(dir: string): Promise<string[]> {
   return files
 }
 
+function validateWorkspaceOutputPath(file: string, projectId: string) {
+  const parts = file.split('/')
+  const projectRoot = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(parts[0])
+  if (file.includes('\\') || parts.some(part => !part || part === '..' || part === '.')
+    || (projectRoot && parts[0] !== projectId)
+    || (parts[0] === 'projects' && parts[1] !== projectId)) {
+    throw new Error('Invalid workspace output path')
+  }
+}
+
 function normalizeLocalPath(filePath: string, outputDir: string): string {
   return path.isAbsolute(filePath) ? filePath : path.join(outputDir, filePath)
 }
 
-export function normalizeOutputs(raw: unknown, outputDir: string): MediaSandboxOutput[] {
+export function normalizeOutputs(
+  raw: unknown,
+  outputDir: string,
+  savedPaths?: ReadonlyMap<string, MediaSandboxOutput>,
+): MediaSandboxOutput[] {
   if (!raw || typeof raw !== 'object') return []
   const value = raw as Record<string, unknown>
   const rawOutputs = Array.isArray(value.outputs) ? value.outputs : (
-    value.path || value.file || value.outputPath
-      ? [{
-          path: value.path || value.file || value.outputPath,
-          contentType: value.contentType || value.mimeType,
-          description: value.description,
-          duration: value.duration,
-          width: value.width,
-          height: value.height,
-        }]
+    value.path || value.file || value.outputPath || value.workspacePath
+      ? [{ ...value, path: value.path || value.file || value.outputPath }]
       : []
   )
 
@@ -390,13 +397,14 @@ export function normalizeOutputs(raw: unknown, outputDir: string): MediaSandboxO
         : typeof nested?.path === 'string'
           ? nested.path
           : undefined
+      // Resolve exact workspace aliases before joining relative paths. A
+      // basename, traversal or a previous run's file is not a save receipt.
+      const alias = localPath && savedPaths?.has(localPath) ? localPath : undefined
+      const destination = item.workspacePath ?? nested?.workspacePath
+      if (alias && destination && alias !== destination) throw new Error('Conflicting workspace output paths')
       return {
-        path: localPath ? normalizeLocalPath(localPath, outputDir) : undefined,
-        workspacePath: typeof item.workspacePath === 'string'
-          ? item.workspacePath
-          : typeof nested?.workspacePath === 'string'
-            ? nested.workspacePath
-            : undefined,
+        path: localPath && !alias ? normalizeLocalPath(localPath, outputDir) : undefined,
+        workspacePath: typeof destination === 'string' ? destination : alias,
         storageUrl: typeof item.storageUrl === 'string'
           ? item.storageUrl
           : typeof nested?.storageUrl === 'string'
@@ -690,36 +698,46 @@ export async function runNodeMediaCode(options: RunNodeMediaCodeOptions): Promis
     })
     inputFiles.push(...resolvedWorkspaceInputs)
 
-    const saveToWorkspace = async (workspacePath: string, content: string | Buffer, contentType?: string) => {
-      if (!options.supabase || !options.userId) return { success: false, error: 'No Supabase connection' }
-      const result = await workspace.writeFile(workspacePath, content, options.supabase, options.userId, contentType)
-      return { ...result, storageUrl: result.storageUrl ? toPublicStorageUrl(result.storageUrl) : undefined }
+    const savedByPath = new Map<string, MediaSandboxOutput | null>()
+    const savedByWorkspace = new Map<string, MediaSandboxOutput>()
+    const pendingSaves: Promise<MediaSandboxOutput>[] = []
+    const trackSave = <T extends MediaSandboxOutput>(promise: Promise<T>) => {
+      promise.catch(() => {}) // Re-throw at the output barrier even for unawaited calls.
+      pendingSaves.push(promise)
+      return promise
     }
 
-    const savedOutputsByLocalPath = new Map<string, {
-      workspacePath: string;
-      storageUrl?: string;
-      contentType: string;
-      size: number;
-    }>()
-    const savedOutputsByWorkspacePath = new Map<string, {
-      workspacePath: string;
-      storageUrl?: string;
-      contentType: string;
-      size: number;
-    }>()
-
-    const saveOutput = async (localPath: string, workspacePath?: string, contentType?: string) => {
-      const fullPath = normalizeLocalPath(localPath, outputDir)
-      const body = await readFile(fullPath)
-      const ct = contentType || guessContentType(fullPath)
-      const outPath = workspacePath || `${options.projectId}/media/${Date.now()}-${path.basename(fullPath)}`
-      const saved = await saveToWorkspace(outPath, body, ct)
-      const output = { ...saved, workspacePath: outPath, contentType: ct, size: body.length }
-      savedOutputsByLocalPath.set(path.resolve(fullPath), output)
-      savedOutputsByWorkspacePath.set(outPath, output)
+    const persist = async (workspacePath: string, content: string | Buffer, contentType?: string, file?: string) => {
+      if (!options.supabase || !options.userId) throw new Error('Workspace unavailable for Node media output')
+      validateWorkspaceOutputPath(workspacePath, options.projectId)
+      const saved = await workspace.writeFile(workspacePath, content, options.supabase, options.userId, contentType)
+      if (!saved.success || !saved.storageUrl) {
+        throw new Error(saved.error || 'Workspace output upload did not return a URL')
+      }
+      const output = {
+        ...saved, path: file, workspacePath, contentType, size: Buffer.byteLength(content),
+        storageUrl: toPublicStorageUrl(saved.storageUrl),
+      }
+      if (file) {
+        const source = path.resolve(file)
+        // A scratch file reused for distinct saves is no longer a unique key.
+        savedByPath.set(source, savedByPath.has(source) ? null : output)
+      }
+      savedByWorkspace.set(workspacePath, output)
       return output
     }
+    const saveToWorkspace = (workspacePath: string, content: string | Buffer, contentType?: string) =>
+      trackSave(persist(workspacePath, content, contentType))
+    const generatedPath = (name: string) =>
+      `${options.projectId}/media/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${name}`
+    const saveFile = async (localPath: string, workspacePath?: string, contentType?: string) => {
+      const fullPath = normalizeLocalPath(localPath, outputDir)
+      const body = await readFile(fullPath)
+      const outPath = workspacePath || generatedPath(path.basename(fullPath))
+      return persist(outPath, body, contentType || guessContentType(fullPath), fullPath)
+    }
+    const saveOutput = (localPath: string, workspacePath?: string, contentType?: string) =>
+      trackSave(saveFile(localPath, workspacePath, contentType))
 
     const context = {
       projectId: options.projectId,
@@ -764,9 +782,12 @@ export async function runNodeMediaCode(options: RunNodeMediaCodeOptions): Promis
         })
         result = isolated.result
         usedIsolatedExecutor = true
+        for (const save of isolated.saves) {
+          await saveFile(save.path, save.workspacePath, save.contentType)
+        }
         console.log(`[media-sandbox] Agent code completed in isolated Sandbox ${isolated.sandboxId}`)
       } catch (error) {
-        if (error instanceof VercelMediaSandboxExecutionError || error instanceof SandboxInputChangedError) throw error
+        if (usedIsolatedExecutor || error instanceof VercelMediaSandboxExecutionError || error instanceof SandboxInputChangedError) throw error
         // Availability/bootstrap failures must not strand the user. Preserve the
         // open local executor as a compatibility fallback so the Agent can keep
         // repairing its program. Production should normally stay on the true
@@ -871,39 +892,45 @@ export async function runNodeMediaCode(options: RunNodeMediaCodeOptions): Promis
       }
     }
 
-    let outputs = normalizeOutputs(result, outputDir)
+    await withTimeout(Promise.all(pendingSaves), timeoutMs, 'Node media output saves')
+    let outputs = normalizeOutputs(result, outputDir, savedByWorkspace)
     if (outputs.length === 0) {
       const files = await listFilesRecursive(outputDir)
-      outputs = files.map(file => ({ path: file, contentType: guessContentType(file) }))
+      outputs = [
+        ...savedByWorkspace.values(),
+        ...files.filter(file => !savedByPath.has(file)).map(file => ({ path: file, contentType: guessContentType(file) })),
+      ]
     }
 
     for (const output of outputs) {
-      const relativeOutputPath = output.path && !existsSync(output.path)
-        ? path.relative(outputDir, output.path)
-        : undefined
-      const previouslySaved = (output.path
-        ? savedOutputsByLocalPath.get(path.resolve(output.path))
-        : undefined)
-        || (output.workspacePath
-          ? savedOutputsByWorkspacePath.get(output.workspacePath)
-          : undefined)
-        || (relativeOutputPath && !relativeOutputPath.startsWith('..')
-          ? savedOutputsByWorkspacePath.get(relativeOutputPath)
-          : undefined)
-      if (previouslySaved && !output.storageUrl) {
-        output.workspacePath = previouslySaved.workspacePath
-        output.storageUrl = previouslySaved.storageUrl
-        output.contentType = output.contentType || previouslySaved.contentType
+      const file = output.path && path.resolve(output.path)
+      if (file && usedIsolatedExecutor && !file.startsWith(outputDir + path.sep)) {
+        throw new Error('Sandbox output was not retrieved')
       }
-
-      if (!output.storageUrl && output.path && existsSync(output.path)) {
-        const body = await readFile(output.path)
-        const ct = output.contentType || guessContentType(output.path)
-        const workspacePath = output.workspacePath || `${options.projectId}/media/${Date.now()}-${slugify(path.basename(output.path, path.extname(output.path)))}${path.extname(output.path)}`
-        const saved = await saveToWorkspace(workspacePath, body, ct)
-        output.workspacePath = workspacePath
-        output.storageUrl = 'storageUrl' in saved && saved.storageUrl ? toPublicStorageUrl(saved.storageUrl) : undefined
-        output.contentType = ct
+      const saved = output.workspacePath
+        ? savedByWorkspace.get(output.workspacePath)
+        : file ? savedByPath.get(file) : undefined
+      if (file && ((saved && file !== saved.path) || (!saved && savedByPath.has(file)))) {
+        throw new Error('Conflicting Node media output; return the exact workspace path')
+      }
+      if (saved) {
+        output.workspacePath = saved.workspacePath
+        output.storageUrl = saved.storageUrl
+        output.contentType ||= saved.contentType
+        output.path = saved.path
+      } else {
+        if (!file || !existsSync(file)) throw new Error('Missing Node media output; check the returned path and await saveOutput')
+        output.contentType ||= guessContentType(file)
+        // Offline probes may inspect local files without requesting a save.
+        if (options.supabase || output.workspacePath) {
+          const ext = path.extname(file)
+          const destination = output.workspacePath || generatedPath(slugify(path.basename(file, ext)) + ext)
+          const uploaded = await saveFile(file, destination, output.contentType)
+          output.workspacePath = uploaded.workspacePath
+          output.storageUrl = uploaded.storageUrl
+        } else {
+          output.storageUrl = undefined
+        }
       }
 
       if (output.path && output.contentType?.startsWith('video/')) {
@@ -926,6 +953,9 @@ export async function runNodeMediaCode(options: RunNodeMediaCodeOptions): Promis
     const explicitType = ['video', 'image', 'files', 'text'].includes(resultType || '')
       ? resultType
       : undefined
+    if (!outputs.length && explicitType && explicitType !== 'text') {
+      throw new Error('Node media run returned no output files')
+    }
     const type = explicitType || (
       primaryOutput?.contentType?.startsWith('video/')
         ? 'video'
