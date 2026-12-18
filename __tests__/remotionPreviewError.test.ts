@@ -22,6 +22,16 @@ describe('Remotion preview decoder failures', () => {
     });
   });
 
+  it.each(['[0,4,4,8]', '[4,12,0]'])('preserves the failing range %s and gives a source repair', range => {
+    const diagnostic = `inputRange must be strictly monotonically increasing but got ${range}`;
+    const failure = remotionPreviewFailure(diagnostic, 'Failed to capture frame 30');
+
+    expect(failure.code).toBe('composition_interpolate_range');
+    expect(failure.error).toContain(diagnostic);
+    expect(failure.error).toContain('actual cue length');
+    expect(failure.error).toContain('Re-preview the affected frames on the patched draft');
+  });
+
   it('classifies Sandbox deployment failures without blaming generated media', () => {
     const failure = remotionPreviewFailure(
       'Status code 403 is not ok',
