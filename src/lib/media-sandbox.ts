@@ -691,6 +691,9 @@ export async function runNodeMediaCode(options: RunNodeMediaCodeOptions): Promis
     inputFiles.push(...resolvedWorkspaceInputs)
 
     const saveToWorkspace = async (workspacePath: string, content: string | Buffer, contentType?: string) => {
+      if (content.length === 0 && (contentType?.startsWith('video/') || guessContentType(workspacePath).startsWith('video/'))) {
+        throw new Error('Node media runtime produced a 0-byte video. Check the FFmpeg exit status and regenerate a non-empty output before publishing.')
+      }
       if (!options.supabase || !options.userId) return { success: false, error: 'No Supabase connection' }
       const result = await workspace.writeFile(workspacePath, content, options.supabase, options.userId, contentType)
       return { ...result, storageUrl: result.storageUrl ? toPublicStorageUrl(result.storageUrl) : undefined }

@@ -60,8 +60,9 @@ it('routes workspacePaths without fromWorkspaceOutputs to publishing instead of 
   expect(state.write).not.toHaveBeenCalled();
 });
 
-it('refuses to publish a "video" that is only a few bytes', async () => {
+it.each(['0', '23'])('refuses to publish a video with a known size of %s bytes', async size => {
+  headLength = size;
   const result = await writeFileTool()({ fromWorkspaceOutputs: true, mediaType: 'video', workspacePaths: [MP4_PATH] }, {});
   expect(result.success).toBe(false);
-  expect(result.message).toContain('only 23 bytes');
+  expect(result.message).toContain(`only ${size} bytes`);
 });

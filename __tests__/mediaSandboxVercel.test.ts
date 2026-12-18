@@ -98,6 +98,42 @@ describe('isolated Agent Node runtime', () => {
     expect(fakeSandbox.stop).toHaveBeenCalled()
   })
 
+  it('rejects an empty MP4 returned by the isolated executor before saving it', async () => {
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'media-empty-output-'))
+    tempDirs.push(cacheDir)
+    const remoteOutput = '/vercel/sandbox/agent-outputs/empty.mp4'
+    const upload = vi.spyOn(workspace, 'writeFile')
+    const stop = vi.fn(async () => {})
+    vi.stubEnv('MEDIA_SANDBOX_EXECUTOR', 'vercel')
+    vi.stubEnv('MAKARON_WORKSPACE_CACHE_DIR', cacheDir)
+    vi.mocked(Sandbox.create).mockResolvedValue({
+      mkDir: async () => {}, writeFiles: async () => {}, stop,
+      runCommand: async () => ({ exitCode: 0, stderr: async () => '' }),
+      readFileToBuffer: async ({ path: filePath }: { path: string }) => {
+        if (filePath === remoteOutput) return Buffer.alloc(0)
+        return Buffer.from(JSON.stringify({
+          result: { type: 'video', path: remoteOutput, contentType: 'video/mp4' },
+          outputs: [{ path: remoteOutput, relativePath: 'empty.mp4' }],
+        }))
+      },
+    } as never)
+
+    try {
+      const result = await runNodeMediaCode({
+        code: 'return {type: "video", path: outputDir + "/empty.mp4"}',
+        mediaItems: [], projectId: 'project', userId: 'user', supabase: {} as never,
+      })
+      expect(result).toMatchObject({
+        type: 'error', content: expect.stringContaining('0-byte video'), outputs: [],
+      })
+      expect(upload).not.toHaveBeenCalled()
+      expect(stop).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllEnvs()
+      upload.mockRestore()
+    }
+  })
+
   it.each([true, false])('handles VM input assembly failure through run_code (source changed: %s)', async changed => {
     const dir = await mkdtemp(path.join(tmpdir(), 'media-assembly-'))
     tempDirs.push(dir)
