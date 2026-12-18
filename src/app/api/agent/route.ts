@@ -3,6 +3,7 @@ import { parseSelectedElement } from '@/lib/editor/element-edit';
 import { refreshOpenAIDirectBudget } from '@/lib/openai-direct';
 import { NextRequest, NextResponse } from 'next/server';
 import type { ModelMessage } from 'ai';
+import type { NativeVisionImageInput } from '@/lib/agent-image-analysis';
 import { authenticateRequest } from '@/lib/api-auth';
 import type { AgentDualWriter as AgentDualWriterType } from '@/lib/agentDualWriter';
 import { requireCredits, recordAgentTokenUsage, deductWebSearchCalls } from '@/lib/billing/credits';
@@ -500,7 +501,8 @@ export async function POST(req: NextRequest) {
           let agentHistory: ModelMessage[] = [];
           let agentAudioAttachments = audioAttachments;
           let agentExplicitMediaIndices: number[] = [];
-          let agentNativeVisionImages: Array<{ source: string; mediaIndex?: number }> = [];
+          let agentNativeVisionImages: NativeVisionImageInput[] = [];
+          let preparedCurrentImage: NativeVisionImageInput | undefined;
           let compactionContext: Pick<import('@/lib/agent-context').PromptContextResult,
             'applicationCompaction' | 'historyForProviderSwitch' | 'toolCallRuns'> | undefined;
           let agentHistoryBoundary: string | undefined;
@@ -552,6 +554,13 @@ export async function POST(req: NextRequest) {
             agentHistoryBoundary = ctx.historyBoundary;
             agentStudioWorkflowStage = ctx.activeStudioWorkflowStage;
             agentNativeVisionImages = ctx.nativeVisionImages;
+            // Match the saved original, never a caller-supplied snapshot list. Reuse
+            // the in-memory copy when the explicit input is that exact image.
+            if (resolvedAgentModel.id === 'deepseek-flash' && image && !hasAnnotation && !isDraft
+              && ctx.snapshotImages[ctx.currentSnapshotIndex] === image) {
+              preparedCurrentImage = ctx.nativeVisionImages.find(item =>
+                item.mediaIndex === ctx.currentSnapshotIndex + 1 && item.transportPrepared);
+            }
           } else {
             perf.mark('build_prompt_context_skipped', {
               reason: 'analysisOnly_request_has_media',
@@ -559,7 +568,7 @@ export async function POST(req: NextRequest) {
             });
           }
           if (image && resolvedAgentModel.supportsImageInput && !isVideoAnalysis) {
-            agentNativeVisionImages = [{
+            agentNativeVisionImages = [preparedCurrentImage ?? {
               source: image,
               ...(!hasAnnotation && !isDraft
                 ? { mediaIndex: (agentCurrentSnapshotIndex ?? 0) + 1 }

@@ -7,6 +7,25 @@ import { readProviderImage } from './provider-image-preflight';
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_BATCH_BYTES = 16 * 1024 * 1024;
 const MAX_IMAGES = 8;
+// Only one owned still per batch may exceed the original inline limit.
+const MAX_RESIZE_INPUT_BYTES = 32 * 1024 * 1024;
+const MAX_RESIZE_OUTPUT_BYTES = 2 * 1024 * 1024;
+
+function isStillRaster(prefix: Buffer): boolean {
+  return (prefix.readUInt32BE(0) === 0x89504e47 && prefix.readUInt32BE(4) === 0x0d0a1a0a)
+    || prefix.readUIntBE(0, 3) === 0xffd8ff
+    || (prefix.toString('latin1', 0, 4) === 'RIFF' && prefix.toString('latin1', 8, 12) === 'WEBP');
+}
+
+async function resizeForVision(bytes: Buffer): Promise<Buffer | undefined> {
+  const input = sharp(bytes, { limitInputPixels: 20_000_000 });
+  const metadata = await input.metadata();
+  if (!['png', 'jpeg', 'webp'].includes(metadata.format)
+    || (metadata.pages ?? 1) !== 1 || Math.max(metadata.width, metadata.height) > 8192) return;
+  const jpeg = await input.rotate().resize(1536, 1536, { fit: 'inside', withoutEnlargement: true })
+    .flatten({ background: '#fff' }).jpeg({ quality: 85 }).timeout({ seconds: 2 }).toBuffer();
+  return jpeg.length <= MAX_RESIZE_OUTPUT_BYTES ? jpeg : undefined;
+}
 
 /** Only owned storage gets the general-purpose CDN prefetch. */
 function isOwnedImage(source: string): boolean {
@@ -21,8 +40,8 @@ function isOwnedImage(source: string): boolean {
 }
 
 /**
- * Inline owned and previously imported originals for DeepSeek. Normalize legacy ICO snapshots in memory,
- * scoped to this turn, without reimporting or updating the user's timeline.
+ * Inline originals for DeepSeek, using a bounded vision copy for a large owned still.
+ * Normalize legacy ICO snapshots in memory without updating the user's timeline.
  */
 export async function prepareAgentImageTransport(
   images: NativeVisionImageInput[],
@@ -31,6 +50,7 @@ export async function prepareAgentImageTransport(
 ): Promise<NativeVisionImageInput[]> {
   const pending = new Map<string, Promise<string>>();
   let batchBytes = 0;
+  let resizeClaimed = false;
   return Promise.all(images.map(async (image) => {
     if (image.transportPrepared) return image;
     const inlineIcon = /^data:image\/[\w.+-]+;base64,AAABA/.test(image.source);
@@ -44,6 +64,7 @@ export async function prepareAgentImageTransport(
     let prepared = pending.get(image.source);
     if (!prepared && pending.size < MAX_IMAGES) {
       prepared = (async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         try {
           if (inlineIcon || (icoUrl && !owned)) {
@@ -55,9 +76,9 @@ export async function prepareAgentImageTransport(
             const png = await convertIcoToPng(icon);
             return `data:image/png;base64,${png.toString('base64')}`;
           }
-          const timeout = AbortSignal.timeout(2_000);
-          const signal = abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout;
           if (imported && !owned) {
+            const timeout = AbortSignal.timeout(2_000);
+            const signal = abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout;
             const limit = Math.min(MAX_IMAGE_BYTES, MAX_BATCH_BYTES - batchBytes);
             if (limit <= 0) return image.source;
             // Reuse the bounded reader that validates DNS on the socket and refuses redirects.
@@ -74,30 +95,70 @@ export async function prepareAgentImageTransport(
             }
             return image.source;
           }
+          const deadline = new AbortController();
+          const signal = abortSignal ? AbortSignal.any([abortSignal, deadline.signal]) : deadline.signal;
+          timer = setTimeout(() => deadline.abort(), 2_000);
           const response = await fetch(image.source, {
             signal,
             redirect: 'error',
           });
           const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
           const compatibleMime = mime && /^image\/(jpeg|png|webp|gif)$/.test(mime);
+          const declared = Number(response.headers.get('content-length'));
+          const canResize = inlineOriginals && owned && !icoUrl
+            && (mime === 'application/octet-stream' || mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/webp');
           if (!response.ok || (!compatibleMime && !isIcoMime(mime) && !icoUrl && mime !== 'application/octet-stream')
-            || Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES || !response.body) {
+            || declared > MAX_RESIZE_INPUT_BYTES || !response.body
+            || (declared > MAX_IMAGE_BYTES && (!canResize || resizeClaimed))) {
             await response.body?.cancel();
             return image.source;
           }
+          // Reserve the extra read/decode budget once, even on failure. A CDN
+          // response without Content-Length can claim it at the 8 MiB boundary.
+          let resizing = false;
+          const claimResize = () => {
+            resizing = true;
+            resizeClaimed = true;
+            clearTimeout(timer);
+            timer = setTimeout(() => deadline.abort(), 18_000);
+          };
+          if (declared > MAX_IMAGE_BYTES) claimResize();
           reader = response.body.getReader();
           const chunks: Uint8Array[] = [];
           let size = 0;
-          while (true) {
+          let checkedSignature = false;
+          while (!signal.aborted) {
             const { done, value } = await reader.read();
             if (done) break;
+            const previous = size;
             size += value.byteLength;
-            if (size > MAX_IMAGE_BYTES || batchBytes + value.byteLength > MAX_BATCH_BYTES) return image.source;
-            batchBytes += value.byteLength;
+            if (size > MAX_RESIZE_INPUT_BYTES) return image.source;
             chunks.push(value);
+            if (!resizing && size > MAX_IMAGE_BYTES) {
+              if (!canResize || resizeClaimed) return image.source;
+              claimResize();
+              batchBytes -= previous;
+            }
+            if (resizing) {
+              if (!checkedSignature && size >= 12) {
+                if (!isStillRaster(Buffer.concat(chunks, 12))) return image.source;
+                checkedSignature = true;
+              }
+            } else {
+              if (batchBytes + value.byteLength > MAX_BATCH_BYTES) return image.source;
+              batchBytes += value.byteLength;
+            }
           }
-          if (!size) return image.source;
-          const bytes = Buffer.concat(chunks);
+          if (!size || signal.aborted) return image.source;
+          const bytes = Buffer.concat(chunks, size);
+          chunks.length = 0;
+          if (resizing) {
+            if (size <= MAX_IMAGE_BYTES) return image.source;
+            const jpeg = await resizeForVision(bytes);
+            if (!jpeg || signal.aborted || batchBytes + jpeg.length > MAX_BATCH_BYTES) return image.source;
+            batchBytes += jpeg.length;
+            return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+          }
           if (isIcoImage(bytes)) {
             const png = await convertIcoToPng(bytes);
             return `data:image/png;base64,${png.toString('base64')}`;
@@ -106,6 +167,7 @@ export async function prepareAgentImageTransport(
         } catch {
           return image.source;
         } finally {
+          clearTimeout(timer);
           await reader?.cancel().catch(() => {});
         }
       })();
