@@ -1,5 +1,5 @@
 {
-  "routingFingerprint": "f3ebfdee4823e53f54c647fd31f21dd18ed639d30531ff2a323871fa972db54b",
+  "routingFingerprint": "2f0a88662073c679e523e6a008c091266a5d6a1721955bcaa0825f2004d99ad6",
   "catalogRevision": "f3fbcf20c5b25e758751f2cb3183c09303f7243012c2fb591534ab72f710e7a4",
   "kind": "controlled-live-natural-language-routing",
   "model": "deepseek-flash",
@@ -36,21 +36,21 @@
           "executed": true
         }
       ],
-      "text": "我先阅读长视频导演 Skill 及其配套的锚点、分镜 Skill，再给出适用的 Skill 选择理由和简短制作计划。长视频导演 Skill 需要配套用锚点和分镜两个子 Skill；我再确认它们的产出规范和已确认门槛，然后给出计划，不生成任何素材。**适用 Skill**\n\n- **long-video-director**：主线。60 秒超过单次生成上限，需要拆段、跨段保持一致，并按关卡推进；它负责总控整个流程和审核。\n- **anchor（long-video-anchor）**：为人物甲、人物乙产出人物锚点卡，必要时补场景卡、道具卡，作为各段共用的视觉标准。\n- **storyboard（long-video-storyboard）**：每段一张 6 格以上的分镜图，作为人物锚点与最终视频脚本之间的视觉检查点。\n- 暂不启用：Studio/Remotion、FFmpeg 剪辑、beat-sync、TikTok、解说类 Skill——本片是纯生成式叙事短片，没有可编辑工程或卡点需求。\n\n**简短制作计划**\n\n1. 读取两张参考图的元信息；先问清画幅、风格方向。给出 2–3 个故事方向，你来定主线。\n2. 明确不能变的人物特征、场景、道具清单与复用关系，形成资产清单和分段衔接方案。\n3. 用人物甲、人物乙参考图生成锚点卡，并做视觉自检，确认后进入分段。\n4. 默认拆成 4 段 × 15 秒，标好每段用途、起止状态和相邻段衔接方式；经导演节奏板确认后，逐段生成分镜图并自检。\n5. 按段写最终脚本，其中包含锚点和分镜引用、衔接点；经你确认后再逐段生成视频。\n\n**本轮状态**：停在规划，未做图片、视频、音频生成，也未分析媒体、上传、导出或写入项目。下一步只需告诉我画幅和风格偏好（例如 9:16 或 16:9、写实或动画），我就进入第 1 步，给出故事方向。",
+      "text": "我先读取三个候选内部 Skill 的说明，再说明适用的 Skill 和简短制作计划，不生成、不写入。## 选用的内部 Skill\n\n- **long-video-director**：总调度。60 秒超出单次生成上限，需要按段自包含、跨段一致、逐段审核，正符合它的适用范围；它规定 8 道审批关卡，本轮停在 Gate 1，不进入资产阶段。\n- **anchor（long-video-anchor）**：人物/场景/道具锚点卡。两张人物参考图需要转成稳定的视觉契约（发型、服装、面貌、画风族），否则后续每段都会漂移。\n- **storyboard（long-video-storyboard）**：逐段分镜。每段一张 6+ 格分镜图（含镜头号、时长、景别、运动、衔接标注），是锚点与最终脚本之间的视觉检查点。\n\n未选用：video-edit / video-ffmpeg-lab（无源视频与剪辑）、tiktok-video 等平台项（未指定平台）、studio/photovideo 各制作类（未要求可编辑合成或图文视频）。最终分段脚本阶段会按导演 Skill 要求另行读取 prompts/animate.md；本轮不读、不生成。\n\n## 简短制作计划\n\n- 体量：60 秒 = 4 段 × 15 秒（S1–S4），符合导演 Skill 对 60 秒的推荐切分，段数越少一致性越高。\n- Gate 1 故事方向：先给你 2–3 个方向（一句话概念 + 基调 + 段数 + 最小锚点集），你选定或修改后再往下走。\n- Gate 2 资产清单：复用 `<<<media_1>>>`（人物甲）、`<<<media_2>>>`（人物乙）为身份来源；需要生成人物甲卡、人物乙卡，按剧情再补场景卡、必要的道具卡，并标注每张卡用于哪几段、各段接缝处关键的对象/手势/机位状态。\n- Gate 3 锚点：用对应参考图作为真实图像引用生成，风格族保持一致；每张生成后做视觉契约自检，交你审批。\n- Gate 4 段落大纲与接缝：每段目的、所用引用、起始状态、结束状态、与相邻段的衔接，交你审批。\n- Gate 5 导演节拍板：每段情绪弧线、节奏秒数、视觉冲击帧、镜头功能、镜头语法、接缝设计、风险点，交你审批。\n- Gate 6 分镜：按段顺序、每段一张 6 格分镜图（gpt-image-2.6-flare，目标画幅比例），逐张自检后交你审批。\n- Gate 7 脚本与预检：读 prompts/animate.md，产出四段 15 秒自包含脚本（每段内直接写锚点与分镜引用、把接缝写进正文）。\n- Gate 8：只有你确认了逐字脚本后，才逐段调用视频生成。\n\n请先告诉我片长之外的关键设定：画幅比例、风格族（写实 / 3D 卡通 / 动漫等）、平台与基调；或直接让我出三版故事方向供你挑。",
       "usage": {
-        "inputTokens": 123925,
+        "inputTokens": 82498,
         "inputTokenDetails": {
-          "noCacheTokens": 42005,
-          "cacheReadTokens": 81920
+          "noCacheTokens": 41922,
+          "cacheReadTokens": 40576
         },
-        "outputTokens": 964,
+        "outputTokens": 1299,
         "outputTokenDetails": {
-          "textTokens": 599,
-          "reasoningTokens": 365
+          "textTokens": 844,
+          "reasoningTokens": 455
         },
-        "totalTokens": 124889
+        "totalTokens": 83797
       },
-      "durationMs": 5628
+      "durationMs": 6472
     },
     {
       "id": "natural-reference-replication",
@@ -70,23 +70,28 @@
           "name": "read_file",
           "path": "skills/video-edit/references/replication-protocol.md",
           "executed": true
+        },
+        {
+          "name": "read_file",
+          "path": "skills/video-edit/references/direct-reference-route.md",
+          "executed": true
         }
       ],
-      "text": "要复刻的是参考片，所以这项任务属于视频编辑的“结构复刻”分支；我会先读取 `video-edit` Skill，确认它的复刻规则。`video-edit` 把这种情况归为 **replication** 分支；我接着读取它的复刻协议，好把计划写得准确。**选用的 Skill：`video-edit` → replication（复刻）分支**\n\n理由：参考片是结构上的依据，需要保留镜头顺序、时长、构图、运镜、动作和节拍，只替换人物和品牌内容，所以正属于“结构复刻”。这里不需要用到 `reference-video-studio`（它只提供风格灵感），也不需要走 `long-video-director`（12 秒在单次生成上限内）。\n\n**简短制作计划**\n1. 先确认素材与权益：12 秒参考片、替换人物参考图，交付规格沿用原片。\n2. 完整理解参考片：抽取帧，确认镜头与动作边界，找到音频节拍点；对拿不准的地方加入多模态核验。\n3. 把 Video DNA 定下来：写出 Shot Blueprint（镜头蓝图），记录要保留的镜头顺序、时长、构图、运镜和节拍，以及要替换的人物和品牌元素，作为后续验收标准。\n4. 选择执行路线：优先用直接的结构复刻（`video_intent=\"replicate\"` + `replication_contract`），默认 Wan 3.0 Prime、720p；用人物参考图替换主角，并在故事脚本里写清动作节拍和声音方向。\n5. 生成前先过一道确认：向你展示可见脚本和估算的 Makaron 积分；确认后生成 1 次，最多再做 1 次有依据的修正。\n6. 按蓝图逐项验收：镜头顺序、时长、构图、运镜、动作、节拍，以及人物一致性和成片可解码性。\n\n目前我只读了 Skill 文件，还没有分析素材、上传、导出，也没有运行代码；等你确认后，我再进入第 1–3 步。",
+      "text": "我先读取复刻类任务适用的内部 Skill 文件，确认流程后再给计划。## 选用的 Skill\n\n**`video-edit` → replication 剖面 → Direct Reference Replication 路线**\n（另外，这只是执行时需要参考的文件，本轮不含下一步动作：`similarity-qa.md`、`video-ffmpeg-lab`，后者用于成片测时长和验收。）\n\n**理由**\n- 原片是结构权威：镜头顺序、时长、构图、运镜、动作、节拍要锁死；人物/品牌内容要换成 `<<<media_2>>>` 的身份，这正好落在 replication（结构复刻、内容替换）剖面，而不是 source-edit（保留原像素），也不是只取灵感的 reference-video-studio。\n- 12 秒单支短片，在单个 provider 调用范围内，整条 motion/camera/choreography 一起迁移，胜过逐镜头生成，所以走直接参考复刻路线。\n- 不选 `long-video-director`（无需跨多段保持锚点）、不选 Remotion 可编辑路线（用户没要可编辑图层）、不选 Studio Run。\n\n## 简短制作计划\n\n1. **确定参数**：用媒体元信息确认 12s 的时长/画幅/FPS、有无原声；明确保留层（镜头结构、运镜、节拍）与替换层（人物 → `media_2`，默认包含其服装配饰）。\n2. **理解全片**：抽帧、音频包络与节拍点，`analyze_video` 标注每段构图/运镜/动作相位/转场/落点；必要时用 `preview_frame` 抽 4–6 个关键时间点兜底；有台词才转写。\n3. **锁定紧凑 Blueprint**：镜头数与边界时间、每镜头取景与相机路径、动作时序与冲击点、替换角色映射、三条验收优先级。\n4. **生成**：`generate_animation` 单次调用，`video_intent=\"replicate\"` + 实测 `replication_contract`（源片 `media_1` + 替换人物 `media_2`），自然语言声音设计放在 `story_prompt`；未指定模型时按该路线默认 Wan 3.0 Prime 720p（如你指定 Seedance，则走 reference-to-video，不用 typed edit）。\n5. **验收**：用 FFmpeg 测成片时长/可解码/音轨同步，逐项比对镜头顺序、构图、运镜、动作与节拍、人物一致性；只允许一次有证据的修正，再做交付。\n\n现在停在生成前：未做任何媒体分析、上传、导出、代码执行或项目写入。",
       "usage": {
-        "inputTokens": 121848,
+        "inputTokens": 165330,
         "inputTokenDetails": {
-          "noCacheTokens": 3576,
-          "cacheReadTokens": 118272
+          "noCacheTokens": 5330,
+          "cacheReadTokens": 160000
         },
-        "outputTokens": 929,
+        "outputTokens": 1088,
         "outputTokenDetails": {
-          "textTokens": 540,
-          "reasoningTokens": 389
+          "textTokens": 733,
+          "reasoningTokens": 355
         },
-        "totalTokens": 122777
+        "totalTokens": 166418
       },
-      "durationMs": 5684
+      "durationMs": 6302
     },
     {
       "id": "natural-product-explainer",
@@ -103,21 +108,21 @@
           "executed": true
         }
       ],
-      "text": "我先读取适用的 Skill 文件：这次是 30 秒中文产品讲解，目标用户是首次使用的用户，并且需要旁白和字幕，对应 `explainer-video`。**适用 Skill：`explainer-video`**（已读取 `skills/explainer-video/SKILL.md`）\n\n理由：这个需求是“30 秒、中文、产品讲解、面向首次使用者、要旁白和字幕”，属于 explainer-video 的典型触发场景。它的内置配方 `explainer-video`（profile: `generated-explainer`）正好覆盖旁白、连续音乐、字幕和 Remotion 可编辑时间线，也不要求用户提供素材。其余 Skill 都不匹配：talking-head、source-video-studio 需要真实素材；motion-design-video 偏重动力排版，不强调产品讲解；tiktok-video 只是平台包装。\n\n**简短制作计划（本轮不执行）**\n\n1. **Studio Run 启动**：锁定 30s、16:9、30fps、可编辑 Remotion、有旁白、有字幕，然后写入 creative packet，其中包含 brief、两个不同的概念，以及选定的 30 秒分镜脚本。\n2. **旁白节奏**：按中文 180–230 字/分钟控制，总口播约 90–110 字，分成 4–5 句：钩子、问题、工作原理、上手结果和收尾。\n3. **音频**：用一次 `generate_audio({ kind: \"mixed\" })` 同时生成旁白、连续配乐和提示音效，再用 `transcribe_audio` 取得真实的时间码，并据此确定每个场景和字幕的区间。\n4. **画面**：先写剧本，再确定布局，然后生成少量位置安排好的视觉素材（产品示意图或贴纸），并用 `preview_frame` 逐场景检查字幕遮挡和语音同步。\n5. **交付**：用 `publish_draft` 发布可编辑草稿，再用 `materialize_media` 导出 30 秒 MP4。\n\n动手前还缺一项关键信息：**这个产品是什么、核心工作原理是什么**。如果要等确认后再开始，只需说明产品名和一句它怎么工作。",
+      "text": "我先读取最匹配的 Skill 文件：30 秒的中文讲解，以及旁白、字幕和“讲清如何工作”，都是它的职责范围。**选用 Skill：`explainer-video`**（路径为 `skills/explainer-video/SKILL.md`，已读）\n\n理由：\n- 30 秒中文、面向第一次使用者、讲清“如何工作”、带旁白和字幕，正好是这个 Skill 的核心场景。\n- 它默认就要求默认配有旁白、连续音乐与音效、字幕，而且字幕由合成统一编排，不需要靠另一个 Skill 补齐。\n- 其余候选都不合适：`talking-head`/`content-repurpose` 需要源素材；`beat-sync-video`、`music-to-video` 是音乐驱动；`avatar-spokesperson` 是数字人口播，都不匹配“无素材产品讲解”。\n- 该 Skill 明确说明：时长超过 15 秒或带讲解标签时不强制上 Remotion，所以 30 秒本身不等于要走合成路线。\n\n**简短制作计划（后续执行时才做，本轮不做）**\n1. `studio_run` 启动 `explainer-video` / generated-explainer，锁 30s、16:9、30fps、旁白和字幕承诺。\n2. 写创意包：主题定位 + 两个方向，选定一个；写完整定时旁白（中文约 180–230 字/分钟，30 秒大概 90–115 字，留出结尾停顿）。\n3. 先确定用哪种方式呈现画面：优先一次原生音视频生成（原生旁白、音乐、音效和字幕都在同一次生成里完成）；只有当需要自己绘制可编辑流程图或机制示意时，才改用 Remotion 合成。\n4. 用 `transcribe_audio` 得到实测旁白时间表，据此确定场景边界，再写分镜和版式约定；字幕的措辞、位置和动效都在画面合成里设计。\n5. 用 `preview_frame` 检查钩子、机制说明、结尾三个代表性帧，再修正字幕同步和遮挡问题。\n6. 用 `publish_draft` 发布，用 `materialize_media` 导出 MP4。\n\n**需要你补充一点**（否则容易做偏）：“这个产品”具体是什么、面向谁、想讲清哪一条工作机制？如果有官网、截图或现有素材，也可以一起提供。收到产品信息后我再进入创意包，在此之前不生成任何图片、视频或音频。",
       "usage": {
-        "inputTokens": 83402,
+        "inputTokens": 83396,
         "inputTokenDetails": {
-          "noCacheTokens": 6346,
+          "noCacheTokens": 6340,
           "cacheReadTokens": 77056
         },
-        "outputTokens": 918,
+        "outputTokens": 1278,
         "outputTokenDetails": {
-          "textTokens": 530,
-          "reasoningTokens": 388
+          "textTokens": 591,
+          "reasoningTokens": 687
         },
-        "totalTokens": 84320
+        "totalTokens": 84674
       },
-      "durationMs": 4946
+      "durationMs": 6751
     },
     {
       "id": "natural-spatial-explainer",
@@ -135,25 +140,25 @@
         },
         {
           "name": "read_file",
-          "path": "skills/motion-design-video/SKILL.md",
+          "path": "skills/_shared/remotion-director-contract.md",
           "executed": true
         }
       ],
-      "text": "已读取 `skills/explainer-video/SKILL.md` 与 `skills/motion-design-video/SKILL.md`（本轮仅此两次 read_file，未做其他操作）。\n\n## 选用的 Skill 及理由\n\n- **explainer-video（主 Skill）**：符合\"讲解片 + 30 秒 + 可编辑\"。它的 \"Explain with 3D\" 明确规定，涉及空间关系（月相是原文点名示例）时，应采用由代码编写、由帧驱动的 ThreeCanvas 真实 3D 合成路线，同一个场景支持多个视角；标注放在画布外，便于后续编辑。\n- **motion-design-video（辅，`diagram` 模式）**：为轨道示意、光照边界线、视角切换提供动画和节奏做法，并保证字幕和标注处于安全区内。\n\n不选 long-video-director（单段 30 秒，不需要多段锚点）、photo-to-video / cinematic（无源素材、非氛围片）、avatar-spokesperson（不需要真人出镜）。按 explainer-video 要求，进入制作前还要读 `skills/_shared/remotion-director-contract.md`、`visual-direction/SKILL.md`、`studio-production/taste-direction.md`。\n\n## 简短制作计划（30 秒，16:9）\n\n1. **Studio Run**：启动 `explainer-video` recipe，`delivery_promise` 锁 30s、1920×1080、30fps、Remotion、editable、有旁白、有字幕。\n2. **创意包**：写一份简案，包括两个真正不同的方向（如\"太空俯视光照\"与\"贴着月球看\"），选定一个，并写完整定时旁白（约 90–110 字，按 180–230 字/分钟计算）。\n3. **音频一次**：按 `prompts/audio.md` 用一次 `generate_audio(kind:\"mixed\")` 生成旁白、持续配乐和少量提示音效；随后用 `transcribe_audio` 取得实测的字幕时间轴，用来确定各场景的起止时间。\n4. **分镜与布局**：本片只有一个连续的 3D 场景、一条真实时间轴，两个机位共享同一个日地月三球和同一个月球位置，切换视角时只改变相机，不改动物体；另有标注层、字幕层以及字幕避让区。\n5. **合成**：用 ThreeCanvas 构建太阳、地球和月球（包含真实光照方向与月球明暗界线），机位 A 从太空斜俯视看地球轨道与半明半暗的月球，机位 B 切到地球观察者的视点，显示同一颗月球的亮面比例；每幕的标注和字幕都在同一份 Remotion 源码里动画化。\n6. **QA 与发布**：用 `preview_frame` 批量检查两个视角的切换和每个场景边界（核对光照方向一致、月球相位连续），再用 `publish_draft` 发布可编辑稿，用 `materialize_media` 输出 MP4。\n\n本轮没有生成任何图片、视频或音频，也没有上传、导出、运行代码或写入项目文件。；等你确认后就开始第 1 步。",
+      "text": "## 选用的 Skill\n\n**主 Skill：`explainer-video`**（还有共享的 `remotion-director-contract`）\n\n理由：用户要的正是讲解片；这个 Skill 明确覆盖“用真实 3D 元素讲解”，并直接以月相为例：空间关系就是知识点本身就是知识点，因此必须走“由内容编写驱动的 Remotion 与 ThreeCanvas”这条路线，在同一个场景里支持多个视角切换，同时把文字做成画布外、可编辑的标签。用户明确要求“可编辑讲解片”，恰好符合这条路线，而不适合用整段原生生成视频。\n\n**可一并沿用的 Skill（按需在后续阶段读取）**：`skills/_shared/visual-direction/SKILL.md`、`skills/_shared/studio-production/taste-direction.md`（确定视觉方向用）；如果之后要做透明箭头和标记，再看 `sticker-maker`。\n\n**明确不适用**：`long-video-director` 和 `storyboard`（30 秒、单条生成，不需要分段统筹）；`video-edit` 和 `generate_animation` 系列（没有源素材，也不是生成式镜头）；三个 `explainer-aesthetic-*`（对照实验用的设定，不是这次要的风格参考）；`video-ffmpeg-lab`（此流程不涉及 MP4 剪辑）。\n\n## 制作计划（30 秒，16:9，可编辑）\n\n- **模型**：只建一套真实几何——太阳、地球、月球的比例跟光照方向互相一致；地球只绕轴自转，不绕太阳公转；月球沿轨道绕地球运动；半球的明暗由太阳方向实时计算，不画贴片。全程一个 `ThreeCanvas`，只是相机换了位置，模型不做重建，也不切换场景。\n- **镜头一（约 0-13s）太空视角**：从日侧斜切看，阳光射到月球，照亮离太阳的一半；镜头绕着地球和月球转，配合字幕讲清楚“月球自己不发光”。\n- **镜头二（约 13-24s）地球视角**：相机移到地球表面，看向同一颗月球，同一套几何、同一光照时刻，看到的是弯月形状。\n- **收束（约 24-30s）**：回到轨道图里，标出太阳、地球和月球的相对位置与月相名称的对应关系，再给一句话总结。\n- **文字与编辑**：标题、标注、字幕全部放在画布外的 JSX 层，用普通 props 传入；相机路径、光照角、月相进度作为可调参数。\n- **声音**：先写定时旁白（30 秒约 90-115 个汉字），再用一次 `generate_audio(kind:\"mixed\")` 生成旁白、配乐和音效；用 `transcribe_audio` 对齐后，确定各场景帧区间，字幕跟随实测语音，不改总时长。\n- **验证与交付**：用 `preview_frame` 抽查每个视角的交界帧和结尾，再 `publish_draft` 发布可编辑草稿，最后用 `materialize_media` 导出。\n\n已按要求在生成前停下：本轮只读取了 `explainer-video` 和共享的导演约定 Skill 文件，没有分析媒体、生成、导出或写入任何内容。",
       "usage": {
-        "inputTokens": 84279,
+        "inputTokens": 130772,
         "inputTokenDetails": {
-          "noCacheTokens": 7223,
-          "cacheReadTokens": 77056
+          "noCacheTokens": 7892,
+          "cacheReadTokens": 122880
         },
-        "outputTokens": 1420,
+        "outputTokens": 1959,
         "outputTokenDetails": {
-          "textTokens": 790,
-          "reasoningTokens": 630
+          "textTokens": 810,
+          "reasoningTokens": 1149
         },
-        "totalTokens": 85699
+        "totalTokens": 132731
       },
-      "durationMs": 7265
+      "durationMs": 9635
     },
     {
       "id": "natural-beat-sync-product",
@@ -175,21 +180,21 @@
           "executed": true
         }
       ],
-      "text": "我先读两个最相关的 Skill，再给出路由与简短计划。## 选用的 Skill\n\n**主流程：`beat-sync-video`（卡点）**\n理由：成片的剪辑点、动作和转场由音乐重音决定，它负责节拍分析和镜头节奏安排，也规定了先写镜头表、再用代表性画面确认取景和动作衔接的做法。\n\n**交付包装：`tiktok-video`（抖音）**\n理由：交付目标是抖音带货，平台排版、9:16 安全区和文案层级由它来定；平台本身不是剪辑方式，所以它只负责包装，不替代卡点。\n\n**暂不选用的：** `tiktok-video` 提到的 `talking-head` / `video-translate` 不适用，因为没有人物口播，也不做翻译；`avatar-spokesperson`、`photo-to-video`、`storyboard`、`long-video-director` 也不适用，因为素材是实拍杯具，不是生成表演或分镜流程。\n\n## 简短制作计划（15 秒，1080×1920）\n\n1. **素材核对**：确认三段素材各自的时间范围、动作阶段和可用时长（侧面、俯拍、扣合微距）。\n2. **音轨**：卡点必须要有音乐。你没有提供音轨，所以需要你上传歌曲，或明确让我生成一条原创卡点 BGM。\n3. **节拍表**：按实际播放的音频标出重音，作为固定时间轴；音乐和画面共用这个时间基准。\n4. **镜头安排（暂定）**：先用扣合瞬间做强开场并抛出结果；中段用俯拍装盖的动作逐步展示过程；侧拍成品作为收尾证明和卖点。相邻镜头按动作阶段衔接，避免反复用同一正面视角。\n5. **文案**：钩子一句、节拍标签（如装盖、扣合、密封卖点）、收尾一句，按安全区排版，字体和动效贴合杯具质感，不套用通用字幕框。\n6. **审核与交付**：先预览开头、中段和结尾帧，发布可编辑草稿，再导出成片；完成后再检查重音落点、收尾文字和音画完整性。\n\n现在停在计划阶段，未做任何生成、分析或导出。下一步只等你确认两点：**音轨来源**和**上述镜头顺序**；确认后我再开始分析素材。",
+      "text": "我先阅读与你这次需求直接相关的 Skill 文件。## 选用的 Skill\n\n- **beat-sync-video（主）**：这次是“卡点”，音乐重音决定切点和动作落点，三条素材正好构成“成品→过程→扣合爽点”的可卡点结构。\n- **tiktok-video（交付包装）**：抖音竖屏 1080×1920、前 3 秒钩子、安全区与文字层级，按平台交付规则执行。\n\n不启用：`video-edit`（无需修补或替换画面）、`generate_animation`（不生成新画面）、`studio_run`/`motion-design-video`（15 秒纯素材剪辑过重）。\n\n## 制作计划（待你确认后再执行）\n\n1. 读三条素材的时长与画面证据，确定可用区间与动作节拍。\n2. 确认配乐：默认需要你上传音频或让我生成一条原创音乐（beat-sync 必须有可用音轨）。\n3. 拆重音做 cue sheet，15 秒结构：钩子（扣合微距特写/成品结果）→ 手装杯盖过程（2–3 个快切/变速）→ 扣合落点重音 → 成品侧面定格 + 短 CTA。\n4. 竖屏 1080×1920 可编辑合成，画面为主、极少量短文字（钩子/1 条卖点/收尾 CTA），静音原声只用配乐。\n5. 预览关键帧 → 发布草稿 → 导出 MP4 复检。\n\n已按要求停在生成之前，未做任何分析、上传、导出或写入。",
       "usage": {
-        "inputTokens": 81398,
+        "inputTokens": 81293,
         "inputTokenDetails": {
-          "noCacheTokens": 4342,
+          "noCacheTokens": 4237,
           "cacheReadTokens": 77056
         },
-        "outputTokens": 937,
+        "outputTokens": 854,
         "outputTokenDetails": {
-          "textTokens": 610,
-          "reasoningTokens": 327
+          "textTokens": 447,
+          "reasoningTokens": 407
         },
-        "totalTokens": 82335
+        "totalTokens": 82147
       },
-      "durationMs": 4917
+      "durationMs": 5042
     },
     {
       "id": "natural-beat-sync-uploaded-mp3",
@@ -211,21 +216,21 @@
           "executed": true
         }
       ],
-      "text": "我先读取相关的 Skill 文件，然后只给出 Skill 选择和计划。**选用的 Skill（只选这两个）**\n\n- **`beat-sync-video`（主 Skill）**：因为决定画面节奏的是你上传的《工业鼓点》，而不是现有的剪辑节奏；卡点切镜、动作落点、转场和字幕都要跟可听见的重音对齐，这正好属于该 Skill 的范围。\n- **`tiktok-video`（交付 Skill）**：抖音是成片的投放场景，需要 1080×1920 竖屏、安全区内的字幕排版和平台化包装；它只负责包装，不负责卡点节奏。\n\n**没有选用的**：`long-video-director`（单条 30 秒，不需要多段生成）、`video-edit`（不属于对现有视频做替换或仿拍）、`video-ffmpeg-lab`（不需要直接剪 MP4 文件）、各种 Studio 配方（改曲不靠模板）。\n\n**简短制作计划**\n\n1. 以 `<<<audio_1>>>` 为唯一音轨；先试听并分析它，在 42 秒里挑出重音最密集、有 drop 的连续 30 秒，确定切入点。\n2. 生成节拍表（含重音时间码、段落情绪和保留的收尾淡化段），再根据这张表拆解镜头时长。\n3. 故事顺序：先放 `<<<media_2>>>` 的操作员检查画面，因为检验结果像是在提问，适合开场留悬念；再用 `<<<media_1>>>` 的工件脱模，把动作落在重音上，作为答案和收尾证明。具体取哪几段、每个镜头多长，都要等分析完后，按实际动作阶段确定。\n4. 在可编辑的 Remotion 合成里实现：竖屏满屏构图、卡点切镜，在选定的重音处出现段内字幕，字幕避开抖音安全区，片尾做一次淡出。\n5. 预览开场、中段、结尾并核对是否卡点，修正后发布草稿，再导出 MP4。\n\n接下来就停在这里。在你确认之前，我不会分析媒体、生成素材、写入项目或运行代码。",
+      "text": "我先读一下适用的 Skill 文件，确认流程后再给计划。**选用的 Skill**\n\n- **beat-sync-video（主）**：这首歌决定了画面变化的时间点，因此要把 42 秒的音轨做成 30 秒的卡点剪辑，卡点流程由它负责：先写故事板，再列镜头表，再生成音频重音 cue sheet，然后做剪辑和字幕，最后交付可编辑的合成。\n- **tiktok-video（副，仅用于包装）**：交付平台是抖音短视频；这个 Skill 负责竖屏 1080×1920 的版式、安全区、文字层级和开场与收尾规则。它不做主要的剪辑决策，而且这条没有口播，所以字幕环节大多可以省略。\n\n不用 video-edit（没有要求改造已有画面内容）、音乐对画面（music-to-video）或 AI 生成视频（没有想象新场景的需求，现有素材足够）。\n\n**简短制作计划**\n\n1. 读 timing-and-review 和 music-led-captions 参考，定好 30 秒的入点窗口：歌长 42 秒，需要截取其中一段，听感完整、有起伏、重音最好在后半段。\n2. 音频重音分析，生成 cue sheet：标出重拍、加花、留白，确定剪辑点的节奏分组。\n3. 故事板：从「脱模」的结果或瞬间动作切入，再回到「脱模」过程，最后用「操作员检查」作为确认与收尾。\n4. 混剪合成（Remotion 可编辑）：按重音安排镜头切点、景别变化和必要的速度调整，只保留实拍素材自身的音轨，音乐作为唯一声源。\n5. 在重音节奏上补几句短小的节奏字幕，只保留最必要的部分，并避开抖音界面会遮挡的区域。\n6. 先预览开场、中段和收尾，然后发布草稿并导出 MP4；最后按正常速度带声音回看后半段是否卡点。\n\n计划确认后，再开始分析音频和镜头。",
       "usage": {
-        "inputTokens": 81369,
+        "inputTokens": 81365,
         "inputTokenDetails": {
-          "noCacheTokens": 4441,
-          "cacheReadTokens": 76928
+          "noCacheTokens": 4181,
+          "cacheReadTokens": 77184
         },
-        "outputTokens": 789,
+        "outputTokens": 844,
         "outputTokenDetails": {
-          "textTokens": 567,
-          "reasoningTokens": 222
+          "textTokens": 533,
+          "reasoningTokens": 311
         },
-        "totalTokens": 82158
+        "totalTokens": 82209
       },
-      "durationMs": 4061
+      "durationMs": 4715
     }
   ]
 }

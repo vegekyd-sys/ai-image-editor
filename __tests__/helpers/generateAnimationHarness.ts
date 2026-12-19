@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { z } from 'zod';
 import { vi } from 'vitest';
 import { native4kQuoteResult, native4kNeedsDisclosure } from '@/lib/billing/seedance25-native4k';
+import { SEEDANCE_SELECTION } from '@/lib/seedance-selection';
 import * as capabilities from '@/lib/video-model-capabilities';
 import { validateVideoScript } from '@/lib/video-harness';
 import { resolveAudioRefs } from '@/lib/audio-reference-resolver';
@@ -58,7 +59,7 @@ export function generateAnimationHarness(kind: 'generate' | 'upscale' = 'generat
     videoAuto: true, videoModel: 'fal-h3-max',
   };
   const context = vm.createContext({
-    ...capabilities, native4kQuoteResult, native4kNeedsDisclosure, z, tool: (value: unknown) => value, crypto: webcrypto,
+    ...capabilities, SEEDANCE_SELECTION, native4kQuoteResult, native4kNeedsDisclosure, z, tool: (value: unknown) => value, crypto: webcrypto,
     createVideoValidationReporter, compileVideoReplicationPrompt, resolveAudioRefs,
     refreshSnapshotUrls: vi.fn(), createVideo, requireCredits, deductFixedCredits, refundCredits,
     quoteVideo: async (input: VideoQuoteInput) => {
