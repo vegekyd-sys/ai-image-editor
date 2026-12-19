@@ -1,3 +1,5 @@
+import Changelog from '@/components/Changelog'
+import { translate } from '@/lib/locales'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import ModelSelector from '@/components/ModelSelector'
@@ -20,4 +22,13 @@ it.each(['', ' Flash'])('offers explicit Seedance 2.6%s at 720p without changing
   expect(auto).toHaveBeenCalledWith(false)
   expect(model).toHaveBeenCalledWith(suffix ? 'seedance-2.6-flash' : 'seedance-2.6')
   expect(resolution).toHaveBeenCalledWith('720p')
+})
+
+it.each(['zh', 'zh-Hant', 'ja', 'en'] as const)('shows the new Seedance example and default in %s', locale => {
+  render(<Changelog locale={locale} onClose={vi.fn()} />)
+  const title = screen.getByText(translate(locale, 'changelog.seedance26.title'))
+  expect(title.parentElement?.textContent).toContain('2026-12-19')
+  screen.getByText(translate(locale, 'changelog.seedance26.item1'))
+  expect(screen.getByText(translate(locale, 'changelog.seedance26.item2')).textContent).toContain('Retake')
+  expect(screen.getByText(translate(locale, 'changelog.seedance26.item3')).textContent).toMatch(/Flash.*720p.*4K/)
 })
