@@ -152,7 +152,7 @@ export async function GET(
     const videoMeta = snap.video_meta as VideoMeta
 
     // If already completed with permanent URL, return immediately (no provider call)
-    const needsPermanentSource = ['magi-2', 'happywan'].includes(videoMeta.model ?? '')
+    const needsPermanentSource = ['magi-2', 'happywan', 'seedance-2.6', 'seedance-2.6-flash'].includes(videoMeta.model ?? '')
     if (videoMeta.status === 'completed' && videoMeta.videoUrl && (!needsPermanentSource || isPermanentUrl(videoMeta.videoUrl))) {
       const isPermanent = isPermanentUrl(videoMeta.videoUrl)
       const isRemotionExport = videoMeta.taskId?.startsWith('remotion-export-') === true
