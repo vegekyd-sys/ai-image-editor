@@ -68,6 +68,13 @@ const zhHant = {
   "design.moveScale": "移動 / 縮放",
   "design.edit": "編輯",
 
+  'model.seed26.name': 'Seedance 2.6',
+  'model.seed26Flash.name': 'Seedance 2.6 Flash',
+  'model.seed26.desc': '圖片、影片及音訊參考生成，支援編輯與續寫 · 4–30 秒 · 最高 4K',
+  'model.seed26Flash.desc': '圖片、影片及音訊參考生成，支援編輯與續寫 · 4–30 秒 · 最高 1080p',
+  'animate.seed26.limit': '最多使用 30 張參考圖。',
+  'animate.seed26Flash.limit': '最多使用 10 張參考圖。',
+  'animate.seed26.frame': '以第一張圖鎖定首幀，若有第二張則用它鎖定尾幀',
   'model.muse2.name': 'Muse Video 2',
   'model.muse2.desc': '4–30 秒有聲影片。支援多圖和聲音參考、影片改編與續寫。',
   'animate.muse2.limit': '最多可用 20 張參考圖。',

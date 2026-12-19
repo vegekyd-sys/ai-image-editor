@@ -126,6 +126,11 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       if (inputCountError) return unresolved(r, 'unsupported', inputCountError);
       const billsSource = pricing?.billsSourceDuration === 'always' || (r.operation === 'edit' && pricing?.billsSourceDuration === 'edit');
       if (billsSource && r.duration_seconds !== r.reference_video_seconds) return unresolved(r, 'unsupported', 'This operation bills measured source duration. Quote with output seconds equal to source seconds; a shorter requested edit is not a cheaper charge.');
+      if ((model === 'seedance-2.6' || model === 'seedance-2.6-flash') && r.operation === 'edit' &&
+          (r.duration_seconds! < 4 || r.duration_seconds! > r.reference_video_seconds! ||
+          (r.video_reference_count === 1 && r.duration_seconds !== r.reference_video_seconds))) {
+        return unresolved(r, 'unsupported', 'Seedance 2.6 edits follow the first video. Include all video input seconds.')
+      }
       if (model === 'happywan' && r.operation === 'edit'
         && (r.duration_seconds! < 2 || r.duration_seconds! > 45 || r.duration_seconds! > r.reference_video_seconds!
           || (r.video_reference_count === 1 && r.duration_seconds !== r.reference_video_seconds))) {

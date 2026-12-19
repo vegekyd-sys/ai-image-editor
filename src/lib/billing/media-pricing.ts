@@ -98,6 +98,23 @@ export async function getMediaPrices(): Promise<MediaPrice[]> {
       }
     }
   }
+  if (process.env.VERCEL_ENV === 'preview' && process.env.SEEDANCE26_PREVIEW_PRICING === '1') {
+    for (const model_id of ['seedance-2.6', 'seedance-2.6-flash']) {
+      const cap = getVideoModelCapability(model_id)
+      for (const resolution of cap.supportedResolutions!) {
+        for (const operation of ['generate', 'edit', 'extend']) {
+          const id = `video:${model_id}:${resolution}:${operation}`
+          if (!prices.some(row => row.id === id)) prices.push({
+            id, kind: 'video', model_id, resolution, operation,
+            output_usd_per_second: cap.estimatedCostPerSecondUsdByResolution![resolution]!,
+            video_reference_usd_per_second: cap.estimatedInputCostUsdPerVideoSecondByResolution![resolution]!,
+            input_usd_per_second: 0, input_usd_per_image: 0, free_image_references: cap.maxImageReferences!,
+            markup: 2, unfiltered_multiplier: 1, is_active: true, updated_at: 'seedance26-evolink-preview-v1',
+          })
+        }
+      }
+    }
+  }
   return prices
 }
 
@@ -131,9 +148,17 @@ export function calculateMediaQuote(price: MediaPrice, input: Omit<VideoQuoteInp
     nonNegative(price.video_reference_usd_per_second, 'video reference rate')
     if (price.video_reference_usd_per_second === 0) throw new PricingUnavailableError('Video reference rate must be positive.')
   }
+  const seed26 = (price.model_id === 'seedance-2.6' || price.model_id === 'seedance-2.6-flash')
+  if (seed26 && (referenceVideoDurationSec > 30 || durationSec < 4 || durationSec > 30 ||
+      (price.operation !== 'edit' && !Number.isInteger(durationSec)) ||
+      (price.operation !== 'generate' && !referenceVideoDurationSec) ||
+      (price.operation === 'edit' && referenceVideoDurationSec < durationSec) ||
+      (referenceVideoDurationSec > 0 && referenceVideoDurationSec < 2) ||
+      (referenceVideoDurationSec > 0 && !price.video_reference_usd_per_second)))
+    throw new PricingUnavailableError('Invalid Seedance 2.6 duration or missing reference tariff.')
   if (price.model_id === 'seedance-2.5-flash' && referenceVideoDurationSec > 0 && price.video_reference_usd_per_second == null) throw new PricingUnavailableError('Flash reference-video tariff is not configured.')
   if (price.model_id === 'seedance-2.5' && ['1080p', '4k'].includes(price.resolution) && referenceVideoDurationSec > 0 && price.video_reference_usd_per_second == null) throw new PricingUnavailableError('Seedance native high-resolution reference tariff is not configured.')
-  const hasVideoReferenceTariff = ['seedance-2.5', 'seedance-2.5-flash', 'kling-4', 'kling-4-flash'].includes(price.model_id)
+  const hasVideoReferenceTariff = ['seedance-2.6', 'seedance-2.6-flash', 'seedance-2.5', 'seedance-2.5-flash', 'kling-4', 'kling-4-flash'].includes(price.model_id)
     && referenceVideoDurationSec > 0 && price.video_reference_usd_per_second != null
   // Keep the original input duration in the quote for auditing/settlement.
   // Kling4 edit and Seedance Flash round up; Kling4 Flash rounds to nearest.
@@ -141,10 +166,11 @@ export function calculateMediaQuote(price: MediaPrice, input: Omit<VideoQuoteInp
     ? Math.round(referenceVideoDurationSec)
     : price.model_id === 'seedance-2.5-flash' || price.model_id === 'kling-4' && price.operation === 'edit'
       ? Math.ceil(referenceVideoDurationSec) : referenceVideoDurationSec
+  const billedInput = Math.max(billableSourceSeconds, durationSec)
   const supplierCostUsd = hasVideoReferenceTariff && price.model_id === 'seedance-2.5-flash' && price.operation === 'edit'
     ? 2 * billableSourceSeconds * price.video_reference_usd_per_second! * multiplier
     : hasVideoReferenceTariff
-    ? (Math.max(billableSourceSeconds, durationSec) + durationSec) * price.video_reference_usd_per_second! * multiplier
+    ? (billedInput + durationSec) * price.video_reference_usd_per_second! * multiplier
     : (
     durationSec * price.output_usd_per_second
     + Math.max(0, imageCount - price.free_image_references) * price.input_usd_per_image
@@ -165,7 +191,7 @@ export function calculateMediaQuote(price: MediaPrice, input: Omit<VideoQuoteInp
       outputQuantity: hasVideoReferenceTariff && price.model_id === 'seedance-2.5-flash' && price.operation === 'edit' ? billableSourceSeconds : durationSec,
       outputUnitUsd: hasVideoReferenceTariff ? price.video_reference_usd_per_second! : price.output_usd_per_second,
       inputVideoSeconds: hasVideoReferenceTariff
-        ? price.model_id === 'seedance-2.5-flash' && price.operation === 'edit' ? billableSourceSeconds : Math.max(billableSourceSeconds, durationSec)
+        ? price.model_id === 'seedance-2.5-flash' && price.operation === 'edit' ? billableSourceSeconds : billedInput
         : referenceVideoDurationSec,
       inputVideoUnitUsd: hasVideoReferenceTariff ? price.video_reference_usd_per_second! : price.input_usd_per_second,
       usesVideoReferenceTariff: hasVideoReferenceTariff,

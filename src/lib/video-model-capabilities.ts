@@ -38,7 +38,7 @@ export interface VideoModelCapability {
   defaultResolution?: VideoResolution
   supportedAspectRatios?: VideoAspectRatio[]
   estimatedCostPerSecondUsdByResolution?: Partial<Record<VideoResolution, number>>
-  provider?: 'fal-muse' | 'evolink-kling45' | 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
+  provider?: 'evolink-seedance26' | 'fal-muse' | 'evolink-kling45' | 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
   providerModel?: string
   /** Selection policy is exposed with capabilities; live totals still come from quoteVideo. */
   highCostResolutions?: VideoResolution[]
@@ -101,6 +101,34 @@ export const DEFAULT_VIDEO_REPLICATION_MODEL_ID = 'wan-3.0-prime'
 export const DEFAULT_VIDEO_REPLICATION_RESOLUTION: VideoResolution = '720p'
 
 const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
+  'seedance-2.6': {
+    id: 'seedance-2.6', label: 'Seedance 2.6', minOutputDuration: 4, maxOutputDuration: 30,
+    supportedDurations: Array.from({ length: 27 }, (_, i) => i + 4),
+    maxReferenceVideoDuration: 30, supportsVideoReference: true, supportsBaseVideoEdit: true,
+    supportsVideoExtend: true, maxImageReferences: 30, maxVideoReferences: 10,
+    maxAudioReferences: 10, maxTotalReferences: 50, maxPromptCharacters: 10000,
+    defaultImageWorkflow: 'reference-to-video', supportsExplicitImageToVideo: true, longVideoChunkSeconds: 30,
+    supportedResolutions: ['720p', '1080p', '4k'], defaultResolution: '720p',
+    supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    estimatedCostPerSecondUsdByResolution: { '720p': .313, '1080p': .781, '4k': 1.250 },
+    estimatedInputCostUsdPerVideoSecondByResolution: { '720p': .191, '1080p': .475, '4k': .766 },
+    provider: 'evolink-seedance26', providerModel: 'seedance-2.6-text-to-video',
+    highCostResolutions: ['4k'], pricing: { requiresReferenceTariff: true, adaptiveEditDuration: true },
+  },
+  'seedance-2.6-flash': {
+    id: 'seedance-2.6-flash', label: 'Seedance 2.6 Flash', minOutputDuration: 4, maxOutputDuration: 30,
+    supportedDurations: Array.from({ length: 27 }, (_, i) => i + 4),
+    maxReferenceVideoDuration: 30, supportsVideoReference: true, supportsBaseVideoEdit: true,
+    supportsVideoExtend: true, maxImageReferences: 10, maxVideoReferences: 5,
+    maxAudioReferences: 5, maxTotalReferences: 20, maxPromptCharacters: 10000,
+    defaultImageWorkflow: 'reference-to-video', supportsExplicitImageToVideo: true, longVideoChunkSeconds: 30,
+    supportedResolutions: ['720p', '1080p'], defaultResolution: '720p',
+    supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    estimatedCostPerSecondUsdByResolution: { '720p': .152, '1080p': .304 },
+    estimatedInputCostUsdPerVideoSecondByResolution: { '720p': .091, '1080p': .181 },
+    provider: 'evolink-seedance26', providerModel: 'seedance-2.6-flash-text-to-video',
+    pricing: { requiresReferenceTariff: true, adaptiveEditDuration: true },
+  },
   'muse-video-2': {
     id: 'muse-video-2', label: 'Muse Video 2', minOutputDuration: 4, maxOutputDuration: 30,
     supportedDurations: Array.from({ length: 27 }, (_, i) => i + 4),
@@ -697,6 +725,8 @@ export function normalizeVideoModelId(model?: string | null): string {
   if (!model) return DEFAULT_MODEL_ID
   const normalized = String(model).trim().toLowerCase()
   if (['kling-o3', 'kling-o3-video', 'kling-v3-omni', 'kling-3', 'kling-3.0'].includes(normalized)) return 'kling'
+  if (['seedance 2.6 flash', 'seedance26-flash', 'seedance-2-6-flash'].includes(normalized)) return 'seedance-2.6-flash'
+  if (['seedance 2.6', 'seedance26', 'seedance-2-6'].includes(normalized)) return 'seedance-2.6'
   if (['muse video 2', 'muse-video-2.0', 'muse2'].includes(normalized)) return 'muse-video-2'
   if (['kling45', 'kling-4.5-preview', 'kling 4.5', 'kling 4.5 preview'].includes(normalized)) return 'kling-4.5'
   if (['kling4', 'kling-4.0', 'kling 4.0', 'kling 4'].includes(normalized)) return 'kling-4'
@@ -923,7 +953,7 @@ function getSeedanceProviderBase(model?: string | null): string | undefined {
 
 export function supportsNativeTextToVideo(model?: string | null): boolean {
   const id = normalizeVideoModelId(model)
-  return id === 'muse-video-2' || id === 'kling-4.5' || id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
+  return (id === 'seedance-2.6' || id === 'seedance-2.6-flash') || id === 'muse-video-2' || id === 'kling-4.5' || id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
 }
 
 export function resolveVideoProviderModel(options: {
@@ -959,6 +989,12 @@ export function resolveVideoProviderModel(options: {
     return options.operation === 'edit' ? `${prefix}-video-edit` : hasReferenceMedia ? `${prefix}-reference-to-video` : `${prefix}-text-to-video`
   }
 
+  if ((route.model === 'seedance-2.6' || route.model === 'seedance-2.6-flash')) {
+    const mode = options.operation === 'edit' ? 'video-edit' : options.operation === 'extend' ? 'video-extend'
+      : options.imageWorkflow === 'image-to-video' ? 'image-to-video'
+      : hasReferenceMedia ? 'reference-to-video' : 'text-to-video'
+    return route.model + '-' + mode
+  }
   if (route.model === 'muse-video-2') {
     const mode = options.operation === 'extend' ? 'continue-video'
       : options.hasVideoReference || options.operation === 'edit' ? 'video-to-video'
@@ -1105,6 +1141,10 @@ export function estimateVideoProviderCostUsd(options: {
   // $0.01/s. Generation/reference modes use the 1.5 resolution table above.
   const perSecond = isGrokVideoInput ? 0.07 : route.estimatedCostPerSecondUsd
   if (perSecond == null) return undefined
+  if ((normalizedModel === 'seedance-2.6' || normalizedModel === 'seedance-2.6-flash') && (options.referenceVideoDurationSec ?? 0) > 0) {
+    const rate = getVideoModelCapability(normalizedModel).estimatedInputCostUsdPerVideoSecondByResolution?.[route.resolution]
+    return rate && (options.durationSec + Math.max(options.durationSec, options.referenceVideoDurationSec!)) * rate
+  }
   if (normalizedModel === 'muse-video-2') {
     const source = options.referenceVideoDurationSec ?? 0
     return (options.durationSec + (options.operation === 'extend' ? Math.min(30, source) : source)) * perSecond
@@ -1217,6 +1257,8 @@ export function resolveVideoOutputDuration(options: {
   if (normalizedModel === HAPPYWAN_MODEL) {
     return options.operation === 'edit' ? options.referenceVideoDuration : options.requestedDuration ?? 5
   }
+  if ((normalizedModel === 'seedance-2.6' || normalizedModel === 'seedance-2.6-flash'))
+    return options.operation === 'edit' ? options.referenceVideoDuration : options.requestedDuration ?? 5
   if (normalizedModel === 'seedance-2.5-flash' && options.operation === 'edit') return options.referenceVideoDuration
   if (normalizedModel === 'grok' && options.operation === 'edit') {
     return options.referenceVideoDuration
@@ -1278,6 +1320,25 @@ export function validateVideoModelRequest(options: {
   const normalizedModel = normalizeVideoModelId(options.model)
   const retirementError = getVideoModelRetirementError(normalizedModel)
   if (retirementError) return retirementError
+  if ((normalizedModel === 'seedance-2.6' || normalizedModel === 'seedance-2.6-flash')) {
+    const videos = options.videoReferenceCount ?? Number(Boolean(options.hasVideoReference))
+    const frames = options.imageReferenceCount ?? 0
+    const op = options.operation ?? 'generate'
+    if (!['generate', 'edit', 'extend'].includes(op) || (op !== 'generate' && !videos))
+      return 'Seedance 2.6 edits and extensions require a source video.'
+    if (normalizedModel === 'seedance-2.6-flash' && op !== 'generate' &&
+        (videos !== 1 || (op === 'extend' && (frames || options.audioReferenceCount))))
+      return 'Seedance 2.6 Flash requires one source for edit or extend. Extend accepts video alone.'
+    if (options.voiceReferenceCount) return 'Use MP3 or WAV audio for Seedance 2.6.'
+    if (options.imageWorkflow === 'image-to-video' && (videos || options.audioReferenceCount || frames < 1 || frames > 2))
+      return 'Seedance 2.6 boundary frames require one or two images alone.'
+    if ((op !== 'generate' || options.imageWorkflow === 'image-to-video') && options.aspectRatio && options.aspectRatio !== 'auto')
+      return 'Seedance 2.6 boundary frames, edits and extensions follow the source canvas.'
+    if (op !== 'edit' && options.outputDuration != null && !capability.supportedDurations!.includes(options.outputDuration))
+      return 'Seedance 2.6 requires 4–30 whole seconds.'
+    if (videos && options.referenceVideoDuration != null && options.referenceVideoDuration < (op === 'edit' ? 4 : 2))
+      return 'Seedance 2.6 needs 4s for editing or 2s for a video reference.'
+  }
   if (normalizedModel === 'muse-video-2') {
     const videos = options.videoReferenceCount ?? Number(Boolean(options.hasVideoReference))
     if (options.outputDuration != null && !capability.supportedDurations!.includes(options.outputDuration))

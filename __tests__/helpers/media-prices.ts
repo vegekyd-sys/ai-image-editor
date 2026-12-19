@@ -67,7 +67,15 @@ export function seededMediaPrices(): MediaPrice[] {
       output_usd_per_second: Number(rate), input_usd_per_second: Number(rate), input_usd_per_image: 0,
       free_image_references: 50, markup: 2, unfiltered_multiplier: 1, is_active: true, updated_at: '2026-12-07T18:40:30Z',
     })))
-  return [...existing, ...additions, ...kling4, magi2, ...happyWan, ...upscale, ...suno, ...flash, ...native4k, { ...upscale[0], id: 'video:bytedance-video-upscale:720p:generate', resolution: '720p', output_usd_per_second: .0072 }, { ...existing.find(p => p.id === 'video:seedance-2.5:480p:generate')!, id: 'video:seedance-2.5-eco:480p:generate', model_id: 'seedance-2.5-eco' }]
+  const seedSql = readFileSync('supabase/migrations/20261218200000_seedance26_evolink.sql', 'utf8')
+  const seed26 = [...seedSql.matchAll(/\('(seedance-2.6(?:-flash)?)','(720p|1080p|4k)',([\d.]+),([\d.]+),(\d+)\)/g)]
+    .flatMap(([, model, resolution, base, ref, n]) => ['generate', 'edit', 'extend'].map(operation => ({
+      id: 'video:' + model + ':' + resolution + ':' + operation, kind: 'video', model_id: model,
+      resolution, operation, output_usd_per_second: Number(base), video_reference_usd_per_second: Number(ref),
+      input_usd_per_second: 0, input_usd_per_image: 0, free_image_references: Number(n), markup: 2,
+      unfiltered_multiplier: 1, is_active: true, updated_at: '2026-12-18T20:00:00Z',
+    } as MediaPrice)))
+  return [...seed26, ...existing, ...additions, ...kling4, magi2, ...happyWan, ...upscale, ...suno, ...flash, ...native4k, { ...upscale[0], id: 'video:bytedance-video-upscale:720p:generate', resolution: '720p', output_usd_per_second: .0072 }, { ...existing.find(p => p.id === 'video:seedance-2.5:480p:generate')!, id: 'video:seedance-2.5-eco:480p:generate', model_id: 'seedance-2.5-eco' }]
 }
 
 export function seededTokenRates(): TokenRate[] {

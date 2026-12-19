@@ -24,7 +24,7 @@ export async function POST(req: Request) {
   const route = resolveVideoGenerationRoute({ model, resolution: data.resolution })
   if (data.draftTaskId && (model !== 'kling-4.5' || route.resolution !== '1080p' || data.imageCount || data.imageUrls?.length))
     return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
-  const error = data.model === 'auto' || model === 'muse-video-2' || model === 'kling-4.5' ? validateVideoModelRequest({
+  const error = data.model === 'auto' || (model === 'seedance-2.6' || model === 'seedance-2.6-flash') || model === 'muse-video-2' || model === 'kling-4.5' ? validateVideoModelRequest({
     model, resolution: data.resolution, outputDuration: data.durationSec, operation: data.operation,
     imageReferenceCount: data.imageCount, hasVideoReference: (data.referenceVideoDurationSec ?? 0) > 0,
     referenceVideoDuration: data.referenceVideoDurationSec,

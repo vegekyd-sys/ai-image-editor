@@ -98,6 +98,11 @@ describe('read-only Agent price awareness', () => {
   });
   it('explanation matches unchanged charge formula across all registry tariffs/reference branches', () => {
     for (const price of seededMediaPrices()) for (const referenceVideoDurationSec of [0, 3.4, 8.6]) {
+      if ((price.model_id === 'seedance-2.6' || price.model_id === 'seedance-2.6-flash') && price.operation !== 'generate' &&
+          (!referenceVideoDurationSec || (price.operation === 'edit' && referenceVideoDurationSec < 5))) {
+        expect(() => calculateMediaQuote(price, { durationSec: 5, referenceVideoDurationSec })).toThrow()
+        continue
+      }
       const q = calculateMediaQuote(price, { durationSec: 5, imageCount: 2, referenceVideoDurationSec, referenceImagePixels: 2e6, referenceAudioDurationSec: 3, contentFilter: false });
       expect(basisCost(q), price.id).toBeCloseTo(q.supplierCostUsd, 10);
     }

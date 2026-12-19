@@ -29,6 +29,7 @@ export async function POST(req: NextRequest) {
     const { projectId, imageUrls, prompt, duration, aspectRatio, videoModel, videoResolution, videoOperation, videoExtendDirection, imageWorkflow, generateAudio, audioUrls, maxCredits } = await req.json()
     const selectedVideoModel = resolveProductVideoModelId(videoModel)
     // The reservation and server-owned draft handle require the snapshot path.
+    if ((selectedVideoModel === 'seedance-2.6' || selectedVideoModel === 'seedance-2.6-flash')) return NextResponse.json({ error: 'Use /api/video-snapshot for Seedance 2.6.' }, { status: 400 })
     if (selectedVideoModel === 'muse-video-2') return NextResponse.json({ error: 'Use /api/video-snapshot for Muse Video 2.' }, { status: 400 })
     if (selectedVideoModel === 'kling-4.5') return NextResponse.json({ error: 'Use /api/video-snapshot for Kling 4.5.' }, { status: 400 })
     const retirementError = getVideoModelRetirementError(selectedVideoModel)

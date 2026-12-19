@@ -1,43 +1,14 @@
-import { falQueueHeaders, pollFalQueue } from './fal-h3-max-video'
+import { falVideoReferences as museReferences, idPattern, pollReservedVideo } from './fal-reserved-video'
+export { museReferences }
+import { falQueueHeaders } from './fal-h3-max-video'
 import { probeMP4Duration } from './mp4-probe'
 import { readProviderImage } from './provider-image-preflight'
-import { getSupabaseAdmin } from './supabase/service'
 import { resolveVideoProviderModel, validateVideoModelRequest } from './video-model-capabilities'
 import type { CreateVideoInput, CreateVideoResult } from './skills/create-video'
 import type { GetVideoStatusResult } from './skills/get-video-status'
 
 const model = 'muse-video-2'
 const queue = 'https://queue.fal.run/meta/muse-video-2'
-const idPattern = /^[a-zA-Z0-9_-]{1,128}$/
-
-// Timeline indices can be sparse and interleave stills and videos. fal numbers
-// each type separately. Explicit videoUrl precedes timeline video references.
-export function museReferences(input: CreateVideoInput) {
-  const videos = [...(input.videoUrl ? [input.videoUrl] : []), ...(input.videoUrls ?? [])]
-  const audio = input.audioUrls ?? []
-  const indices = [...new Set(Array.from(input.script.matchAll(/<<<(?:image|media)_(\d+)>>>/g), m => Number(m[1])))]
-  const images = indices.length ? indices.map(n => input.images[n - 1]).filter(Boolean) : input.images.filter(Boolean)
-  const types = new Map<number,string>()
-  let i = 0
-  let v = Number(Boolean(input.videoUrl))
-  for (const n of indices) {
-    if (input.images[n - 1]) types.set(n, '@Image' + ++i)
-    else if (input.timelineVideoIndices?.includes(n)) types.set(n, '@Video' + ++v)
-    else throw new Error('Missing Muse timeline reference.')
-  }
-  const prompt = input.script.trim()
-    .replace(/<<<(?:image|media)_(\d+)>>>/g, (_, n) => types.get(Number(n))!)
-    .replace(/<<<(audio|video)_(\d+)>>>/g, (_, type, n) => (type === 'audio' ? '@Audio' : '@Video') + n)
-  const counts: Record<string,number> = { Image: images.length, Audio: audio.length, Video: videos.length }
-  for (const [,type,n] of prompt.matchAll(/@(Image|Video|Audio)(\d+)/g)) {
-    if (+n < 1 || +n > counts[type]) throw new Error('Missing Muse reference @' + type + n)
-  }
-  for (const source of [...images, ...videos, ...audio]) {
-    const url = new URL(source)
-    if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Use HTTPS media URLs.')
-  }
-  return { images, videos, audio, prompt }
-}
 
 export async function submitMuse(input: CreateVideoInput): Promise<CreateVideoResult> {
   let submitted = false
@@ -101,13 +72,5 @@ export async function submitMuse(input: CreateVideoInput): Promise<CreateVideoRe
 }
 
 export async function pollMuse(taskId: string, owner?: string): Promise<GetVideoStatusResult> {
-  const id = taskId.slice('muse2-'.length)
-  if (!owner || !taskId.startsWith('muse2-') || !idPattern.test(id)) throw new Error('Invalid Muse task.')
-  const { data, error } = await getSupabaseAdmin().from('mcp_video_reservations')
-    .select('id').eq('user_id', owner).eq('model_id', model).eq('task_id', taskId).single()
-  if (error || !data) throw new Error('Muse task unavailable for this account.')
-  const result = await pollFalQueue(taskId, queue, id, 'Muse Video 2', async () => {})
-  if (result.status === 'completed' && !result.videoUrl?.startsWith('https://')) throw new Error('Missing Muse video. Retry status.')
-  await (await import('./billing/mcp-video')).settleMcpVideoStatus(owner, taskId, result.status)
-  return { ...result, success: result.status !== 'failed', message: result.error || 'Muse Video 2 ' + result.status }
+  return pollReservedVideo(taskId, owner, model, 'muse2-', queue, 'Muse Video 2')
 }

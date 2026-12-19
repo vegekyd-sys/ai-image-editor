@@ -494,6 +494,12 @@ npx makaron-cli video script --image img1.jpg "cinematic story"
 npx makaron-cli analyze --video input.mp4 "describe the key actions and pacing"
 
 # 3a. Submit reference-to-video rendering (images must be public URLs from step 1 or uploaded)
+# Seedance 2.6 via EvoLink. Flash: --video-model seedance-2.6-flash (up to 1080p, 10 images, 5 videos, 5 audios). Default 5s at 720p. Use auto aspect for boundary frames or source edits.
+npx makaron-cli video create --video-model seedance-2.6 --duration 6 --video-resolution 4k --script "A leaf drifts down a stream"
+npx makaron-cli video create --video-model seedance-2.6 --image start.png --image end.png --image-workflow image-to-video --script "Dolly forward"
+npx makaron-cli video create --video-model seedance-2.6 --video scene.mp4 --video-operation edit --script "Change the lighting to sunset"
+npx makaron-cli video create --video-model seedance-2.6 --video scene.mp4 --video-operation extend --duration 5 --script "Pan toward the lake"
+
 # Meta Muse Video 2, 720p with sound, 4–30 whole seconds (default 5).
 # Reference up to 20 images, 5 audio files (first 30s each), 5 MP4s (each >=4s, total <=30s).
 npx makaron-cli video create --video-model muse-video-2 --duration 10 --image hero.png --audio beat.wav --script "Cut to @Image1 on each downbeat of @Audio1"

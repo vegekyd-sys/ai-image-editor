@@ -34,6 +34,7 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
   }
 
   try {
+    if (taskId.startsWith('sd26-')) return await (await import('../evolink-seedance26')).pollSeedance26(taskId, input.userId);
     if (taskId.startsWith('muse2-')) return await (await import('../fal-muse')).pollMuse(taskId, input.userId);
     if (taskId.startsWith('k45-')) return await (await import('../kling45')).pollKling45(taskId, input.userId);
     if (taskId.startsWith('video-retake-')) {

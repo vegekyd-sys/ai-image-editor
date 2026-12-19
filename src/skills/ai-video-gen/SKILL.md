@@ -47,6 +47,10 @@ not invoke OpenMontage Python tools, HyperFrames, or unexposed provider APIs.
 
 Return a submitted or completed video with the selected model, duration, references, and next action made explicit.
 
+## Seedance 2.6
+
+Explicit EvoLink models only. Use `seedance-2.6-flash` for Flash (720p/1080p, 10 images, 5 videos, 5 audios, edit one video, extend one video alone). Use `seedance-2.6` for standard. Both bill video inputs at output + max(input, output) seconds. Standard limits follow. Generate 4–30 whole seconds at 720p (default), 1080p or 4k with optional synchronized sound. Use up to 30 reference images, 10 MP4s and 10 MP3/WAV clips, each clip 2–30s, up to 30s per modality. Use @Image1, @Video1 and @Audio1. For fixed boundaries select image-to-video with one or two images alone and auto aspect. Edit follows the first video (at least 4s). Extend adds new footage forward. Preserve the billing request ID across retries.
+
 ## Muse Video 2
 
 Use `muse-video-2` when selected. Request 4–30 whole seconds at 720p with native sound. For a locked opening, use one image alone with `image_workflow="image-to-video"`. Otherwise use text or up to 20 image and 5 audio references (first 30s each). Bind timeline media with `<<<media_N>>>` and audio with `<<<audio_N>>>`. Describe who speaks, what moves and when sound cues land.

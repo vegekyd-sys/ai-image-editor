@@ -1507,6 +1507,28 @@ try {
     assert.equal(invalid.code, 1);
     assert.match(invalid.stderr, /3 to 30/);
     assert.equal(requests.length, afterValid);
+    const flash26 = ['video', 'create', '--video-model', 'seedance-2.6-flash', '--script', 'Follow the river'];
+    await expectFailure([...flash26, '--resolution', '4k']);
+    const seed26 = ['video', 'create', '--video-model', 'seedance-2.6', '--script', 'Follow the river'];
+    await expectFailure([...seed26, '--resolution', '480p']);
+    await expectFailure([...seed26, '--duration', '31']);
+    await expectFailure([...seed26, '--video-operation', 'edit']);
+    await expectFailure([...seed26, '--image-workflow', 'image-to-video', '--video', 'https://cdn.example/source.mp4']);
+    assert.equal(requests.length, afterValid);
+    await expectSuccess([...seed26, '--video-operation', 'extend', '--video', 'https://cdn.example/source.mp4',
+      '--resolution', '4k', '--duration', '7', '--audio', 'https://cdn.example/beat.wav']);
+    const extension = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params;
+    assert.equal(extension.name, 'makaron_create_video');
+    assert.equal(extension.arguments.videoModel, 'seedance-2.6');
+    assert.equal(extension.arguments.videoResolution, '4k');
+    assert.equal(extension.arguments.operation, 'extend');
+    assert.equal(extension.arguments.duration, 7);
+    assert.ok(extension.arguments.billingRequestId);
+    assert.deepEqual(extension.arguments.audioUrls, ['https://cdn.example/beat.wav']);
+    await expectSuccess([...flash26, '--resolution','1080p','--video','https://cdn.example/clip.mp4','--video-operation','generate']);
+    const flashArgs = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments;
+    assert.equal(flashArgs.videoModel, 'seedance-2.6-flash');
+    assert.equal(flashArgs.operation, 'generate');
     const muse = ['video', 'create', '--video-model', 'muse-video-2', '--script', 'Edit @Video1 to @Audio1'];
     await expectFailure([...muse, '--duration', '31']);
     await expectFailure([...muse, '--video-operation', 'extend']);
