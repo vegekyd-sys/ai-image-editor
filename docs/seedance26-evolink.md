@@ -7,3 +7,15 @@
 - 标准版最多 30 图、10 视频、10 音频。Flash 为 10、5、5。每项视频或音频 2–30 秒，各类合计上限 30 秒，编辑主视频最短 4 秒。按素材实测时长计价。视频参考费率乘以输出秒数与输入、输出较大者之和。无视频只计输出。按公开美元单价和两倍系数向上取整为积分。
 - 专属 Preview 仅本次部署设 SEEDANCE26_PREVIEW_PRICING=1。正式发布前需单独授权执行并回读 15 行迁移。已存在的数据库行优先，停用不回退。
 - 所有新路由绑定用户与请求 UUID，任务以 sd26- 或 sd26-f- 开头。回查验证用户、模型和上游回执，再按终态结算。超时、5xx、回执不明只核对原请求，禁止重投。
+
+## Retake
+
+两版均可通过编辑器内的 Agent、MCP 和 CLI 显式选择，默认仍为 Kling 4。选区为源片中的 0.1–15 秒，源片至少 4 秒。短选区会补足 4 秒上下文，计价按提交片段的实测时长，合成只替换选区。默认保留原声，生成声音只替换选区。可提供最多 6 张创意参考图，原生编辑不支持强制尾帧或中间帧。分辨率指编辑片段质量，成片沿用源画幅。
+
+提交前需应用独立的 20261219032000_seedance26_retake.sql 以扩展任务表约束。任务表存储供应商子任务，积分按 video-retake- 根任务预留并在整片交付后结算。查询失败只重查原任务。例子如下。
+
+```sh
+makaron video retake --project "$PROJECT_ID" --video source.mp4 --start 2 --end 6 \
+  --model seedance-2.6 --reference-image mascot.jpg --audio-mode original \
+  --prompt "Edit @video1. Restore the wizard's pixel texture from @image1 and preserve motion." --wait --json
+```

@@ -2607,7 +2607,7 @@ Not sure which built-in skill to use? Start with:
   } else if (topic === 'video') {
     if (subtopic === 'script') console.log('Usage: makaron video script --image <file> [--image <file>] [--lang en|zh] "direction"');
     else if (subtopic === 'create') printVideoCreateHelp();
-    else if (subtopic === 'retake') console.log('Usage: makaron video retake --video <url|file> --start <seconds> --end <seconds> --prompt "change" [--model seedance-2.5-eco|seedance-2.5|seedance-2.5-flash|fal-h3-max|kling-4|kling-4-flash|happywan|wan-3.0|wan-3.0-prime|grok|google-omni|minimax-h3] [--project <id>] [--wait] [--json] [--request-id <uuid>] [--audio-mode original|generated] [--video-resolution <resolution>] [--max-credits <N>]\nDefault: kling-4 at 720p; source >=3s, original audio only. Select another compatible model explicitly for generated audio.');
+    else if (subtopic === 'retake') console.log('Usage: makaron video retake --video <url|file> --start <seconds> --end <seconds> --prompt "change" [--model seedance-2.6|seedance-2.6-flash|seedance-2.5-eco|seedance-2.5|seedance-2.5-flash|fal-h3-max|kling-4|kling-4-flash|happywan|wan-3.0|wan-3.0-prime|grok|google-omni|minimax-h3] [--project <id>] [--wait] [--json] [--request-id <uuid>] [--audio-mode original|generated] [--reference-image <url|file>] [--video-resolution <resolution>] [--max-credits <N>]\nSeedance 2.6 / Flash: source >=4s, 720p or 1080p, standard also 4k. Repeat --reference-image up to six times (@image1, @image2, ...).\nDefault: kling-4 at 720p; source >=3s, original audio only. Select another compatible model explicitly for generated audio.');
     else if (subtopic === 'status') console.log('Usage: makaron video status <taskId> | --snapshot <snapshotId> [--wait]');
     else printVideoHelp();
   } else if (topic === 'music') {
@@ -3715,33 +3715,46 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       else if (flag === '--start' && args[i + 1]) params.start = Number(args[++i]);
       else if (flag === '--end' && args[i + 1]) params.end = Number(args[++i]);
       else if (flag === '--audio-mode' && args[i + 1]) params.audio_mode = args[++i];
+      else if (flag === '--reference-image' && args[i + 1]) (params.reference_images ??= []).push(args[++i]);
       else if (flag === '--prompt' && args[i + 1]) params.prompt = args[++i];
       else if ((flag === '--model' || flag === '--video-model') && args[i + 1]) params.model = args[++i];
       else if (flag === '--project' && args[i + 1]) params.project_id = args[++i];
       else if (flag === '--request-id' && args[i + 1]) params.request_id = args[++i];
       else if (flag === '--video-resolution' && args[i + 1]) params.video_resolution = args[++i];
       else if (flag === '--max-credits' && args[i + 1]) params.max_credits = Number(args[++i]);
-      else { console.error('Usage: makaron video retake --video <url|file> --start <seconds> --end <seconds> --prompt "change" [--model seedance-2.5-eco|seedance-2.5|seedance-2.5-flash|fal-h3-max|kling-4|kling-4-flash|happywan|wan-3.0|wan-3.0-prime|grok|google-omni|minimax-h3] [--project <id>] [--wait] [--json] [--request-id <uuid>] [--audio-mode original|generated] [--video-resolution <resolution>] [--max-credits <N>]\nDefault: kling-4 at 720p; source >=3s, original audio only. Select another compatible model explicitly for generated audio.'); process.exit(1); }
+      else { console.error('Usage: makaron video retake --video <url|file> --start <seconds> --end <seconds> --prompt "change" [--model seedance-2.6|seedance-2.6-flash|seedance-2.5-eco|seedance-2.5|seedance-2.5-flash|fal-h3-max|kling-4|kling-4-flash|happywan|wan-3.0|wan-3.0-prime|grok|google-omni|minimax-h3] [--project <id>] [--wait] [--json] [--request-id <uuid>] [--audio-mode original|generated] [--reference-image <url|file>] [--video-resolution <resolution>] [--max-credits <N>]\nSeedance 2.6 / Flash: source >=4s, 720p or 1080p, standard also 4k. Repeat --reference-image up to six times (@image1, @image2, ...).\nDefault: kling-4 at 720p; source >=3s, original audio only. Select another compatible model explicitly for generated audio.'); process.exit(1); }
     }
     if (!params.video_url || !params.prompt || !Number.isFinite(params.start) || !Number.isFinite(params.end)
       || params.start < 0 || params.end - params.start < .1 || params.end - params.start > 15
       || (params.audio_mode && !['original','generated'].includes(params.audio_mode))
-      || !['seedance-2.5-eco', 'seedance-2.5', 'seedance-2.5-flash', 'fal-h3-max', 'kling-4', 'kling-4-flash', 'happywan', 'wan-3.0', 'wan-3.0-prime', 'grok', 'google-omni', 'minimax-h3'].includes(params.model)) {
+      || !['seedance-2.6', 'seedance-2.6-flash', 'seedance-2.5-eco', 'seedance-2.5', 'seedance-2.5-flash', 'fal-h3-max', 'kling-4', 'kling-4-flash', 'happywan', 'wan-3.0', 'wan-3.0-prime', 'grok', 'google-omni', 'minimax-h3'].includes(params.model)) {
       console.error('Retake needs one video, a prompt, a valid 0.1–15 second interval, and a supported model.'); process.exit(1);
     }
-    if (params.max_credits != null && (params.model !== 'happywan' || !Number.isSafeInteger(params.max_credits) || params.max_credits <= 0)) {
-      console.error('Retake --max-credits requires HappyWan and a positive integer.'); process.exit(1);
+    const retake26 = ['seedance-2.6', 'seedance-2.6-flash'].includes(params.model);
+    if (params.reference_images && (!retake26 || params.reference_images.length > 6)) {
+      console.error('Use up to six Retake reference images with Seedance 2.6 or Flash.'); process.exit(1);
+    }
+    if (params.max_credits != null && ((!retake26 && params.model !== 'happywan') || !Number.isSafeInteger(params.max_credits) || params.max_credits <= 0)) {
+      console.error('Retake --max-credits requires HappyWan or Seedance 2.6 and a positive integer.'); process.exit(1);
     }
     if (params.model === 'happywan' && params.video_resolution === '768p') {
       console.error('HappyWan Retake supports 480p, 720p and 1080p.'); process.exit(1);
     }
-    if (params.video_resolution && (!['480p','720p','768p','1080p'].includes(params.video_resolution) || (params.model === 'seedance-2.5-flash' && !['480p','720p'].includes(params.video_resolution)))) { console.error('Choose a supported Retake resolution; Flash supports 480p/720p only.'); process.exit(1); }
+    if (retake26 && params.video_resolution && !['720p','1080p'].includes(params.video_resolution) && !(params.video_resolution === '4k' && params.model === 'seedance-2.6')) {
+      console.error('Seedance 2.6 Retake supports 720p and 1080p, plus 4k on standard only.'); process.exit(1);
+    }
+    if (!retake26 && params.video_resolution && (!['480p','720p','768p','1080p'].includes(params.video_resolution) || (params.model === 'seedance-2.5-flash' && !['480p','720p'].includes(params.video_resolution)))) { console.error('Choose a supported Retake resolution; Flash supports 480p/720p only.'); process.exit(1); }
     if (!isHttpUrl(params.video_url)) {
       if (!params.project_id) { console.error('Local video upload requires --project <id>.'); process.exit(1); }
       const valid = validateVideoFileForAnalysis(params.video_url);
       if (!valid.ok) { console.error(valid.error); process.exit(1); }
       params.video_url = await uploadFileViaSignedUrl(baseUrl, headers, params.project_id, params.video_url, valid.mime);
       if (!params.video_url) process.exit(1);
+    }
+    for (const [i, image] of (params.reference_images ?? []).entries()) {
+      if (isHttpUrl(image)) continue;
+      if (!params.project_id) { console.error('Local image upload requires --project <id>.'); process.exit(1); }
+      [params.reference_images[i]] = await uploadImageFilesViaSignedUrl(baseUrl, headers, params.project_id, [image]);
     }
     const receipt = await callMcpTool(baseUrl, headers, 'makaron_retake_video', params);
     const raw = receipt?.content?.find(c => c.type === 'text')?.text;

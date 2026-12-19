@@ -543,6 +543,8 @@ npx makaron-cli video retake --video input.mp4 --start 2 --end 5 --prompt "Make 
 
 HappyWan Retake: use `--model happywan` for Alibaba Model Studio native video editing. Choose 480p, 720p (default), or 1080p. Select 0.1–15s in a source of at least 2s. Makaron sends at least 2s of context and bills both the submitted context and the generated edit. Use `--max-credits <N>` to cap the charge. Original audio is preserved by default. No exact endpoint or middle-frame locks.
 
+**Seedance 2.6 Retake.** Select `--model seedance-2.6` or `--model seedance-2.6-flash` for native EvoLink editing. Select 0.1–15s of a source at least 4s long. Both support 720p (default) and 1080p. Standard also supports 4k. Use up to six `--reference-image` arguments with `@image1`, `@image2` in the prompt. The source is `@video1`. Local files require `--project`. Retake keeps the source canvas and soundtrack unless you request generated audio inside the selection. There are no native frame locks. The quote covers both input and output for at least four seconds of context. Use `--max-credits` to cap it.
+
 Seedance 2.5 Flash Retake: explicitly select `--model seedance-2.5-flash`; source >=4s, selection 0.1–15s, with at least 4s editing context. `--video-resolution 480p|720p` (default 720p); original audio is retained unless `--audio-mode generated` is explicit. No native exact final/middle-frame locks. The edited range is assembled back into the original duration; outside footage stays in place. Keep the request ID and poll the same root task.
 
 Video segment editing also works directly from natural-language chat, without a GUI selection:

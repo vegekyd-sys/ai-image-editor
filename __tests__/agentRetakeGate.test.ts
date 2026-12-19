@@ -171,3 +171,18 @@ it('rejects a named image without a supplied reference before billing',async()=>
   expect(result.success).toBe(false);
   expect(submit).not.toHaveBeenCalled();
 });
+
+it.each(['seedance-2.6', 'seedance-2.6-flash'])('binds inspected %s source, image, quality and charge ceiling', async model => {
+  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','test-server-secret')
+  const inspection_id = signRetakeInspection({ userId:'owner',projectId:'project',runId:'run',inputEpoch:0,
+    sourceUrl,start:18,end:21,model }, 'test-server-secret', { outputSelection:{ start:.5,end:3.5 },generationDuration:4 })
+  const run = createInspectedRetakeVideoTool(scope).execute as any
+  const args = { ...input, model, inspection_id, source_observation:observation, edit_mode:'modify',
+    camera_change:false, prompt:'Edit <<<media_1>>> using <<<media_2>>>.', reference_media_indices:[2],
+    video_resolution:'1080p',max_credits:800, shot_plan:[{start:.5,end:3.5,instruction:'Match texture.'}] }
+  expect(await run({...args,end_frame_media_index:2})).toMatchObject({ errorCode:'retake_controls_unsupported' })
+  await run(args)
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({videoModel:model,videoResolution:'1080p',maxCredits:800,
+    script:'Edit @video1 using <<<image_1>>>.',images:[ctx.snapshotImages[1]]}),expect.anything())
+})

@@ -22,7 +22,7 @@ import { quoteVideo } from '../lib/billing/media-pricing';
 import { native4kQuoteResult, native4kNeedsDisclosure } from '../lib/billing/seedance25-native4k';
 import { isSeedance25Native4k, getDefaultVideoModelId, isKling4FamilyModel, resolveProductVideoModelId, resolveRequestedVideoGeneration } from '../lib/video-model-capabilities';
 import { getVideoStatus } from '../lib/skills/get-video-status';
-import { RETAKE_MODELS, DEFAULT_RETAKE_MODEL } from '../lib/video-retake-contract';
+import { isSeedance26Retake, RETAKE_MODELS, DEFAULT_RETAKE_MODEL } from '../lib/video-retake-contract';
 import { analyzeVideo } from '../lib/skills/analyze-video';
 import { createAudio, type CreateAudioResult } from '../lib/skills/create-audio';
 import { resolveAudioRoute } from '../lib/audio-model-capabilities';
@@ -417,23 +417,26 @@ Tips:
 
   server.tool(
     'makaron_retake_video',
-    'Replace a numeric interval in one video and automatically return the complete video. Grok edits selections <=8.5s with source video only, Google Omni edits selections <=15s, and MiniMax H3 rebuilds via video references. These models have no native endpoint locks in Retake. Wan 3.0 Standard/Prime can rebuild the interval via reference-guided generation, without native endpoint locks. HappyWan Standard uses native Alibaba Model Studio edit at 480p/720p/1080p, with at least 2s of source and context and no exact frame locks. Seedance 2.5 Flash: source >=4s, 480p/720p, original or generated selected audio; no exact final/middle-frame locks. Default Kling 4.0 at 720p, source >=3s, original audio only (kling-4-flash: same rules, 720p, lower cost, explicit opt-in); choose another supported model explicitly for generated audio. Original audio and total duration are preserved. Poll makaron_get_video_status with the root taskId; do not submit again to retry delivery. Seconds use the original source timebase.',
+    'Replace a numeric interval in one video and automatically return the complete video. Grok edits selections <=8.5s with source video only, Google Omni edits selections <=15s, and MiniMax H3 rebuilds via video references. These models have no native endpoint locks in Retake. Wan 3.0 Standard/Prime can rebuild the interval via reference-guided generation, without native endpoint locks. HappyWan Standard uses native Alibaba Model Studio edit at 480p/720p/1080p, with at least 2s of source and context and no exact frame locks. Explicit seedance-2.6 and seedance-2.6-flash use native EvoLink video editing with a source and context of at least 4s, 720p by default, 1080p or standard-only 4k. Preserve original sound by default or generate sound inside the selection. Use up to six creative reference images. No exact final or middle frame lock. Seedance 2.5 Flash: source >=4s, 480p/720p, original or generated selected audio; no exact final/middle-frame locks. Default Kling 4.0 at 720p, source >=3s, original audio only (kling-4-flash: same rules, 720p, lower cost, explicit opt-in); choose another supported model explicitly for generated audio. Original audio and total duration are preserved. Poll makaron_get_video_status with the root taskId; do not submit again to retry delivery. Seconds use the original source timebase.',
     {
       video_url: z.string().url(),
       start: z.number().nonnegative(),
       end: z.number().positive(),
       prompt: z.string().min(1),
       model: z.enum(RETAKE_MODELS).default(DEFAULT_RETAKE_MODEL),
-      video_resolution: z.enum(['480p','720p','768p','1080p']).optional().describe('Retake output quality; HappyWan supports 480p/720p/1080p, Flash supports 480p/720p, both default to 720p.'),
-      max_credits: z.number().int().positive().optional().describe('Optional approved HappyWan charge ceiling covering both the source context and output.'),
+      video_resolution: z.enum(['480p','720p','768p','1080p','4k']).optional().describe('Retake output quality. Seedance 2.6 supports 720p/1080p plus 4k on standard only. HappyWan supports 480p/720p/1080p, Seedance 2.5 Flash supports 480p/720p.'),
+      reference_images: z.array(z.string().url()).max(6).optional().describe('Creative image URLs for Seedance 2.6 Retake, referenced in the prompt as @image1, @image2, etc. The original video is @video1.'),
+      max_credits: z.number().int().positive().optional().describe('Optional approved HappyWan or Seedance 2.6 charge ceiling covering both the source context and output.'),
       audio_mode: z.enum(['original','generated']).default('original').describe('original keeps the complete source soundtrack; generated replaces only selected sound with synchronized generated audio.'),
       project_id: z.string().uuid().optional(),
       request_id: z.string().uuid().optional(),
     },
-    async ({ video_url, start, end, prompt, model, video_resolution, max_credits, audio_mode, project_id, request_id }) => {
+    async ({ video_url, start, end, prompt, model, video_resolution, reference_images, max_credits, audio_mode, project_id, request_id }) => {
       try {
         if (!options?.userId || !options.submitVideo) throw new Error('Retake requires authenticated hosted video submission.');
-        const result = await options.submitVideo({ images: [], script: prompt, videoUrl: video_url,
+        if (video_resolution === '4k' && model !== 'seedance-2.6') throw new Error('4k Retake requires standard Seedance 2.6.');
+        if (reference_images?.length && !isSeedance26Retake(model)) throw new Error('Retake reference_images requires Seedance 2.6 or Flash.');
+        const result = await options.submitVideo({ images: reference_images ?? [], script: prompt, videoUrl: video_url,
           retake: { start, end, ...(audio_mode === 'generated' ? {audioMode:audio_mode} : {}) }, videoModel: model, videoResolution: video_resolution, maxCredits: max_credits, projectId: project_id, billingRequestId: request_id,
         }, 'makaron_retake_video');
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: !result.success };
