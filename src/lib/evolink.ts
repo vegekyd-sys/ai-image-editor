@@ -106,7 +106,9 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
     }
   }
 
-  if (isSeedance && images.length > 0) {
+  // The 2.6 adapter validates all media before reserving credits.
+  const isSeed26 = model.startsWith('seedance-2.6-')
+  if (isSeedance && !isSeed26 && images.length > 0) {
     const { validateSeedanceImageReferences } = await import('./provider-image-reference')
     const failure = await validateSeedanceImageReferences(images)
     if (failure) throw new EvolinkInputError(failure)
@@ -134,6 +136,8 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
 
   }
 
+  if (isSeed26) payload.output_format = outputFormat ?? 'mp4'
+
   console.log(`[evolink] Creating task: model=${model}, ${images.length} images${videoUrls?.length ? ` + ${videoUrls.length} videos` : ''}${audioUrls?.length ? ` + ${audioUrls.length} audios` : ''}, duration=${duration ?? 'default'}, ratio=${aspectRatio ?? 'default'}`)
 
   const response = await fetch(`${BASE_URL}/v1/videos/generations`, {
@@ -143,14 +147,14 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(payload),
-    ...(isMagi2 ? { redirect: 'error' as const, signal: AbortSignal.timeout(25_000) } : {}),
+    ...(isMagi2 || isSeed26 ? { redirect: 'error' as const, signal: AbortSignal.timeout(25_000) } : {}),
   })
 
   if (!response.ok) {
     if ([400, 401, 402, 403, 404, 413, 415, 422, 429].includes(response.status)) {
       throw new EvolinkSubmissionError(response.status)
     }
-    if (isMagi2) throw new Error(`EvoLink MAGI-2 submission HTTP ${response.status}; outcome unknown. Keep the original request for reconciliation.`)
+    if (isMagi2 || isSeed26) throw new Error(`EvoLink ${model} submission HTTP ${response.status}; outcome unknown. Keep the original request for reconciliation.`)
     const errorText = await response.text()
     console.error(`[evolink] ${response.status}: ${errorText.slice(0, 300)}`)
     throw new Error(`Evolink API error ${response.status}: ${errorText}`)
@@ -159,8 +163,8 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
   const data = await response.json()
   const taskId = data.id
 
-  if (isMagi2 && (typeof taskId !== 'string' || !/^task-unified-[\w-]+$/.test(taskId))) {
-    throw new Error('EvoLink MAGI-2 task receipt missing; outcome unknown. Keep the original request for reconciliation.')
+  if ((isMagi2 || isSeed26) && (typeof taskId !== 'string' || !/^task-unified-[\w-]+$/.test(taskId))) {
+    throw new Error('EvoLink task receipt missing; outcome unknown. Keep the original request for reconciliation.')
   }
   if (!taskId) {
     throw new Error(`Evolink API did not return task id: ${JSON.stringify(data)}`)
@@ -171,7 +175,7 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
 }
 
 /** Query an Evolink task for status + result. */
-export async function getEvolinkTask(taskId: string, expectedModelPrefix?: string): Promise<EvolinkTaskResult> {
+export async function getEvolinkTask(taskId: string, expectedModelPrefix?: string, exactFamily?: RegExp): Promise<EvolinkTaskResult> {
   const apiKey = getEvolinkVideoApiKey()
 
   const response = await fetch(`${BASE_URL}/v1/tasks/${encodeURIComponent(taskId)}`, {
@@ -190,6 +194,7 @@ export async function getEvolinkTask(taskId: string, expectedModelPrefix?: strin
 
   const data = await response.json()
 
+  if (exactFamily && (data.id !== taskId || !exactFamily.test(data.model))) throw new Error('Unexpected EvoLink model. Retry original status.')
   if (expectedModelPrefix && (data.id !== taskId || typeof data.model !== 'string' || !data.model.startsWith(expectedModelPrefix))) {
     throw new Error('Unexpected EvoLink task receipt. Check the original task again.')
   }

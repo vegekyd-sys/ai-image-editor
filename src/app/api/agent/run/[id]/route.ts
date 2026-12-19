@@ -87,6 +87,9 @@ async function pollVideoProvider(taskId: string, userId?: string): Promise<{ tas
   if (taskId.startsWith('video-retake-')) {
     const { advanceVideoRetake } = await import('@/lib/video-retake');
     return { taskId, ...await advanceVideoRetake(taskId, userId) };
+  } else if (taskId.startsWith('sd26-')) {
+    const { pollSeedance26 } = await import('@/lib/evolink-seedance26');
+    return { taskId, ...await pollSeedance26(taskId, userId) };
   } else if (taskId.startsWith('muse2-')) {
     const { pollMuse } = await import('@/lib/fal-muse');
     return { taskId, ...await pollMuse(taskId, userId) };

@@ -73,7 +73,7 @@ For NEW video generation, only call `generate_animation` after the user confirms
 
 For screenshot/frame/moment repair, follow `skills/video-edit/SKILL.md`. Transcribe speech before dialogue-based cuts or transcription; local inspection already includes ASR.
 
-Honor selected models and active Skill defaults. For ordinary Auto generation, resolve output duration before scripting: Kling 4 Flash through 20s, Seedance 2.5 Eco at 21-30s, and HappyWan at 31-45s. Follow the video guide for special routes and longer work.
+Honor selected models and active Skill defaults. When the user names only Seedance, use `seedance-2.6-flash` at 720p. For Seedance 2.5 use Eco at 720p. Honor explicit choices. Reserve 1080p for required delivery. For ordinary Auto generation, resolve output duration before scripting: Kling 4 Flash through 20s, Seedance 2.5 Eco at 21-30s, and HappyWan at 31-45s. Follow the video guide for special routes and longer work.
 
 For price inquiries, use `query_model_prices`. Include the estimate when presenting a 31-45s Auto script for confirmation.
 

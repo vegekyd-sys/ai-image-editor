@@ -55,3 +55,49 @@ it('validates HappyWan controls before submitting and enables audio only when re
   await createVideoRetake({ ...input, retake: { ...base.retake, audioMode: 'generated' } })
   expect(state.create).toHaveBeenCalledWith(expect.objectContaining({ videoOperation: 'edit', generateAudio: true }))
 })
+
+vi.mock('@/lib/evolink', () => ({ getEvolinkTask: vi.fn() }))
+import { getEvolinkTask } from '@/lib/evolink'
+import { settleMcpVideoStatus } from '@/lib/billing/mcp-video'
+import { planRetake } from '@/lib/video-retake-contract'
+
+it.each(['seedance-2.6', 'seedance-2.6-flash'])('keeps the %s native edit scoped to the owned Retake receipt', async videoModel => {
+  const prefix = videoModel.endsWith('flash') ? 'sd26-f-' : 'sd26-'
+  const input = { ...base, videoModel, images: ['https://cdn.makaron.app/mascot.jpg'],
+    onBeforeProviderSubmit: vi.fn(), script: 'Edit @video1 with <<<image_1>>>.' }
+  const taskId = 'task-unified-123-abc'
+  const endpoint = videoModel + '-video-edit'
+  state.create.mockResolvedValue({ success: true, taskId: prefix + taskId, providerModel: endpoint })
+  state.assemble.mockResolvedValue({ bytes: Buffer.from('assembled') })
+  const root = await createVideoRetake(input)
+  expect(root).toMatchObject({ success: true, taskId: 'video-retake-' + base.billingRequestId, providerModel: endpoint })
+  expect(state.create).toHaveBeenCalledWith(expect.objectContaining({
+    retake: undefined, videoModel, images: input.images, referenceVideoDuration: 4,
+    videoOperation: 'edit', videoReferType: 'base', videoResolution: '720p',
+    aspectRatio: undefined, duration: undefined, generateAudio: false,
+  }))
+  expect(state.row.plan).toMatchObject({ contextStart: 1, contextEnd: 5, patchOffset: 1, generationDuration: 4 })
+  expect(await createVideoRetake({ ...input, onBeforeProviderSubmit: undefined })).toMatchObject({ taskId: root.taskId })
+  vi.mocked(getEvolinkTask).mockRejectedValueOnce(new Error('query failed'))
+    .mockResolvedValueOnce({ taskId, status: 'completed', videoUrl: 'https://files.evolink.ai/edit.mp4' })
+  expect(await advanceVideoRetake(root.taskId!, 'owner')).toMatchObject({ queryFailed: true, status: 'processing' })
+  expect(settleMcpVideoStatus).not.toHaveBeenCalled()
+  expect(await advanceVideoRetake(root.taskId!, 'owner')).toMatchObject({ status: 'completed' })
+  expect(getEvolinkTask).toHaveBeenCalledWith(taskId, endpoint, expect.any(RegExp))
+  expect(settleMcpVideoStatus).toHaveBeenCalledWith('owner', root.taskId, 'completed')
+  expect(state.create).toHaveBeenCalledTimes(1)
+  expect(state.status).not.toHaveBeenCalled()
+})
+
+it.each(['seedance-2.6', 'seedance-2.6-flash'])('validates %s duration, frame controls and audio before charging', async videoModel => {
+  expect(() => planRetake({ start: 0, end: 1 }, 3.99, videoModel)).toThrow(/four seconds/)
+  const input = { ...base, videoModel, onBeforeProviderSubmit: vi.fn() }
+  for (const videoResolution of ['480p', '768p', ...(videoModel.endsWith('flash') ? ['4k' as const] : [])] as const) {
+    expect(await createVideoRetake({ ...input, videoResolution })).toMatchObject({ success: false })
+  }
+  expect(await createVideoRetake({ ...input, retake: { ...base.retake, endFrame: { imageUrl: 'https://cdn.makaron.app/last.jpg' } } })).toMatchObject({ success: false })
+  expect(state.create).not.toHaveBeenCalled()
+  state.create.mockResolvedValue({ success: true, taskId: 'test-id' })
+  await createVideoRetake({ ...input, videoResolution: '1080p', retake: { ...base.retake, audioMode: 'generated' } })
+  expect(state.create).toHaveBeenCalledWith(expect.objectContaining({ generateAudio: true, videoResolution: '1080p' }))
+})

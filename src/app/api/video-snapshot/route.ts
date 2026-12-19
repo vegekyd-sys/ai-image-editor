@@ -84,8 +84,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Use a first frame with an optional last frame, or promote a draft alone at 1080p.' }, { status: 400 })
     }
     const isHappyWan = selectedVideoModel === 'happywan'
-    const isMuse = selectedVideoModel === 'muse-video-2'
-    const usesReservation = isHappyWan || isMuse || kling45
+    const isSeed26 = (selectedVideoModel === 'seedance-2.6' || selectedVideoModel === 'seedance-2.6-flash')
+    const isMuseOrSeed26 = isSeed26 || selectedVideoModel === 'muse-video-2'
+    const usesReservation = isHappyWan || isMuseOrSeed26 || kling45
     if (kling45 && (videoOperation && videoOperation !== 'generate' || imageWorkflow === 'reference-to-video')) {
       return NextResponse.json({ error: 'Kling 4.5 accepts only generation with text or boundary frames.' }, { status: 400 })
     }
@@ -177,7 +178,7 @@ export async function POST(req: NextRequest) {
       }
     }
     const acceptedReferenceDuration = videoCapability.maxReferenceVideoDuration + (videoCapability.referenceVideoDurationTolerance ?? 0)
-    if (!(isMuse && videoOperation === 'extend') && referenceVideoDuration != null && referenceVideoDuration > acceptedReferenceDuration) {
+    if (!(selectedVideoModel === 'muse-video-2' && videoOperation === 'extend') && referenceVideoDuration != null && referenceVideoDuration > acceptedReferenceDuration) {
       return NextResponse.json({ error: `Reference video duration too long (${referenceVideoDuration.toFixed(1).replace(/\.0$/, '')}s). Maximum ${videoCapability.maxReferenceVideoDuration}s with small metadata tolerance.` }, { status: 400 })
     }
     const effectiveDuration = resolveVideoOutputDuration({
@@ -186,14 +187,14 @@ export async function POST(req: NextRequest) {
       model: selectedVideoModel,
       operation: videoOperation,
     })
-    const extraVideoUrls: string[] = (isHappyWan || isMuse) && Array.isArray(videoUrls) ? videoUrls : []
+    const extraVideoUrls: string[] = (isHappyWan || isMuseOrSeed26) && Array.isArray(videoUrls) ? videoUrls : []
     if (extraVideoUrls.length + autoVideoUrls.length + Number(Boolean(inputVideoUrl)) > (videoCapability.maxVideoReferences ?? 10)) {
       return NextResponse.json({ error: 'Too many video references.' }, { status: 400 })
     }
     const originalVideoUrls = [...(inputVideoUrl ? [inputVideoUrl] : []), ...autoVideoUrls, ...extraVideoUrls]
     let providerInputVideoUrl = inputVideoUrl
     let providerAutoVideoUrls = [...autoVideoUrls, ...extraVideoUrls]
-    if (originalVideoUrls.length > 0 && !isHappyWan && !isMuse) {
+    if (originalVideoUrls.length > 0 && !isHappyWan && !isMuseOrSeed26) {
       const { prepareProviderVideoReferences } = await import('@/lib/provider-video-reference')
       const prepared = await prepareProviderVideoReferences({
         supabase,
@@ -211,7 +212,8 @@ export async function POST(req: NextRequest) {
 
     const videoSec = effectiveDuration === -1 ? referenceVideoDuration ?? 10 : effectiveDuration || 10
     const { filteredImages } = filterAndRemapImages(prompt, inputImageUrls, videoCapability.maxImageReferences ?? 7)
-    let billingQuote = await quoteVideo({
+    // Seedance 2.6 quotes once the reservation adapter measures all sources.
+    let billingQuote = isSeed26 ? undefined : await quoteVideo({
       draftTaskId: draftTaskId,
       model: selectedVideoModel,
       resolution: videoRoute.resolution,
@@ -221,7 +223,7 @@ export async function POST(req: NextRequest) {
       operation: videoOperation,
       contentFilter,
     })
-    let creditsRequired = billingQuote.credits
+    let creditsRequired = billingQuote?.credits ?? 0
     const toolName = selectedVideoModel === 'grok' ? 'create_video_grok' : 'create_video'
     let reservedCredits = 0
     const reserveApiCredits = async () => {
@@ -256,10 +258,10 @@ export async function POST(req: NextRequest) {
         projectId,
         ...(requestId ? { billingRequestId: requestId, maxCredits, billingSource: apiKeyId ? 'mcp' : 'app' } : {}),
         billingToolName: toolName,
-        reservedUpscaleCredits: reservedCredits > 0 ? billingQuote.upscaleCredits ?? 0 : 0,
+        reservedUpscaleCredits: reservedCredits > 0 ? billingQuote?.upscaleCredits ?? 0 : 0,
         videoUrl: providerInputVideoUrl,
         videoReferType,
-        ...(isMuse ? { timelineVideoIndices: [...videoRefIndices] } : {}),
+        ...(isMuseOrSeed26 ? { timelineVideoIndices: [...videoRefIndices] } : {}),
         videoUrls: providerAutoVideoUrls.length ? providerAutoVideoUrls : undefined,
         referenceVideoDuration,
         referenceVideoMetas: isMagi2 && providerInputVideoUrl ? [{}, ...referenceVideoMetas] : referenceVideoMetas.length ? referenceVideoMetas : undefined,
@@ -323,9 +325,9 @@ export async function POST(req: NextRequest) {
         .filter(ref => !videoRefIndices.has(ref))
         .map(ref => originalImageUrlsByIndex[ref - 1])
         .filter((u): u is string => !!u && u.startsWith('http') && !u.endsWith('.mp4'))
-      const sourceImages = (kling45 || isMuse) && !scriptRefs.length ? inputImageUrls.filter(url => url.startsWith('https://')) : referencedImageUrls
+      const sourceImages = (kling45 || isMuseOrSeed26) && !scriptRefs.length ? inputImageUrls.filter(url => url.startsWith('https://')) : referencedImageUrls
       const sourceUrls = [...sourceImages, ...originalVideoUrls].filter(Boolean)
-      const providerCostUsd = skillResult.provider === 'grok-subscription' ? undefined : billingQuote.supplierCostUsd
+      const providerCostUsd = skillResult.provider === 'grok-subscription' ? undefined : billingQuote?.supplierCostUsd
 
       const videoMeta: VideoMeta = {
         taskId,
@@ -350,6 +352,7 @@ export async function POST(req: NextRequest) {
         providerMode: actualVideoRoute.providerMode,
         provider: skillResult.provider,
         operation: videoOperation || 'generate',
+        ...(isSeed26 ? { generateAudio: generateAudio ?? true, imageWorkflow } : {}),
         contentFilter: actualVideoModel === 'seedance-2.5' ? contentFilter !== false : undefined,
         createdAt: new Date().toISOString(),
         creditsCharged: reservedCredits,

@@ -1,3 +1,4 @@
+import { SEEDANCE_SELECTION } from './seedance-selection';
 import { kling45TaskPattern } from '@/lib/kling45-contract'
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -12,7 +13,7 @@ import { listAudioModelCapabilities, normalizeAudioModelId, validateAudioRequest
 const quantity = z.number().finite().nonnegative();
 export const modelPriceRequestSchema = z.object({
   kind: z.enum(['image', 'video', 'audio']),
-  model: z.string().min(1).describe('Exact model from capabilities. For an unselected video generation use auto with the target duration. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route.'),
+  model: z.string().min(1).describe(SEEDANCE_SELECTION + ' Exact model from capabilities. For an unselected video generation use auto with the target duration. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route.'),
   draft_task_id: z.string().regex(kling45TaskPattern).optional().describe('For a Kling 4.5 conversion always include the original Makaron draft task ID to quote its channel. Use 1080p and original duration.'),
   resolution: z.string().optional().describe('Output resolution. Always pass the requested size here, e.g. "2K" for images or "720p" for videos. Omit only to quote the model default.'),
   operation: z.enum(['generate', 'edit', 'extend']).optional(),
@@ -126,6 +127,11 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       if (inputCountError) return unresolved(r, 'unsupported', inputCountError);
       const billsSource = pricing?.billsSourceDuration === 'always' || (r.operation === 'edit' && pricing?.billsSourceDuration === 'edit');
       if (billsSource && r.duration_seconds !== r.reference_video_seconds) return unresolved(r, 'unsupported', 'This operation bills measured source duration. Quote with output seconds equal to source seconds; a shorter requested edit is not a cheaper charge.');
+      if ((model === 'seedance-2.6' || model === 'seedance-2.6-flash') && r.operation === 'edit' &&
+          (r.duration_seconds! < 4 || r.duration_seconds! > r.reference_video_seconds! ||
+          (r.video_reference_count === 1 && r.duration_seconds !== r.reference_video_seconds))) {
+        return unresolved(r, 'unsupported', 'Seedance 2.6 edits follow the first video. Include all video input seconds.')
+      }
       if (model === 'happywan' && r.operation === 'edit'
         && (r.duration_seconds! < 2 || r.duration_seconds! > 45 || r.duration_seconds! > r.reference_video_seconds!
           || (r.video_reference_count === 1 && r.duration_seconds !== r.reference_video_seconds))) {

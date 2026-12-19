@@ -17,12 +17,13 @@ interface LegacyChangelogEntry {
 
 type LocalizedChangelogEntry = {
   date: string;
-  localeKey: 'museVideo2' | 'kling45' | 'nanoBanana3' | 'happyWan' | 'flux31Image' | 'seedAudio15' | 'seedream3k' | 'magi2' | 'zImageTurbo' | 'sunoBgm' | 'reliableCompositionEdits' | 'modelPriceQuotes' | 'openaiApiModels' | 'klingImage4' | 'seedance25Native4k' | 'editableLayerOpening' | 'autoLayerize' | 'fasterMediaReplies' | 'seedance25Flash' | 'spatialExplainers' | 'seedream55' | 'characterImageRecovery' | 'klingFlashDefault' | 'googleOmni12' | 'kling4Flash' | 'fasterImage26Svg' | 'gifStickers' | 'fasterMediaDelivery' | 'gptImage26' | 'cliLargeUploads' | 'retakeChoices' | 'kling4' | 'videoFramingParity' | 'fasterFrameChecks' | 'reliable4kExport' | 'deepseekFlashDefault' | 'nativeAudiovisual' | 'marketplaceSkillUpdates' | 'midjourney82' | 'gpt61Sol' | 'localVideoEditing' | 'imageCapabilities' | 'nanoBanana21' | 'webSearch' | 'seedance25Eco' | 'byteDanceFastUpscale' | 'multiAngleVideo' | 'creativeHome' | 'gpt6AgentModels' | 'qwenSpicy' | 'cliRunCredits' | 'sceneImportReliability' | 'gptImage25' | 'creativeSpeedUpgrade' | 'wan27Image' | 'fasterVideoAnalysis' | 'videoReplication' | 'minimaxH3Max' | 'fastDurableAgent' | 'wan30' | 'googleOmni11' | 'externalImages' | 'videoTranslation' | 'talkingHeadEditing' | 'smarterEditableDiscovery' | 'tiktokVideoSkill' | 'sourcePlayback' | 'externalSourceRanges' | 'openaiApiReliability' | 'seedance25' | 'minimaxH3' | 'multilingualAsr' | 'editableRemotion' | 'editableLayers';
+  localeKey: 'seedance26' | 'museVideo2' | 'kling45' | 'nanoBanana3' | 'happyWan' | 'flux31Image' | 'seedAudio15' | 'seedream3k' | 'magi2' | 'zImageTurbo' | 'sunoBgm' | 'reliableCompositionEdits' | 'modelPriceQuotes' | 'openaiApiModels' | 'klingImage4' | 'seedance25Native4k' | 'editableLayerOpening' | 'autoLayerize' | 'fasterMediaReplies' | 'seedance25Flash' | 'spatialExplainers' | 'seedream55' | 'characterImageRecovery' | 'klingFlashDefault' | 'googleOmni12' | 'kling4Flash' | 'fasterImage26Svg' | 'gifStickers' | 'fasterMediaDelivery' | 'gptImage26' | 'cliLargeUploads' | 'retakeChoices' | 'kling4' | 'videoFramingParity' | 'fasterFrameChecks' | 'reliable4kExport' | 'deepseekFlashDefault' | 'nativeAudiovisual' | 'marketplaceSkillUpdates' | 'midjourney82' | 'gpt61Sol' | 'localVideoEditing' | 'imageCapabilities' | 'nanoBanana21' | 'webSearch' | 'seedance25Eco' | 'byteDanceFastUpscale' | 'multiAngleVideo' | 'creativeHome' | 'gpt6AgentModels' | 'qwenSpicy' | 'cliRunCredits' | 'sceneImportReliability' | 'gptImage25' | 'creativeSpeedUpgrade' | 'wan27Image' | 'fasterVideoAnalysis' | 'videoReplication' | 'minimaxH3Max' | 'fastDurableAgent' | 'wan30' | 'googleOmni11' | 'externalImages' | 'videoTranslation' | 'talkingHeadEditing' | 'smarterEditableDiscovery' | 'tiktokVideoSkill' | 'sourcePlayback' | 'externalSourceRanges' | 'openaiApiReliability' | 'seedance25' | 'minimaxH3' | 'multilingualAsr' | 'editableRemotion' | 'editableLayers';
 };
 
 type ChangelogEntry = LegacyChangelogEntry | LocalizedChangelogEntry;
 
 const CHANGELOG: ChangelogEntry[] = [
+  { date: '2026-12-19', localeKey: 'seedance26' },
   { date: '2026-12-18', localeKey: 'museVideo2' },
   { date: '2026-12-15', localeKey: 'kling45' },
   { date: '2026-12-11', localeKey: 'nanoBanana3' },
@@ -1058,6 +1059,10 @@ const LOCALIZED_CHANGELOG_KEYS = {
   cliLargeUploads: {
     title: 'changelog.cliLargeUploads.title',
     items: ['changelog.cliLargeUploads.item1'],
+  },
+  seedance26: {
+    title: 'changelog.seedance26.title',
+    items: ['changelog.seedance26.item1', 'changelog.seedance26.item2', 'changelog.seedance26.item3'],
   },
   museVideo2: {
     title: 'changelog.museVideo2.title',

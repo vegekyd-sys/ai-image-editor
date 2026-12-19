@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<title>Seedance 2.6 · Makaron 试映室</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px 4vw 64px;max-width:1640px;background:#0c0c11;color:#f6f4fc;font:15px/1.55 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
+nav,header,section,aside{display:flex;gap:14px;align-items:center;flex-wrap:wrap}nav{padding-bottom:21px;border-bottom:1px solid #303037}nav img{width:32px;border-radius:9px}b{font-size:18px;letter-spacing:-.4px}em{font:12px ui-monospace,monospace;letter-spacing:1.2px;color:#c3acd9}a,button{color:#efe8ff;font:inherit;text-decoration:none;cursor:pointer}nav a,button{border:1px solid #444250;border-radius:30px;padding:7px 16px;background:#1a1921;font-size:14px}a:hover,button:hover{color:#7ff5ee}nav a:first-of-type,section button,aside a{margin-left:auto}
+header{margin:32px 0 24px;justify-content:space-between}h1,h2,p{margin:0}h1{font-size:clamp(32px,4vw,62px);letter-spacing:-.05em;line-height:1.18}h2{font-size:23px;letter-spacing:-.02em}p{color:#b7b4c2}header p{margin-top:10px}strong{color:#81ede4}section{margin:34px 0 15px}section em{color:#fa91de}article{min-width:0}main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}video{display:block;width:100%;aspect-ratio:16/9;background:#18181d;border-radius:12px}aside{margin:14px 0 7px}aside a,summary{font-size:14px;color:#c2a8ff;cursor:pointer}code{font:12px ui-monospace,monospace;display:block;color:#9492a4;overflow-wrap:anywhere}article p{font-size:14px;margin-top:8px}article p:first-of-type{color:#ece8fa;font-variant-numeric:tabular-nums}details{margin-top:16px}details p{margin:10px 0}footer{border-top:1px solid #303037;margin-top:32px;padding:22px 0;color:#b7b4c2}dialog{background:#17161f;border:1px solid #383745;border-radius:20px;width:min(900px,94vw);color:white}dialog::backdrop{background:#000d}dialog button{float:right;margin-bottom:12px}
+@media(min-width:781px){main.pair{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:780px){main{grid-template-columns:1fr;gap:24px}nav em{display:none}nav{gap:8px}nav a,button{padding:6px 10px}section{gap:8px}h2{font-size:19px}b{font-size:16px}}
+</style>
+<nav><img src="/brand/makaron-favicon-128.png" alt=""><b>Makaron</b><em>SCREENING ROOM</em><a id="project">打开项目 ↗</a><button id="film">看宣传片</button></nav>
+<header><div><h1>Seedance 同场实测</h1><p>原生 2.5　/　2.6　/　2.6 Flash　 ·　EvoLink　 ·　720p　16:9　5 秒　原声开启</p></div></header>
+<p id="summary">正在读取专属试映记录…</p>
+<div id="rows"></div><footer id="notes"></footer>
+<dialog><button>关闭 ×</button><video controls playsinline></video></dialog>
+<script>
+const $=s=>document.querySelector(s)
+const add=(root,tag,value)=>{const el=document.createElement(tag);el.textContent=value||'';root.append(el);return el}
+function show(src){document.querySelectorAll('main video').forEach(v=>v.pause());const v=$('dialog video');v.src=src;$('dialog').showModal();v.play()}
+$('dialog button').onclick=()=>$('dialog').close()
+$('dialog').onclose=()=>$('dialog video').pause()
+async function load(){
+ const key=location.hash.slice(1)
+ if(!/^[a-f0-9-]{36}$/.test(key))throw Error()
+ const data=await (await fetch('https://cdn.makaron.app/storage/v1/object/public/images/screenings/'+key+'.json',{cache:'no-store'})).json()
+ $('#project').href='/projects/'+encodeURIComponent(data.id)
+ $('#film').onclick=()=>show(data.film)
+ $('#summary').textContent=data.summary
+ const retake=data.kind==='retake'
+ if(retake){
+   document.title='Seedance 2.6 Retake · Makaron 试映室'
+   $('h1').textContent='《还你帽子！》'
+   $('header p').textContent='Seedance 2.6 Retake　/　EvoLink　 ·　720p　 ·　原声保留'
+   $('#film').textContent='看英文成片'
+ }
+ for(const [i,group] of data.groups.entries()){
+   const section=add($('#rows'),'section')
+   add(section,'em',i?'02':'01');add(section,'h2',retake?'修改前后':i?'视频参考生成':'纯文生视频')
+   if(i&&!retake)add(section,'button','看参考片').onclick=()=>show(data.reference)
+   const play=add(section,'button','▷ 同步播放')
+   const grid=add($('#rows'),'main')
+   if(retake)grid.className='pair'
+   const videos=[]
+   group.clips.forEach((c,j)=>{
+     const card=add(grid,'article'),v=add(card,'video')
+     v.src=c.url;v.controls=true;v.preload='metadata';v.playsInline=true;v.muted=j!==0;videos.push(v)
+     v.onvolumechange=()=>{if(!v.muted)videos.filter(x=>x!==v).forEach(x=>x.muted=true)}
+     const title=add(card,'aside');add(title,'b',retake?(j?'Retake · 英文版':'原版'):['2.5 Native','2.6','2.6 Flash'][j])
+     const link=add(title,'a','原片 ↗');link.target='_blank';link.rel='noopener';link.href=new URL(c.url).protocol==='https:'?c.url:''
+     add(card,'code',c.route);add(card,'p',c.cost);add(card,'p',c.time);add(card,'p',c.review)
+   })
+   const sync=async time=>{
+     document.querySelectorAll('main video').forEach(v=>v.pause())
+     videos.forEach(v=>v.currentTime=time)
+     await Promise.all(videos.map(v=>v.play()))
+     play.textContent='Ⅱ 暂停'
+   }
+   play.onclick=()=>{
+     if(videos.some(v=>!v.paused)){videos.forEach(v=>v.pause());play.textContent='▷ 同步播放';return}
+     const time=videos[0].currentTime
+     sync(retake&&time<videos[0].duration-.1?time:0)
+   }
+   if(retake){
+     for(const [label,time] of [['开场',0],['帽子飞走',7.6],['鲸鱼归还帽子',18],['击掌',24],['英文片尾',26.7]]){
+       add(section,'button',label).onclick=()=>sync(time)
+     }
+     videos[0].ontimeupdate=()=>{
+       const [leader,other]=videos
+       if(!leader.paused&&!other.paused&&other.readyState>=3&&Math.abs(leader.currentTime-other.currentTime)>.12)
+         other.currentTime=leader.currentTime
+     }
+   }
+   videos.forEach(v=>{v.onpause=()=>{if(videos.every(x=>x.paused))play.textContent='▷ 同步播放'}})
+   const info=add($('#rows'),'details');add(info,'summary',retake?'查看编辑范围与素材':'查看共同提示词与输入');add(info,'p',group.prompt)
+ }
+ for(const note of data.notes)add($('#notes'),'p',note)
+}
+load().catch(()=>$('#summary').textContent='请用完整的专属试映链接打开。')
+</script></html>

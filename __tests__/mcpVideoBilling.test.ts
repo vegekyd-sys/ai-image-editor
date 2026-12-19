@@ -153,3 +153,18 @@ it('native 4K receipt replay ignores a changed ceiling but never changed generat
   expect(await submitMcpVideo({ ...native, maxCredits: undefined, billingRequestId: reservation.p_id }, owner)).toMatchObject({ taskId: 'native-original', retryable: false })
   expect(mocks.create).not.toHaveBeenCalled()
 })
+
+it('binds Seedance 2.6 to one charged receipt even if a later quote changes', async () => {
+  const args = { ...input, videoModel: 'seedance-2.6' }
+  const result = await submitMcpVideo(args, owner)
+  expect(result.billingQuote?.credits).toBe(30)
+  const reservation = mocks.rpc.mock.calls[0][1]
+  expect(reservation.p_model).toBe(args.videoModel)
+  mocks.previous.mockResolvedValue({ data: { fingerprint: reservation.p_fingerprint, task_id: 'sd26-abc',
+    quote: { durationSec: 5, credits: 30 }, status: 'submitted' } })
+  const replay = await submitMcpVideo({ ...args, billingRequestId: reservation.p_id }, owner)
+  expect(replay).toMatchObject({ taskId: 'sd26-abc', provider: 'evolink-seedance26', videoModel: args.videoModel,
+    outputDuration: 5, billingQuote: { credits: 30 } })
+  expect(mocks.create).toHaveBeenCalledTimes(1)
+  expect(mocks.quote).toHaveBeenCalledTimes(1)
+})

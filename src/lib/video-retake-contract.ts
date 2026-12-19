@@ -1,8 +1,11 @@
 import { isKling4FamilyModel, normalizeVideoModelId } from './video-model-capabilities'
 
-export const RETAKE_MODELS = ['seedance-2.5-eco', 'seedance-2.5', 'seedance-2.5-flash', 'fal-h3-max', 'kling-4', 'kling-4-flash', 'happywan', 'wan-3.0', 'wan-3.0-prime', 'grok', 'google-omni', 'minimax-h3'] as const
+export const RETAKE_MODELS = ['seedance-2.6', 'seedance-2.6-flash', 'seedance-2.5-eco', 'seedance-2.5', 'seedance-2.5-flash', 'fal-h3-max', 'kling-4', 'kling-4-flash', 'happywan', 'wan-3.0', 'wan-3.0-prime', 'grok', 'google-omni', 'minimax-h3'] as const
 export type RetakeModel = typeof RETAKE_MODELS[number]
 export const DEFAULT_RETAKE_MODEL: RetakeModel = 'kling-4'
+export function isSeedance26Retake(model: string) {
+  return model === 'seedance-2.6' || model === 'seedance-2.6-flash'
+}
 export interface RetakeRange { start: number; end: number }
 export type RetakeAudioMode = 'original' | 'generated'
 export interface RetakePlan extends RetakeRange {
@@ -21,7 +24,7 @@ export interface RetakePlan extends RetakeRange {
 export function resolveRetakeModel(model?: string | null): RetakeModel {
   const id = model && model !== 'auto' ? normalizeVideoModelId(model) : DEFAULT_RETAKE_MODEL
   if (!RETAKE_MODELS.includes(id as RetakeModel)) {
-    throw new Error('Retake supports Seedance 2.5 Eco, Seedance 2.5, Seedance 2.5 Flash, FAL H3 Max, Kling 4.0, Kling 4.0 Flash, HappyWan Standard, Wan 3.0 Standard/Prime, Grok, Google Omni and MiniMax H3. H3 Turbo does not accept source video. Choose a supported model explicitly.')
+    throw new Error('Retake supports Seedance 2.6, Seedance 2.6 Flash, Seedance 2.5 Eco, Seedance 2.5, Seedance 2.5 Flash, FAL H3 Max, Kling 4.0, Kling 4.0 Flash, HappyWan Standard, Wan 3.0 Standard/Prime, Grok, Google Omni and MiniMax H3. H3 Turbo does not accept source video. Choose a supported model explicitly.')
   }
   return id as RetakeModel
 }
@@ -42,6 +45,7 @@ export function validateRetakeRange(range: RetakeRange, duration?: number): void
 export function planRetake(range: RetakeRange, sourceDuration: number, model?: string): RetakePlan {
   validateRetakeRange(range, sourceDuration)
   const selectedModel = resolveRetakeModel(model)
+  if (isSeedance26Retake(selectedModel) && sourceDuration < 4) throw new Error('Seedance 2.6 Retake requires at least four seconds of source video.')
   if (selectedModel === 'seedance-2.5-flash' && sourceDuration < 4) throw new Error('Seedance 2.5 Flash Retake requires at least four seconds of source video.')
   if (selectedModel === 'fal-h3-max' && sourceDuration < 2) throw new Error('FAL H3 Max requires at least two seconds of source video.')
   if (selectedModel.startsWith('wan-3.0') && sourceDuration < 1) throw new Error('Wan Retake requires at least one second of source video.')

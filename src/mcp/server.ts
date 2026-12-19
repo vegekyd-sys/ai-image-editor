@@ -1,3 +1,4 @@
+import { SEEDANCE_SELECTION } from '../lib/seedance-selection';
 import { randomUUID } from 'node:crypto';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from '../lib/nano-banana-3-options';
 import { describeIndependentSvgParts, independentSvgPartsSchema } from '../lib/nano-banana-3-layer-options';
@@ -22,7 +23,7 @@ import { quoteVideo } from '../lib/billing/media-pricing';
 import { native4kQuoteResult, native4kNeedsDisclosure } from '../lib/billing/seedance25-native4k';
 import { isSeedance25Native4k, getDefaultVideoModelId, isKling4FamilyModel, resolveProductVideoModelId, resolveRequestedVideoGeneration } from '../lib/video-model-capabilities';
 import { getVideoStatus } from '../lib/skills/get-video-status';
-import { RETAKE_MODELS, DEFAULT_RETAKE_MODEL } from '../lib/video-retake-contract';
+import { isSeedance26Retake, RETAKE_MODELS, DEFAULT_RETAKE_MODEL } from '../lib/video-retake-contract';
 import { analyzeVideo } from '../lib/skills/analyze-video';
 import { createAudio, type CreateAudioResult } from '../lib/skills/create-audio';
 import { resolveAudioRoute } from '../lib/audio-model-capabilities';
@@ -417,23 +418,26 @@ Tips:
 
   server.tool(
     'makaron_retake_video',
-    'Replace a numeric interval in one video and automatically return the complete video. Grok edits selections <=8.5s with source video only, Google Omni edits selections <=15s, and MiniMax H3 rebuilds via video references. These models have no native endpoint locks in Retake. Wan 3.0 Standard/Prime can rebuild the interval via reference-guided generation, without native endpoint locks. HappyWan Standard uses native Alibaba Model Studio edit at 480p/720p/1080p, with at least 2s of source and context and no exact frame locks. Seedance 2.5 Flash: source >=4s, 480p/720p, original or generated selected audio; no exact final/middle-frame locks. Default Kling 4.0 at 720p, source >=3s, original audio only (kling-4-flash: same rules, 720p, lower cost, explicit opt-in); choose another supported model explicitly for generated audio. Original audio and total duration are preserved. Poll makaron_get_video_status with the root taskId; do not submit again to retry delivery. Seconds use the original source timebase.',
+    SEEDANCE_SELECTION + ' Replace a numeric interval in one video and automatically return the complete video. Grok edits selections <=8.5s with source video only, Google Omni edits selections <=15s, and MiniMax H3 rebuilds via video references. These models have no native endpoint locks in Retake. Wan 3.0 Standard/Prime can rebuild the interval via reference-guided generation, without native endpoint locks. HappyWan Standard uses native Alibaba Model Studio edit at 480p/720p/1080p, with at least 2s of source and context and no exact frame locks. Explicit seedance-2.6 and seedance-2.6-flash use native EvoLink video editing with a source and context of at least 4s, 720p by default, 1080p or standard-only 4k. Preserve original sound by default or generate sound inside the selection. Use up to six creative reference images. No exact final or middle frame lock. Seedance 2.5 Flash: source >=4s, 480p/720p, original or generated selected audio; no exact final/middle-frame locks. Default Kling 4.0 at 720p, source >=3s, original audio only (kling-4-flash: same rules, 720p, lower cost, explicit opt-in); choose another supported model explicitly for generated audio. Original audio and total duration are preserved. Poll makaron_get_video_status with the root taskId; do not submit again to retry delivery. Seconds use the original source timebase.',
     {
       video_url: z.string().url(),
       start: z.number().nonnegative(),
       end: z.number().positive(),
       prompt: z.string().min(1),
       model: z.enum(RETAKE_MODELS).default(DEFAULT_RETAKE_MODEL),
-      video_resolution: z.enum(['480p','720p','768p','1080p']).optional().describe('Retake output quality; HappyWan supports 480p/720p/1080p, Flash supports 480p/720p, both default to 720p.'),
-      max_credits: z.number().int().positive().optional().describe('Optional approved HappyWan charge ceiling covering both the source context and output.'),
+      video_resolution: z.enum(['480p','720p','768p','1080p','4k']).optional().describe('Retake output quality. Seedance 2.6 supports 720p/1080p plus 4k on standard only. HappyWan supports 480p/720p/1080p, Seedance 2.5 Flash supports 480p/720p.'),
+      reference_images: z.array(z.string().url()).max(6).optional().describe('Creative image URLs for Seedance 2.6 Retake, referenced in the prompt as @image1, @image2, etc. The original video is @video1.'),
+      max_credits: z.number().int().positive().optional().describe('Optional approved HappyWan or Seedance 2.6 charge ceiling covering both the source context and output.'),
       audio_mode: z.enum(['original','generated']).default('original').describe('original keeps the complete source soundtrack; generated replaces only selected sound with synchronized generated audio.'),
       project_id: z.string().uuid().optional(),
       request_id: z.string().uuid().optional(),
     },
-    async ({ video_url, start, end, prompt, model, video_resolution, max_credits, audio_mode, project_id, request_id }) => {
+    async ({ video_url, start, end, prompt, model, video_resolution, reference_images, max_credits, audio_mode, project_id, request_id }) => {
       try {
         if (!options?.userId || !options.submitVideo) throw new Error('Retake requires authenticated hosted video submission.');
-        const result = await options.submitVideo({ images: [], script: prompt, videoUrl: video_url,
+        if (video_resolution === '4k' && model !== 'seedance-2.6') throw new Error('4k Retake requires standard Seedance 2.6.');
+        if (reference_images?.length && !isSeedance26Retake(model)) throw new Error('Retake reference_images requires Seedance 2.6 or Flash.');
+        const result = await options.submitVideo({ images: reference_images ?? [], script: prompt, videoUrl: video_url,
           retake: { start, end, ...(audio_mode === 'generated' ? {audioMode:audio_mode} : {}) }, videoModel: model, videoResolution: video_resolution, maxCredits: max_credits, projectId: project_id, billingRequestId: request_id,
         }, 'makaron_retake_video');
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: !result.success };
@@ -453,6 +457,7 @@ IMPORTANT:
 - happywan — Alibaba Model Studio Standard, 480p/720p/1080p, integer 2–45s. Text or up to 50 images, 10 videos and 10 audio references. Use generate, source-length edit, or forward extend (only video inputs, returns the new segment). The first video is the edit/extend source. Optional native audio.
 - Explicit magi-2 uses Sand AI via EvoLink at 1080p, integer 4–30s (default 5s). Omit media for text-to-video, or combine up to 10 images, 5 videos and 5 audio clips as feature references. Videos and WAV/MP3 audio are 2–30s each and ≤30s combined per media kind. Use <<<audio_N>>> to assign audio references. Use generate and always provide a non-blank script of at most 15,000 characters.
 - When images are provided, script should use <<<media_N>>> format (from makaron_write_video_script output). Text-to-video scripts should not invent media markers.
+- ${SEEDANCE_SELECTION}
 - Default model is kling-4-flash (Kling 4.0 Flash, 720p, integer 3-20s). Kling 4.0 / Flash scripts must be 2500 characters or fewer, markers included; reference videos may be written as <<<video_N>>>. Without an explicit model, use seedance-2.5 for 21-30s and kling-4 for 1080p.
 - Video timing depends on the selected model: Kling 4.0 Flash usually finishes in about 1-2 minutes; fal H3 Turbo and fal H3 Max usually finish in tens of seconds; Max with video references may take around 1-2 minutes. Queue and saving time can vary; other providers may take 3-5 minutes; Grok is optimized for substantially faster generation; Gemini Omni is usually around 30-70 seconds plus Storage handoff. Use makaron_get_video_status to poll and measure the actual elapsed time.
 - Duration: omit for smart mode. fal H3 Max supports integer 5-15s; fal H3 Turbo supports exactly 5/10/15s. Both default to 5s. Seedance 2.5 supports 4-30s; Wan 3.0 supports 2-30s; SeeDance 2.0 and MiniMax H3 support 4-15s; Kling 4.0 supports integer 3-30s in one call (Flash 3-20s); Grok 1.5 supports 1-15s; Gemini Omni supports 3-15s.
@@ -463,7 +468,7 @@ Models:
 - seedance-fast — SeeDance 2.0 Fast via Evolink, 480p/720p, default 720p
 - seedance-mini — SeeDance 2.0 Mini via Evolink, lower-cost 480p/720p route for drafts and multi-size tests
 - seedance — SeeDance 2.0 standard via Evolink, supports 480p/720p/1080p
-- seedance-2.5-eco — Seedance 2.5 480p then automatic ByteDance Fast enhancement to 720p, 1080p (default), 2K or 4K, one root task; lower cost than native HD.
+- seedance-2.5-eco — Seedance 2.5 480p then automatic ByteDance Fast enhancement to 720p, 1080p (API default), 2K or 4K, one root task; lower cost than native HD.
 - seedance-2.5-flash — EvoLink 4–30s, 480p/720p (default720p), 10 images/5 videos/5 audios, reference generation or edit (source 4–30s). No extend, draft, MOV or web search. First/last-frame mode requires imageWorkflow=image-to-video with1–2 images.
 - seedance-2.5 — public default remains Eco; use seedance-2.5-native explicitly for native480p(default)/720p/1080p/4k EvoLink generation, edit and extend. Native4K is not enhancement; native1080p/4k MP4 uses10bit HEVC and requires compatible playback.
 - wan-3.0 — Wan 3.0 via MuleRouter, 2-30s, 480p/720p/1080p/2k/4k, native audio, up to 10 image + 5 video + 5 audio feature references; 2k/4k use FlashVSR automatically
@@ -471,6 +476,7 @@ Models:
 - grok — one Makaron selector with split xAI routing: Grok Imagine Video 1.5 for text generation (up to 1080p) or feature/reference generation (1-7 images or preset voices, up to 720p, native audio), and Grok Imagine Video for one-video edit/extend (up to 720p)
 - google-omni — Gemini Omni 1.2 Flash via Google, fast 3-15s text/image/video generation, editing, and forward extension with multi-speaker dialogue, 360p/720p/upscaled 1080p/4k, up to 6 image references without a video reference, one video reference for edit/extend, native generated audio, no uploaded audio references
 - minimax-h3 — MiniMax H3 direct API, native text-to-video plus up to 9 image / 3 video / 3 audio references, 4-15s, public 768p/2K, default 768P
+- seedance-2.6-flash via EvoLink supports 720p/1080p, 10 images, 5 videos and 5 audios, edit with one video, extend with one video alone. Otherwise same as standard. Explicit seedance-2.6 via EvoLink supports 4–30 whole seconds, 720p/1080p/4k, optional sound, up to 30 images, 10 MP4 and 10 MP3/WAV references (30s total per time-based modality). Edit follows the first video, extend adds new footage.
 - muse-video-2 — Meta, 720p with sound, 4–30 whole seconds. Up to 20 images, 5 audio clips and 5 videos (each ≥4s, total ≤30s). Use @Image1, @Audio1, @Video1. Edit or continue one source with extend (new clip only).
 - kling-4.5 — Kling 4.5 Preview, 3–45s, 480p draft or 1080p. Text, JPG/PNG start or ordered start/end pair.
 - kling-4 — Kling 4.0 via EvoLink: text or image/video references, integer 3–30s, 720p/1080p; editing preserves source audio.
@@ -496,10 +502,10 @@ Style: Cinematic, warm golden light.`,
       referenceVideoDuration: z.number().positive().optional().describe('Known source-video duration in seconds. Pass this for Grok edit/extend so duration validation and input-video billing match the actual source.'),
       duration: z.number().optional().describe('Requested output seconds. Auto generation uses Kling 4 Flash through 20s, Seedance 2.5 Eco at 21–30s, and HappyWan at 31–45s. HappyWan accepts whole 2–45s. fal H3 Max accepts integer 5-15s; fal H3 Turbo accepts exactly 5/10/15s. Both default to 5s. Seedance 2.5 accepts 4-30s; Wan 3.0 accepts 2-30s; SeeDance 2.0 and MiniMax H3 accept 4-15s; Kling 4.0 accepts integer 3-30s; Kling 4.0 Flash accepts integer 3-20s.'),
       aspectRatio: z.enum(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '3:2', '2:3']).optional().describe('Aspect ratio. Use auto/adaptive or a provider-supported ratio. Seedance supports 21:9. Grok reference-to-video supports fixed provider ratios.'),
-      videoModel: z.enum(['auto', 'muse-video-2', 'kling-4.5', 'seedance-fast', 'seedance-mini', 'seedance', 'seedance-2.5', 'seedance-2.5-flash', 'seedance-2.5-eco', 'seedance-2.5-native', 'wan-3.0', 'wan-3.0-prime', 'kling-4', 'kling-4-flash', 'magi-2', 'happywan', 'grok', 'google-omni', 'minimax-h3', 'minimax-h3-max', 'fal-h3-max', 'sync-lipsync-v3']).optional().describe('Video model. Omit or use auto to choose by requested generation duration. Explicit IDs use their own limits. FAL H3 Max supports image/video/audio reference-to-video at 768p. Wan exposes wan-3.0 and wan-3.0-prime; minimax-h3-max is the near-real-time T2V/single-image I2V route and does not accept reference video or audio.'),
+      videoModel: z.enum(['auto', 'seedance-2.6', 'seedance-2.6-flash', 'muse-video-2', 'kling-4.5', 'seedance-fast', 'seedance-mini', 'seedance', 'seedance-2.5', 'seedance-2.5-flash', 'seedance-2.5-eco', 'seedance-2.5-native', 'wan-3.0', 'wan-3.0-prime', 'kling-4', 'kling-4-flash', 'magi-2', 'happywan', 'grok', 'google-omni', 'minimax-h3', 'minimax-h3-max', 'fal-h3-max', 'sync-lipsync-v3']).optional().describe('Video model. Omit or use auto to choose by requested generation duration. Explicit IDs use their own limits. FAL H3 Max supports image/video/audio reference-to-video at 768p. Wan exposes wan-3.0 and wan-3.0-prime; minimax-h3-max is the near-real-time T2V/single-image I2V route and does not accept reference video or audio.'),
       videoResolution: z.enum(['auto', '360p', '480p', '720p', '768p', '1080p', '2k', '4k']).optional().describe('Shared output-resolution control for every video model. Seedance2.5-native supports480p/720p/1080p/4k without enhancement; native1080p/4k MP4 requires HEVC playback. fal H3 Turbo supports 480p/768p and defaults to native 768p; MiniMax H3 supports 768p/2k; other capabilities follow the selected model.'),
-      operation: z.enum(['generate', 'edit', 'extend']).optional().describe('Typed operation. Muse Video 2, Grok, Gemini Omni, and Seedance 2.5 support edit/extend; both require videoUrls. Grok and Omni extend forward only.'),
-      imageWorkflow: z.enum(['reference-to-video', 'image-to-video']).optional().describe('Muse Video 2 supports one explicit first frame alone or multimodal references. Seedance 2.5 Flash images default to feature references. Select image-to-video for 1–2 first/last frames. For MAGI-2, omit this field and pass media references directly.'),
+      operation: z.enum(['generate', 'edit', 'extend']).optional().describe('Typed operation. Seedance 2.6, Muse Video 2, Grok, Gemini Omni, and Seedance 2.5 support edit/extend; both require videoUrls. Grok and Omni extend forward only.'),
+      imageWorkflow: z.enum(['reference-to-video', 'image-to-video']).optional().describe('Seedance 2.6 defaults to references. For locked first and optional last frames use image-to-video with images alone and auto aspect. Muse Video 2 supports one explicit first frame alone or multimodal references. Seedance 2.5 Flash images default to feature references. Select image-to-video for 1–2 first/last frames. For MAGI-2, omit this field and pass media references directly.'),
       extendDirection: z.enum(['forward', 'backward']).optional().describe('Seedance 2.5 extension direction. Omit or use forward for Gemini Omni.'),
       generateAudio: z.boolean().optional().describe('Generate synchronized model-native audio. Supported providers default to true. Set false only when the user explicitly requests a silent video; otherwise describe the desired sound naturally in the script.'),
       contentFilter: z.boolean().optional().describe('Seedance 2.5-only output content filter. Omit it for every other model. Seedance 2.5 defaults to true; false enables Mature Mode and costs 10% more, so use it only after explicit user confirmation, including the recovery action.'),
@@ -547,7 +553,7 @@ Style: Cinematic, warm golden light.`,
 
         if (result.success) {
           await options?.onToolComplete?.('makaron_create_video', videoModel, Date.now() - t0, undefined, {
-            videoDurationSec: videoModel === 'kling-4.5' ? result.outputDuration ?? params.duration ?? 5 : videoModel === 'grok' && params.operation === 'edit'
+            videoDurationSec: (videoModel === 'seedance-2.6' || videoModel === 'seedance-2.6-flash') || videoModel === 'kling-4.5' ? result.outputDuration ?? params.duration ?? 5 : videoModel === 'grok' && params.operation === 'edit'
               ? (params.referenceVideoDuration ?? params.duration ?? 10)
               : (params.duration ?? (['muse-video-2', 'kling-4.5', 'happywan', 'minimax-h3-max', 'kling-4-flash', 'kling-4'].includes(videoModel) ? 5 : 10)),
             imageCount: params.images.length,
@@ -581,7 +587,8 @@ Kling 4.0 supports direct video editing for a 3-30s source (Kling 4.0 Flash: 3-2
 
 IMPORTANT:
 - videoUrl must be publicly accessible and meet the selected model limits. Kling 4.0: MP4/MOV, 3-30s, <=200MB, 720-2160px per side, 24-60fps. Kling 4.0 Flash: same, but 3-20s.
-- SeeDance video editing requires target ≤15s and ≤1080p input video, matching the normal frontend upload flow.
+- For unversioned Seedance use makaron_create_video with videoModel seedance-2.6-flash, videoResolution 720p by default and operation edit.
+- SeeDance 2.0 video editing requires target ≤15s and ≤1080p input video, matching the normal frontend upload flow.
 - When referType is "base": the video is the starting point for editing. Images serve as additional references only (no first_frame).
 - When referType is "feature": the video provides style/motion reference. Images define the actual content.
 - For videoModel "seedance-fast", "seedance-mini", or "seedance", use referType "feature" (default for SeeDance). For Kling 4.0 and Kling 4.0 Flash, base maps to the typed edit route.

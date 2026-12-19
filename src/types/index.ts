@@ -232,6 +232,8 @@ export interface VideoSourceRange {
 }
 
 export interface VideoMeta {
+  generateAudio?: boolean;
+  imageWorkflow?: 'reference-to-video' | 'image-to-video';
   draftExpiresAt?: number;
   retake?: { start: number; end: number; sourceUrl: string; audioMode?: 'original' | 'generated'; inputDuration?: number; generationDuration?: number };
   /** Explicit provenance for source uploads vs agent/provider outputs. */

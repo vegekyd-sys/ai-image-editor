@@ -3,7 +3,7 @@ import { getSupabaseAdmin } from './supabase/service'
 import { readProviderImage } from './provider-image-preflight'
 import { createVideo, type CreateVideoInput, type CreateVideoResult } from './skills/create-video'
 import { getVideoStatus, type GetVideoStatusResult } from './skills/get-video-status'
-import { planRetake, retakePrompt, resolveRetakeModel, validateRetakeRange, type RetakePlan } from './video-retake-contract'
+import { isSeedance26Retake, planRetake, retakePrompt, resolveRetakeModel, validateRetakeRange, type RetakePlan } from './video-retake-contract'
 import { inspectRetakeSource, extractRetakeContext, extractRetakeBoundaryFrames, assembleRetake, RetakeDeliveryError } from './video-retake-media'
 import { VIDEO_PLACEHOLDER_IMAGE } from './editor/timeline-derivations'
 import type { VideoMeta } from '@/types'
@@ -95,6 +95,13 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
     validateRetakeRange(input.retake)
     const model = resolveRetakeModel(input.videoModel)
     const happyWan = model === 'happywan'
+    const seed26 = isSeedance26Retake(model)
+    if (seed26) {
+      const resolution = input.videoResolution
+      if (resolution && !['auto', '720p', '1080p'].includes(resolution) && !(model === 'seedance-2.6' && resolution === '4k'))
+        throw new Error('Seedance 2.6 Retake supports 720p/1080p and 4K on the standard model only.')
+      if (input.retake.endFrame) throw new Error('Seedance 2.6 editing cannot lock a final frame. Use creative references instead.')
+    }
     if (happyWan && input.videoResolution && input.videoResolution !== 'auto' && !Object.hasOwn(HAPPYWAN_RATES, input.videoResolution)) {
       throw new Error('HappyWan Retake supports 480p, 720p and 1080p.')
     }
@@ -130,6 +137,7 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
       return { success: old.stage !== 'failed', taskId: PREFIX + id, videoModel: model, snapshotId: old.project_id ? id : undefined,
         status: old.stage === 'completed' ? 'completed' : old.stage === 'failed' ? 'failed' : 'processing', videoUrl: old.output_url, retryable: false, message: status(old as Job).message }
     }
+    if (seed26 && !input.onBeforeProviderSubmit) throw new Error('Seedance 2.6 Retake requires a new billing reservation or an existing Retake receipt.')
     const started = performance.now()
     const source = await readProviderImage(input.videoUrl, 512 * 1024 * 1024, {mediaType:'video'})
     const meta = await inspectRetakeSource(source)
@@ -146,6 +154,7 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
       timings: {}, created_at: now, updated_at: now }
     const { error: insertError } = await admin.from(TABLE).insert(job)
     if (insertError) {
+      if (seed26 && insertError.code === '23514') throw new Error('Seedance 2.6 Retake requires its database migration. No provider submitted.')
       if (happyWan && insertError.code === '23514') {
         throw new Error('HappyWan Retake storage requires its database migration. No provider submitted.')
       }
@@ -184,13 +193,13 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
     const useVideoReference = model !== 'fal-h3-max' || (!corrected && !input.retake.endFrame && !input.retake.cameraChange && input.retake.boundaryMode !== 'scene')
     const result = await createVideo({ ...input, retake: undefined, videoUrl: useVideoReference ? contextUrl : undefined, videoUrls: undefined,
       images: [...(boundaryFrames ? [boundaryFrames.startUrl, boundaryFrames.endUrl, ...(boundaryFrames.middle ? [boundaryFrames.middle.imageUrl] : [])] : []), ...referenceImages, ...(model !== 'fal-h3-max' && input.retake.endFrame ? [input.retake.endFrame.imageUrl] : [])], h3RetakeBoundaryFrames: boundaryFrames,
-      script: prompt, duration: happyWan || model === 'seedance-2.5-flash' ? undefined : model.startsWith('seedance-2.5') ? -1 : plan.generationDuration,
-      aspectRatio: happyWan || model === 'seedance-2.5-flash' ? undefined : aspectRatio,
-      ...(happyWan || plan.audioMode === 'generated' ? { generateAudio: plan.audioMode === 'generated', keepOriginalSound: false } : {}),
+      script: prompt, duration: happyWan || seed26 || model === 'seedance-2.5-flash' ? undefined : model.startsWith('seedance-2.5') ? -1 : plan.generationDuration,
+      aspectRatio: happyWan || seed26 || model === 'seedance-2.5-flash' ? undefined : aspectRatio,
+      ...(happyWan || seed26 || plan.audioMode === 'generated' ? { generateAudio: plan.audioMode === 'generated', keepOriginalSound: false } : {}),
       referenceVideoDuration: useVideoReference ? plan.contextEnd - plan.contextStart : undefined, referenceVideoMetas: undefined,
       videoModel: model, videoResolution: job.resolution as CreateVideoInput['videoResolution'],
-      videoOperation: happyWan || model.startsWith('seedance-2.5') || ['kling-4','kling-4-flash','grok','google-omni'].includes(model) ? 'edit' : 'generate',
-      videoReferType: happyWan ? 'base' : 'feature',
+      videoOperation: happyWan || seed26 || model.startsWith('seedance-2.5') || ['kling-4','kling-4-flash','grok','google-omni'].includes(model) ? 'edit' : 'generate',
+      videoReferType: happyWan || seed26 ? 'base' : 'feature',
       onBeforeProviderSubmit: beforeSubmit })
     if (!result.success || !result.taskId) {
       // A preflight failure never posted. Once posted, an unclassified missing
@@ -201,7 +210,7 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
     }
     await save(job, { provider_task_id: result.taskId, ...(result.videoUrl && result.status === 'completed' ? {patch_url:result.videoUrl,stage:'saving_patch'} : {stage:'generating'}), timings: { ...job.timings, submittedMs: performance.now() - started } })
     await publish(job)
-    return { success: true, taskId: PREFIX + id, videoModel: model, ...(happyWan ? { provider: HAPPYWAN_PROVIDER, providerModel: model } : {}), snapshotId: input.projectId ? id : undefined,
+    return { success: true, taskId: PREFIX + id, videoModel: model, ...(seed26 ? { provider: result.provider, providerModel: result.providerModel } : {}), ...(happyWan ? { provider: HAPPYWAN_PROVIDER, providerModel: model } : {}), snapshotId: input.projectId ? id : undefined,
       status: 'processing', sourceDuration: meta.duration!, retryable: false, message: `Retake submitted for ${plan.start}-${plan.end}s. Poll this task through generation and automatic full-video assembly. No merge confirmation is needed.` }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Retake failed.'
@@ -214,6 +223,16 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
     }
     return { success: false, retryable: false, submissionUncertain: false, message }
   }
+}
+
+async function pollSeedance26Patch(model: string, taskId: string) {
+  const prefix = model === 'seedance-2.6-flash' ? 'sd26-f-' : 'sd26-'
+  const id = taskId.slice(prefix.length)
+  if (!taskId.startsWith(prefix) || !/^task-unified-[\w-]+$/.test(id)) throw new Error('Unexpected Seedance Retake task.')
+  const { getEvolinkTask } = await import('./evolink')
+  const result = await getEvolinkTask(id, model + '-video-edit', /^seedance-2\.6(?:-flash)?-video-edit$/)
+  if (result.status === 'completed' && !result.videoUrl?.startsWith('https://')) throw new Error('Missing Seedance Retake output.')
+  return result
 }
 
 export async function advanceVideoRetake(taskId: string, userId?: string): Promise<GetVideoStatusResult> {
@@ -231,7 +250,11 @@ export async function advanceVideoRetake(taskId: string, userId?: string): Promi
   let completedBuffer: Buffer | undefined
   try {
     if (job.stage === 'generating' && job.provider_task_id) {
-      const result = await getVideoStatus({ taskId: job.provider_task_id, userId })
+      // The owner's Retake receipt binds the inner task. Only settle the root
+      // reservation after assembly, never on completion of this temporary patch.
+      const result = isSeedance26Retake(job.model_id)
+        ? await pollSeedance26Patch(job.model_id, job.provider_task_id)
+        : await getVideoStatus({ taskId: job.provider_task_id, userId })
       if (result.status === 'failed' && !('queryFailed' in result && result.queryFailed)) await save(job, { stage: 'failed', error: result.error ?? 'Retake generation failed.' }, token)
       else if (result.status === 'completed' && result.videoUrl) {
         await save(job, { stage: 'saving_patch', patch_url: result.videoUrl, timings: { ...job.timings, generationMs: Date.now() - Date.parse(job.created_at) - (job.timings.submittedMs ?? 0) } }, token)
@@ -240,7 +263,7 @@ export async function advanceVideoRetake(taskId: string, userId?: string): Promi
     if (job.stage === 'saving_patch' && job.patch_url) {
       const bytes = job.model_id === 'google-omni' && !job.patch_url.startsWith('https://cdn.makaron.app/')
         ? Buffer.from(await (await import('./google-omni-video')).fetchGoogleOmniVideoBytes(job.patch_url))
-        : await readProviderImage(job.patch_url, 512 * 1024 * 1024, { mediaType: 'video', xaiAsset: job.model_id === 'grok', muleAsset: job.model_id.startsWith('wan-3.0'), falAsset: job.model_id === 'fal-h3-max', evolinkAsset: job.model_id.startsWith('seedance-2.5') || job.model_id === 'kling-4' || job.model_id === 'kling-4-flash' })
+        : await readProviderImage(job.patch_url, 512 * 1024 * 1024, { mediaType: 'video', xaiAsset: job.model_id === 'grok', muleAsset: job.model_id.startsWith('wan-3.0'), falAsset: job.model_id === 'fal-h3-max', evolinkAsset: isSeedance26Retake(job.model_id) || job.model_id.startsWith('seedance-2.5') || job.model_id === 'kling-4' || job.model_id === 'kling-4-flash' })
       const permanentPatch = await store(job, bytes, 'patch')
       await save(job, { patch_url: permanentPatch, stage: 'assembling' }, token)
     }

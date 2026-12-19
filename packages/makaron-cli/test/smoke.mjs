@@ -1475,6 +1475,18 @@ try {
     const flashRetake=requests.filter(r=>r.pathname==='/api/mcp').at(-1).body.params;
     assert.equal(flashRetake.arguments.model,'seedance-2.5-flash');
     assert.equal(flashRetake.arguments.video_resolution,'480p');
+    for (const model of ['seedance-2.6', 'seedance-2.6-flash']) {
+      const args = ['video','retake','--video','https://cdn.example/source.mp4','--start','2','--end','4.5','--prompt','Edit @video1 using @image1','--model',model,'--reference-image','https://cdn.example/mascot.jpg','--max-credits','700'];
+      await expectSuccess([...args, '--video-resolution', model.endsWith('-flash') ? '1080p' : '4k']);
+      const sent = requests.filter(r => r.pathname === '/api/mcp').at(-1).body.params;
+      assert.equal(sent.name, 'makaron_retake_video');
+      assert.equal(sent.arguments.model, model);
+      assert.equal(sent.arguments.max_credits, 700);
+      assert.deepEqual(sent.arguments.reference_images, ['https://cdn.example/mascot.jpg']);
+      const before = requests.length;
+      await expectFailure([...args,'--video-resolution',model.endsWith('-flash') ? '4k' : '480p']);
+      assert.equal(requests.length, before);
+    }
     await expectSuccess(['video','create','--script','Flash full duration','--duration','30','--video-model','seedance-2.5-flash']);
     const beforeFlashReject=requests.length;
     await expectFailure(['video','retake','--video','https://cdn.example/source.mp4','--start','1','--end','2','--prompt','Flash retake','--model','seedance-2.5-flash','--video-resolution','1080p']);
@@ -1507,6 +1519,28 @@ try {
     assert.equal(invalid.code, 1);
     assert.match(invalid.stderr, /3 to 30/);
     assert.equal(requests.length, afterValid);
+    const flash26 = ['video', 'create', '--video-model', 'seedance-2.6-flash', '--script', 'Follow the river'];
+    await expectFailure([...flash26, '--resolution', '4k']);
+    const seed26 = ['video', 'create', '--video-model', 'seedance-2.6', '--script', 'Follow the river'];
+    await expectFailure([...seed26, '--resolution', '480p']);
+    await expectFailure([...seed26, '--duration', '31']);
+    await expectFailure([...seed26, '--video-operation', 'edit']);
+    await expectFailure([...seed26, '--image-workflow', 'image-to-video', '--video', 'https://cdn.example/source.mp4']);
+    assert.equal(requests.length, afterValid);
+    await expectSuccess([...seed26, '--video-operation', 'extend', '--video', 'https://cdn.example/source.mp4',
+      '--resolution', '4k', '--duration', '7', '--audio', 'https://cdn.example/beat.wav']);
+    const extension = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params;
+    assert.equal(extension.name, 'makaron_create_video');
+    assert.equal(extension.arguments.videoModel, 'seedance-2.6');
+    assert.equal(extension.arguments.videoResolution, '4k');
+    assert.equal(extension.arguments.operation, 'extend');
+    assert.equal(extension.arguments.duration, 7);
+    assert.ok(extension.arguments.billingRequestId);
+    assert.deepEqual(extension.arguments.audioUrls, ['https://cdn.example/beat.wav']);
+    await expectSuccess([...flash26, '--resolution','1080p','--video','https://cdn.example/clip.mp4','--video-operation','generate']);
+    const flashArgs = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments;
+    assert.equal(flashArgs.videoModel, 'seedance-2.6-flash');
+    assert.equal(flashArgs.operation, 'generate');
     const muse = ['video', 'create', '--video-model', 'muse-video-2', '--script', 'Edit @Video1 to @Audio1'];
     await expectFailure([...muse, '--duration', '31']);
     await expectFailure([...muse, '--video-operation', 'extend']);

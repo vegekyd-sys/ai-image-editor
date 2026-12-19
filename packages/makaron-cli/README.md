@@ -333,7 +333,7 @@ npx makaron-cli chat --project <id> --video clip1.mp4 --video clip2.mp4 -b "spli
 ```
 
 Video files are uploaded via signed URL. CLI local video uploads support `.mp4`, `.mov`, or `.webm`, max 500MB, max 900s (15 minutes) with 1s metadata tolerance, and <=1080p / 2,086,876 frame pixels. The CLI uploads files over 6MB directly to Storage in 6MB resumable chunks without loading the entire file into memory and rejects videos above those limits. Local `makaron analyze --video` uploads also support max 500MB; analysis provider limits still apply.
-For a new presenter or product video, ask for picture, speech, lip sync and music together in one `chat` brief. Seedance 2.5 defaults to Eco. Native subtitles can be included; for precise or editable captions, Makaron keeps the native soundtrack and adds text through a lightweight composition, without a Studio production recipe or another voice generation. Review the completed MP4 for speech, caption spelling and synchronization.
+For a new presenter or product video, ask for picture, speech, lip sync and music together in one `chat` brief. When the user names only Seedance, use `seedance-2.6-flash` at 720p for pricing, generation, editing, extension and Retake. Honor explicit model and size choices. Use 1080p only for an explicit selection or a required delivery size. High quality alone stays at 720p. When the user names Seedance 2.5 without a size, explicitly request Eco at 720p unless they chose another variant. Seedance 2.5 defaults to Eco. Native subtitles can be included; for precise or editable captions, Makaron keeps the native soundtrack and adds text through a lightweight composition, without a Studio production recipe or another voice generation. Review the completed MP4 for speech, caption spelling and synchronization.
 
 The agent understands video content natively — it can analyze scenes, edit, extend, and compose videos. Seedance video-reference editing is still limited to ~15s provider references, so longer uploaded videos should be split/prepared by the agent before model submission; Kling 4.0 supports direct edit for a 3-30s source.
 Use `chat --project <id|auto> --video ...` for any project/timeline video work. Direct `video create` is standalone and does not write timeline entries.
@@ -494,6 +494,12 @@ npx makaron-cli video script --image img1.jpg "cinematic story"
 npx makaron-cli analyze --video input.mp4 "describe the key actions and pacing"
 
 # 3a. Submit reference-to-video rendering (images must be public URLs from step 1 or uploaded)
+# Seedance 2.6 via EvoLink. Flash: --video-model seedance-2.6-flash (up to 1080p, 10 images, 5 videos, 5 audios). Default 5s at 720p. Use auto aspect for boundary frames or source edits.
+npx makaron-cli video create --video-model seedance-2.6 --duration 6 --video-resolution 4k --script "A leaf drifts down a stream"
+npx makaron-cli video create --video-model seedance-2.6 --image start.png --image end.png --image-workflow image-to-video --script "Dolly forward"
+npx makaron-cli video create --video-model seedance-2.6 --video scene.mp4 --video-operation edit --script "Change the lighting to sunset"
+npx makaron-cli video create --video-model seedance-2.6 --video scene.mp4 --video-operation extend --duration 5 --script "Pan toward the lake"
+
 # Meta Muse Video 2, 720p with sound, 4–30 whole seconds (default 5).
 # Reference up to 20 images, 5 audio files (first 30s each), 5 MP4s (each >=4s, total <=30s).
 npx makaron-cli video create --video-model muse-video-2 --duration 10 --image hero.png --audio beat.wav --script "Cut to @Image1 on each downbeat of @Audio1"
@@ -536,6 +542,8 @@ npx makaron-cli video retake --video input.mp4 --start 2 --end 5 --prompt "Make 
 ```
 
 HappyWan Retake: use `--model happywan` for Alibaba Model Studio native video editing. Choose 480p, 720p (default), or 1080p. Select 0.1–15s in a source of at least 2s. Makaron sends at least 2s of context and bills both the submitted context and the generated edit. Use `--max-credits <N>` to cap the charge. Original audio is preserved by default. No exact endpoint or middle-frame locks.
+
+**Seedance 2.6 Retake.** Select `--model seedance-2.6` or `--model seedance-2.6-flash` for native EvoLink editing. Select 0.1–15s of a source at least 4s long. Both support 720p (default) and 1080p. Standard also supports 4k. Use up to six `--reference-image` arguments with `@image1`, `@image2` in the prompt. The source is `@video1`. Local files require `--project`. Retake keeps the source canvas and soundtrack unless you request generated audio inside the selection. There are no native frame locks. The quote covers both input and output for at least four seconds of context. Use `--max-credits` to cap it.
 
 Seedance 2.5 Flash Retake: explicitly select `--model seedance-2.5-flash`; source >=4s, selection 0.1–15s, with at least 4s editing context. `--video-resolution 480p|720p` (default 720p); original audio is retained unless `--audio-mode generated` is explicit. No native exact final/middle-frame locks. The edited range is assembled back into the original duration; outside footage stays in place. Keep the request ID and poll the same root task.
 
