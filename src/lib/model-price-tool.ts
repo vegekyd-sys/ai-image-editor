@@ -1,3 +1,4 @@
+import { SEEDANCE_SELECTION } from './seedance-selection';
 import { kling45TaskPattern } from '@/lib/kling45-contract'
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -12,7 +13,7 @@ import { listAudioModelCapabilities, normalizeAudioModelId, validateAudioRequest
 const quantity = z.number().finite().nonnegative();
 export const modelPriceRequestSchema = z.object({
   kind: z.enum(['image', 'video', 'audio']),
-  model: z.string().min(1).describe('Exact model from capabilities. For an unselected video generation use auto with the target duration. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route.'),
+  model: z.string().min(1).describe(SEEDANCE_SELECTION + ' Exact model from capabilities. For an unselected video generation use auto with the target duration. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route.'),
   draft_task_id: z.string().regex(kling45TaskPattern).optional().describe('For a Kling 4.5 conversion always include the original Makaron draft task ID to quote its channel. Use 1080p and original duration.'),
   resolution: z.string().optional().describe('Output resolution. Always pass the requested size here, e.g. "2K" for images or "720p" for videos. Omit only to quote the model default.'),
   operation: z.enum(['generate', 'edit', 'extend']).optional(),

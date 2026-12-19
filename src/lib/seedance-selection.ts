@@ -1,0 +1,2 @@
+// Natural-language choices only. The stored/API model ID "seedance" still identifies 2.0.
+export const SEEDANCE_SELECTION = 'When a user asks for Seedance without a version or tier, choose seedance-2.6-flash at 720p. Honor explicit models and sizes. Use 1080p only when explicitly selected or required for delivery. For Seedance 2.5 without a tier or size, explicitly pass seedance-2.5-eco and 720p. The literal ID seedance is legacy 2.0.'

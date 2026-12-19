@@ -2247,7 +2247,8 @@ Generation options:
   --help, -h                Show this help.
 
 Recent model choices:
-  seedance-2.6-flash  Same via EvoLink, up to 1080p, 10 images, 5 videos and 5 audios. Edit one video, extend one video alone.
+  seedance-2.6-flash  Default for unversioned Seedance in chat, 720p. Use 1080p only when requested or required.
+                      EvoLink, 10 images, 5 videos and 5 audios. Edit one video, extend one video alone.
   seedance-2.6  4–30s, 720p/1080p/4k, optional native audio. Up to 30 images, 10 MP4s
                 and 10 MP3/WAV clips (≤30s per modality). Use image-to-video for one
                 or two boundary frames alone. Edit follows source, extend adds footage.

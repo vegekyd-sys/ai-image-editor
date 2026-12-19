@@ -46,8 +46,12 @@ For explicit Muse Video 2 requests keep the selected model, distinguish a locked
 
 Only when explicitly selected, use `kling-4.5` Preview for 3–45 whole seconds. Use no markers for text, one JPG/PNG for a start frame, two for ordered start/end. No last frame alone. Frame aspect follows input. Default 480p is a draft. Promote only on a separate paid request with draft_task_id (owned Makaron task), original duration, 1080p and no media. Quote conversions with the same draft_task_id. Respect the returned expiry (up to 7 days for new drafts). Never regenerate or switch providers to recover a draft.
 
+## Seedance selection
+
+When the user names only Seedance, use `seedance-2.6-flash` at 720p for pricing, generation, editing, extension and Retake. Honor explicit model and size choices. Use 1080p only for an explicit selection or a required delivery size. High quality alone stays at 720p. When the user names Seedance 2.5 without a size, explicitly request Eco at 720p unless they chose another variant. For Retake use the same model for inspection and submission. The literal model ID `seedance` is reserved for 2.0.
+
 ## Seedance 2.5 Eco and video enhancement
 
-`seedance-2.5-eco` is Makaron’s economy delivery route: Seedance 2.5 generates at 480p, then ByteDance Fast enhances the same video. Choose once; `video_resolution` is final delivery: 720p, 1080p (default), 2K or 4K. Poll one root task through generation, enhancement and permanent storage. Preserve the base video on enhancement failure and disclose actual 480p delivery; do not call it native HD. Use `upscale_video` for an existing source without generating a new clip. 6K/8K are listed by the supplier but unavailable until pricing and outputs are verified.
+`seedance-2.5-eco` is Makaron’s economy delivery route: Seedance 2.5 generates at 480p, then ByteDance Fast enhances the same video. Choose once; `video_resolution` is final delivery: 720p, 1080p, 2K or 4K. For chat requests naming 2.5, pass 720p unless a different size is required. Poll one root task through generation, enhancement and permanent storage. Preserve the base video on enhancement failure and disclose actual 480p delivery; do not call it native HD. Use `upscale_video` for an existing source without generating a new clip. 6K/8K are listed by the supplier but unavailable until pricing and outputs are verified.
 
 A user request naming Seedance 2.5 defaults to `seedance-2.5-eco`, including 720p/1080p/2K/4K. Select `seedance-2.5-native` only when the user explicitly requests native output or unenhanced 480p. Do not silently replace Eco with another model.

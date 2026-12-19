@@ -1,3 +1,4 @@
+import { SEEDANCE_SELECTION } from '../lib/seedance-selection';
 import { randomUUID } from 'node:crypto';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from '../lib/nano-banana-3-options';
 import { describeIndependentSvgParts, independentSvgPartsSchema } from '../lib/nano-banana-3-layer-options';
@@ -417,7 +418,7 @@ Tips:
 
   server.tool(
     'makaron_retake_video',
-    'Replace a numeric interval in one video and automatically return the complete video. Grok edits selections <=8.5s with source video only, Google Omni edits selections <=15s, and MiniMax H3 rebuilds via video references. These models have no native endpoint locks in Retake. Wan 3.0 Standard/Prime can rebuild the interval via reference-guided generation, without native endpoint locks. HappyWan Standard uses native Alibaba Model Studio edit at 480p/720p/1080p, with at least 2s of source and context and no exact frame locks. Explicit seedance-2.6 and seedance-2.6-flash use native EvoLink video editing with a source and context of at least 4s, 720p by default, 1080p or standard-only 4k. Preserve original sound by default or generate sound inside the selection. Use up to six creative reference images. No exact final or middle frame lock. Seedance 2.5 Flash: source >=4s, 480p/720p, original or generated selected audio; no exact final/middle-frame locks. Default Kling 4.0 at 720p, source >=3s, original audio only (kling-4-flash: same rules, 720p, lower cost, explicit opt-in); choose another supported model explicitly for generated audio. Original audio and total duration are preserved. Poll makaron_get_video_status with the root taskId; do not submit again to retry delivery. Seconds use the original source timebase.',
+    SEEDANCE_SELECTION + ' Replace a numeric interval in one video and automatically return the complete video. Grok edits selections <=8.5s with source video only, Google Omni edits selections <=15s, and MiniMax H3 rebuilds via video references. These models have no native endpoint locks in Retake. Wan 3.0 Standard/Prime can rebuild the interval via reference-guided generation, without native endpoint locks. HappyWan Standard uses native Alibaba Model Studio edit at 480p/720p/1080p, with at least 2s of source and context and no exact frame locks. Explicit seedance-2.6 and seedance-2.6-flash use native EvoLink video editing with a source and context of at least 4s, 720p by default, 1080p or standard-only 4k. Preserve original sound by default or generate sound inside the selection. Use up to six creative reference images. No exact final or middle frame lock. Seedance 2.5 Flash: source >=4s, 480p/720p, original or generated selected audio; no exact final/middle-frame locks. Default Kling 4.0 at 720p, source >=3s, original audio only (kling-4-flash: same rules, 720p, lower cost, explicit opt-in); choose another supported model explicitly for generated audio. Original audio and total duration are preserved. Poll makaron_get_video_status with the root taskId; do not submit again to retry delivery. Seconds use the original source timebase.',
     {
       video_url: z.string().url(),
       start: z.number().nonnegative(),
@@ -456,6 +457,7 @@ IMPORTANT:
 - happywan — Alibaba Model Studio Standard, 480p/720p/1080p, integer 2–45s. Text or up to 50 images, 10 videos and 10 audio references. Use generate, source-length edit, or forward extend (only video inputs, returns the new segment). The first video is the edit/extend source. Optional native audio.
 - Explicit magi-2 uses Sand AI via EvoLink at 1080p, integer 4–30s (default 5s). Omit media for text-to-video, or combine up to 10 images, 5 videos and 5 audio clips as feature references. Videos and WAV/MP3 audio are 2–30s each and ≤30s combined per media kind. Use <<<audio_N>>> to assign audio references. Use generate and always provide a non-blank script of at most 15,000 characters.
 - When images are provided, script should use <<<media_N>>> format (from makaron_write_video_script output). Text-to-video scripts should not invent media markers.
+- ${SEEDANCE_SELECTION}
 - Default model is kling-4-flash (Kling 4.0 Flash, 720p, integer 3-20s). Kling 4.0 / Flash scripts must be 2500 characters or fewer, markers included; reference videos may be written as <<<video_N>>>. Without an explicit model, use seedance-2.5 for 21-30s and kling-4 for 1080p.
 - Video timing depends on the selected model: Kling 4.0 Flash usually finishes in about 1-2 minutes; fal H3 Turbo and fal H3 Max usually finish in tens of seconds; Max with video references may take around 1-2 minutes. Queue and saving time can vary; other providers may take 3-5 minutes; Grok is optimized for substantially faster generation; Gemini Omni is usually around 30-70 seconds plus Storage handoff. Use makaron_get_video_status to poll and measure the actual elapsed time.
 - Duration: omit for smart mode. fal H3 Max supports integer 5-15s; fal H3 Turbo supports exactly 5/10/15s. Both default to 5s. Seedance 2.5 supports 4-30s; Wan 3.0 supports 2-30s; SeeDance 2.0 and MiniMax H3 support 4-15s; Kling 4.0 supports integer 3-30s in one call (Flash 3-20s); Grok 1.5 supports 1-15s; Gemini Omni supports 3-15s.
@@ -466,7 +468,7 @@ Models:
 - seedance-fast — SeeDance 2.0 Fast via Evolink, 480p/720p, default 720p
 - seedance-mini — SeeDance 2.0 Mini via Evolink, lower-cost 480p/720p route for drafts and multi-size tests
 - seedance — SeeDance 2.0 standard via Evolink, supports 480p/720p/1080p
-- seedance-2.5-eco — Seedance 2.5 480p then automatic ByteDance Fast enhancement to 720p, 1080p (default), 2K or 4K, one root task; lower cost than native HD.
+- seedance-2.5-eco — Seedance 2.5 480p then automatic ByteDance Fast enhancement to 720p, 1080p (API default), 2K or 4K, one root task; lower cost than native HD.
 - seedance-2.5-flash — EvoLink 4–30s, 480p/720p (default720p), 10 images/5 videos/5 audios, reference generation or edit (source 4–30s). No extend, draft, MOV or web search. First/last-frame mode requires imageWorkflow=image-to-video with1–2 images.
 - seedance-2.5 — public default remains Eco; use seedance-2.5-native explicitly for native480p(default)/720p/1080p/4k EvoLink generation, edit and extend. Native4K is not enhancement; native1080p/4k MP4 uses10bit HEVC and requires compatible playback.
 - wan-3.0 — Wan 3.0 via MuleRouter, 2-30s, 480p/720p/1080p/2k/4k, native audio, up to 10 image + 5 video + 5 audio feature references; 2k/4k use FlashVSR automatically
@@ -585,7 +587,8 @@ Kling 4.0 supports direct video editing for a 3-30s source (Kling 4.0 Flash: 3-2
 
 IMPORTANT:
 - videoUrl must be publicly accessible and meet the selected model limits. Kling 4.0: MP4/MOV, 3-30s, <=200MB, 720-2160px per side, 24-60fps. Kling 4.0 Flash: same, but 3-20s.
-- SeeDance video editing requires target ≤15s and ≤1080p input video, matching the normal frontend upload flow.
+- For unversioned Seedance use makaron_create_video with videoModel seedance-2.6-flash, videoResolution 720p by default and operation edit.
+- SeeDance 2.0 video editing requires target ≤15s and ≤1080p input video, matching the normal frontend upload flow.
 - When referType is "base": the video is the starting point for editing. Images serve as additional references only (no first_frame).
 - When referType is "feature": the video provides style/motion reference. Images define the actual content.
 - For videoModel "seedance-fast", "seedance-mini", or "seedance", use referType "feature" (default for SeeDance). For Kling 4.0 and Kling 4.0 Flash, base maps to the typed edit route.
