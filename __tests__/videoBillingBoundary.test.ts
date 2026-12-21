@@ -2,16 +2,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createVideo } from '@/lib/skills/create-video'
 import { probeMP4Duration } from '@/lib/mp4-probe'
 
-beforeEach(() => { vi.stubEnv('MULEROUTER_API_KEY', 'test-key') })
+beforeEach(() => { vi.stubEnv('MIOROUTER_API_KEY', 'test-key') })
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
-function task() { return new Response(JSON.stringify({ task_info: { id: '00000000-0000-4000-8000-000000000001', status: 'pending' } })) }
+function task() { return new Response(JSON.stringify({ code: '200', output: { task_id: 'task_1', task_status: 'PENDING' } })) }
 
 it('resolves smart duration and selected images before reserving, then submits the same duration', async () => {
   const order: string[] = []
   const fetcher = vi.fn(async (_url: unknown, options?: RequestInit) => {
     expect(order).toEqual(['billing'])
     const body = JSON.parse(String(options?.body))
-    expect(body.duration).toBe(5)
+    expect(body.model).toBe('mtree/Berry1.0')
+    expect(body.input.payload.duration).toBe(5)
     order.push('provider')
     return task()
   })

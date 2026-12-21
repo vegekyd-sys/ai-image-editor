@@ -2154,7 +2154,7 @@ function createGenerateAnimationTool(
           if (resolvedAudioRefs.error) {
             return { success: false as const, message: resolvedAudioRefs.error };
           }
-          if (resolvedAudioRefs.audioUrls.length > 0 && videoRoute.provider !== 'seedance' && videoRoute.provider !== 'mulerouter' && videoRoute.provider !== 'minimax' && videoRoute.provider !== 'fal-sync' && videoModel !== 'fal-h3-max' && !isMagi2 && !isHappyWan && !isMuseOrSeed26) {
+          if (resolvedAudioRefs.audioUrls.length > 0 && videoRoute.provider !== 'seedance' && videoRoute.provider !== 'miorouter' && videoRoute.provider !== 'minimax' && videoRoute.provider !== 'fal-sync' && videoModel !== 'fal-h3-max' && !isMagi2 && !isHappyWan && !isMuseOrSeed26) {
             return {
               success: false as const,
               message: videoRoute.provider === 'google-omni'

@@ -6,7 +6,7 @@ vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: mocks.admin }))
 
 beforeEach(() => {
   vi.stubEnv('CRON_SECRET', 'test-secret')
-  vi.stubEnv('MULEROUTER_API_KEY', 'synthetic')
+  vi.stubEnv('MIOROUTER_API_KEY', 'synthetic')
   vi.stubEnv('FAL_KEY', 'synthetic')
   mocks.insert.mockReset().mockResolvedValue({ error: null })
   mocks.from.mockReset().mockReturnValue({ insert: mocks.insert })
@@ -38,13 +38,13 @@ describe('health-check under server-only RLS', () => {
   })
   it('persists each failed health result using the service client', async () => {
     vi.stubEnv('FAL_KEY', '')
-    vi.stubEnv('MULEROUTER_API_KEY', '')
+    vi.stubEnv('MIOROUTER_API_KEY', '')
     const response = await GET(request())
     expect(response.status).toBe(200)
     expect((await response.json()).unhealthy).toBe(2)
     expect(mocks.admin).toHaveBeenCalledOnce()
     expect(mocks.from.mock.calls).toEqual([['health_alerts'], ['health_alerts']])
-    expect(mocks.insert.mock.calls.map(c => c[0].service)).toEqual(['mulerouter_image_key', 'fal_rotation_key'])
+    expect(mocks.insert.mock.calls.map(c => c[0].service)).toEqual(['miorouter_image_key', 'fal_rotation_key'])
   })
   it('reports returned PostgREST persistence errors without leaking details', async () => {
     vi.stubEnv('FAL_KEY', '')

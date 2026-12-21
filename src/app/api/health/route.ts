@@ -124,7 +124,7 @@ async function checkOpenRouter(): Promise<ServiceResult> {
 
 // These are configuration checks, not proof that a paid generation succeeds.
 // Release acceptance must still run actual Spicy edits and fal camera rotation.
-function checkImageProviderKey(envVar: 'MULEROUTER_API_KEY' | 'FAL_KEY'): ServiceResult {
+function checkImageProviderKey(envVar: 'MIOROUTER_API_KEY' | 'FAL_KEY'): ServiceResult {
   return process.env[envVar]?.trim()
     ? { status: 'healthy', latency: 0 }
     : unavailable(`${envVar} not set`)
@@ -204,7 +204,7 @@ export async function GET() {
     supabaseStorage,
     gemini,
     openrouter,
-    mulerouterImage,
+    miorouterImage,
     falRotation,
     kling,
     piapi,
@@ -217,7 +217,7 @@ export async function GET() {
     checkSupabaseStorage(),
     checkGemini(),
     checkOpenRouter(),
-    checkImageProviderKey('MULEROUTER_API_KEY'),
+    checkImageProviderKey('MIOROUTER_API_KEY'),
     checkImageProviderKey('FAL_KEY'),
     checkKling(),
     checkPiAPI(),
@@ -232,7 +232,7 @@ export async function GET() {
     supabase_storage: supabaseStorage,
     gemini,
     openrouter,
-    mulerouter_image: mulerouterImage,
+    miorouter_image: miorouterImage,
     fal_rotation: falRotation,
     kling,
     piapi,

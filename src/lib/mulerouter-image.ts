@@ -1,63 +1,13 @@
-/**
- * MuleRouter CarrotHub image client for the Spicy image family.
- *
- * Official contracts:
- * https://www.mulerouter.ai/docs/api-reference/endpoint/carrothub/qwen-image-edit-spicy/generation
- * https://www.mulerouter.ai/docs/api-reference/endpoint/carrothub/z-image-spicy/generation
- */
-
 import { getImageModelCapability, validateImageModelRequest } from './image-model-capabilities'
+import { MIO_QWEN_EDIT, MIO_Z_IMAGE, queryMioTask, submitMioTask } from './miorouter'
 
-const BASE_URL = 'https://api.mulerouter.ai'
-const QWEN_EDIT_PATH = '/vendors/carrothub/v1/qwen-image-edit-spicy/generation'
-const Z_IMAGE_PATH = '/vendors/carrothub/v1/z-image-spicy/generation'
 const DEFAULT_TIMEOUT_MS = 5 * 60_000
 const DEFAULT_POLL_INTERVAL_MS = 2_000
 const MAX_OUTPUT_BYTES = 30 * 1024 * 1024
 
-type MuleRouterImageStatus = 'pending' | 'processing' | 'completed' | 'failed'
-
-interface MuleRouterImageTask {
-  task_info?: {
-    id?: string
-    status?: MuleRouterImageStatus
-    error?: {
-      code?: number
-      title?: string
-      detail?: string
-    }
-  }
-  images?: string[]
-  error?: unknown
-}
-
-function getApiKey(): string {
-  const key = process.env.MULEROUTER_API_KEY?.trim()
-  if (!key) throw new Error('MULEROUTER_API_KEY not configured')
-  return key
-}
-
 function getPositiveEnvNumber(name: string, fallback: number): number {
   const value = Number(process.env[name])
   return Number.isFinite(value) && value >= 0 ? value : fallback
-}
-
-function readError(data: MuleRouterImageTask): string | undefined {
-  const taskError = data.task_info?.error
-  if (taskError) return taskError.detail || taskError.title || JSON.stringify(taskError)
-  if (typeof data.error === 'string') return data.error
-  if (data.error) return JSON.stringify(data.error)
-  return undefined
-}
-
-async function readResponseData(response: Response): Promise<MuleRouterImageTask> {
-  const raw = await response.text()
-  if (!raw) return {}
-  try {
-    return JSON.parse(raw) as MuleRouterImageTask
-  } catch {
-    return { error: raw.slice(0, 1_000) }
-  }
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -92,103 +42,44 @@ async function safeGetWithRetry(url: string, init: RequestInit = {}, timeoutMs =
   throw new Error(`GET ${parsed.origin}${parsed.pathname} failed${cause?.code ? ` (${cause.code})` : ''}`)
 }
 
-async function createTask(path: string, payload: Record<string, unknown>): Promise<string> {
-  const response = await fetchWithTimeout(`${BASE_URL}${path}`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${getApiKey()}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  })
-  const data = await readResponseData(response)
-  if (!response.ok) {
-    throw new Error(`MuleRouter image API error ${response.status}: ${readError(data) || JSON.stringify(data)}`)
-  }
-  const taskId = data.task_info?.id
-  if (!taskId) throw new Error(`MuleRouter image API did not return task id: ${JSON.stringify(data)}`)
-  return taskId
-}
-
-async function deleteTask(path: string, taskId: string): Promise<void> {
-  if (process.env.MULEROUTER_IMAGE_DELETE_TASKS === 'false') return
-  try {
-    await fetchWithTimeout(`${BASE_URL}${path}/${encodeURIComponent(taskId)}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${getApiKey()}` },
-    }, 15_000)
-  } catch (error) {
-    console.warn('[mulerouter-image] Task cleanup failed:', error instanceof Error ? error.message : error)
-  }
-}
-
-async function waitForTask(path: string, taskId: string): Promise<string> {
-  const timeoutMs = getPositiveEnvNumber('MULEROUTER_IMAGE_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
-  const pollIntervalMs = getPositiveEnvNumber('MULEROUTER_IMAGE_POLL_INTERVAL_MS', DEFAULT_POLL_INTERVAL_MS)
-  const deadline = Date.now() + timeoutMs
-
-  while (Date.now() <= deadline) {
-    const response = await safeGetWithRetry(`${BASE_URL}${path}/${encodeURIComponent(taskId)}`, {
-      headers: { Authorization: `Bearer ${getApiKey()}` },
-    })
-    const data = await readResponseData(response)
-    if (!response.ok) {
-      throw new Error(`MuleRouter image task query error ${response.status}: ${readError(data) || JSON.stringify(data)}`)
-    }
-
-    const status = data.task_info?.status
-    if (status === 'completed') {
-      const imageUrl = data.images?.[0]
-      if (!imageUrl) throw new Error(`MuleRouter image task ${taskId} completed without an image URL`)
-      return imageUrl
-    }
-    if (status === 'failed') {
-      throw new Error(`MuleRouter image task ${taskId} failed: ${readError(data) || 'unknown provider error'}`)
-    }
-    if (status !== 'pending' && status !== 'processing') {
-      throw new Error(`MuleRouter image task ${taskId} returned unexpected status: ${String(status)}`)
-    }
-    await sleep(pollIntervalMs)
-  }
-
-  throw new Error(`MuleRouter image task ${taskId} timed out after ${timeoutMs}ms`)
-}
-
 async function downloadImageAsDataUrl(url: string): Promise<string> {
   // Retrying an output GET is safe and avoids losing a completed paid task to
   // a transient CDN/TLS failure. Generation POSTs are never retried here.
-  const response = await safeGetWithRetry(url, {}, 60_000)
-  if (!response.ok) throw new Error(`MuleRouter output download failed: HTTP ${response.status}`)
+  const response = await safeGetWithRetry(url, { redirect: 'error' }, 60_000)
+  if (!response.ok) throw new Error(`MioRouter output download failed: HTTP ${response.status}`)
 
   const contentType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
   if (!contentType?.startsWith('image/')) {
-    throw new Error(`MuleRouter output is not an image: ${contentType || 'missing content-type'}`)
+    throw new Error(`MioRouter output is not an image: ${contentType || 'missing content-type'}`)
   }
   const contentLength = Number(response.headers.get('content-length'))
   if (Number.isFinite(contentLength) && contentLength > MAX_OUTPUT_BYTES) {
-    throw new Error(`MuleRouter output is too large: ${contentLength} bytes`)
+    throw new Error(`MioRouter output is too large: ${contentLength} bytes`)
   }
 
   const bytes = Buffer.from(await response.arrayBuffer())
-  if (bytes.length === 0) throw new Error('MuleRouter output image is empty')
-  if (bytes.length > MAX_OUTPUT_BYTES) throw new Error(`MuleRouter output is too large: ${bytes.length} bytes`)
+  if (bytes.length === 0) throw new Error('MioRouter output image is empty')
+  if (bytes.length > MAX_OUTPUT_BYTES) throw new Error(`MioRouter output is too large: ${bytes.length} bytes`)
   return `data:${contentType};base64,${bytes.toString('base64')}`
 }
 
-async function runTask(path: string, payload: Record<string, unknown>): Promise<string> {
-  const startedAt = Date.now()
-  const taskId = await createTask(path, payload)
-  console.log(`[mulerouter-image] created ${path.includes('qwen') ? 'qwen-edit-spicy' : 'z-image-spicy'} task ${taskId}`)
+async function runTask(model: typeof MIO_QWEN_EDIT | typeof MIO_Z_IMAGE, payload: Record<string, unknown>): Promise<string> {
+  const timeoutMs = getPositiveEnvNumber('MULEROUTER_IMAGE_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
+  const pollMs = getPositiveEnvNumber('MULEROUTER_IMAGE_POLL_INTERVAL_MS', DEFAULT_POLL_INTERVAL_MS)
+  let task = await submitMioTask(model, payload)
+  const deadline = Date.now() + timeoutMs
+  console.log(`[miorouter-image] created ${model} task ${task.id}`)
   try {
-    const imageUrl = await waitForTask(path, taskId)
-    const image = await downloadImageAsDataUrl(imageUrl)
-    console.log(`[mulerouter-image] ${path.includes('qwen') ? 'qwen-edit-spicy' : 'z-image-spicy'} completed in ${((Date.now() - startedAt) / 1_000).toFixed(1)}s`)
-    await deleteTask(path, taskId)
-    return image
+    while (task.status === 'pending' || task.status === 'processing') {
+      if (Date.now() >= deadline) throw new Error(`Timed out after ${timeoutMs}ms`)
+      await sleep(pollMs)
+      task = await queryMioTask(model, task.id)
+    }
+    if (!task.url) throw new Error(task.error || 'No image returned')
+    // MioRouter documents no DELETE endpoint. Keep the receipt for recovery.
+    return await downloadImageAsDataUrl(task.url)
   } catch (error) {
-    // A paid task may have completed even when its CDN download failed.
-    // Preserve it for manual recovery instead of deleting the only result.
-    throw new Error(`MuleRouter image task ${taskId} was preserved after an incomplete local result. Do not submit again automatically. ${error instanceof Error ? error.message : String(error)}`)
+    throw new Error(`MioRouter image task ${task.id} was preserved. Do not submit again automatically. ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -207,7 +98,7 @@ function dimensionsForAspectRatio(aspectRatio?: string): { width: number; height
 }
 
 export function isMuleRouterImageAvailable(): boolean {
-  return Boolean(process.env.MULEROUTER_API_KEY?.trim())
+  return Boolean(process.env.MIOROUTER_API_KEY?.trim())
 }
 
 export function muleRouterQwenInputs(input: { image?: string; references?: { url: string }[] }): string[] {
@@ -226,20 +117,14 @@ export async function generateWithMuleRouterQwenEdit(images: string[], prompt: s
   if (images.length < 1 || images.length > getImageModelCapability('qwen-spicy').maxInputImages!) {
     throw new Error('Qwen Image Edit Spicy requires 1-3 input images')
   }
-  return runTask(QWEN_EDIT_PATH, {
-    image: images[0],
-    ...(images.length > 1 ? { reference_images: images.slice(1) } : {}),
-    prompt,
-  })
+  // The edit service can fail fetching its own signed result URLs. Resolve
+  // only that fixed host before a paid POST, leaving ordinary CDN URLs intact.
+  const [image, image_2, image_3] = await Promise.all(images.map(source =>
+    source.startsWith('https://files.miorouter.com/') ? downloadImageAsDataUrl(source) : source
+  ))
+  return runTask(MIO_QWEN_EDIT, { image, image_2, image_3, prompt })
 }
 
 export async function generateWithMuleRouterZImage(prompt: string, aspectRatio?: string): Promise<string> {
-  const dimensions = dimensionsForAspectRatio(aspectRatio)
-  return runTask(Z_IMAGE_PATH, {
-    prompt,
-    ...dimensions,
-    // Makaron already supplies a detailed generation prompt. Rewriting costs an
-    // extra API call and can weaken prompt fidelity, so it is opt-in here.
-    prompt_extend: process.env.MULEROUTER_Z_IMAGE_PROMPT_EXTEND === 'true',
-  })
+  return runTask(MIO_Z_IMAGE, { prompt, ...dimensionsForAspectRatio(aspectRatio) })
 }

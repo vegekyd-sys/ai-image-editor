@@ -1,14 +1,11 @@
-/**
- * MuleRouter CarrotHub video client for Wan 3.0 and Wan 3.0 Prime.
- * 2K/4K resolutions switch to each model's FlashVSR/Pro endpoint.
- *
- * Official contracts:
- * https://www.mulerouter.ai/docs/api-reference/endpoint/carrothub/w3.0-video/generation
- * https://www.mulerouter.ai/docs/api-reference/endpoint/carrothub/w3.0-video-prime/generation
- * https://www.mulerouter.ai/docs/api-reference/endpoint/carrothub/w3.0-video-pro/generation
- * https://www.mulerouter.ai/docs/api-reference/endpoint/carrothub/w3.0-video-prime-pro/generation
+/** Wan tasks retain the existing Makaron prefixes for all polling and restore paths.
+ * Only unmarked historical tasks still use the original MuleRouter credentials.
  */
+import { MIO_WAN_MODELS } from './miorouter-models'
+import { MioSubmissionRejected, queryMioTask, submitMioTask } from './miorouter'
+import { VideoProviderRejection } from './video-provider-error'
 
+const MIO_MARKER = 'mio-'
 const BASE_URL = 'https://api.mulerouter.ai'
 const STANDARD_PATH = '/vendors/carrothub/v1/w3.0-video/generation'
 const PRIME_PATH = '/vendors/carrothub/v1/w3.0-video-prime/generation'
@@ -19,7 +16,7 @@ const PRIME_TASK_PREFIX = 'mr-wan30-prime-'
 const PRO_TASK_PREFIX = 'mr-wan30-pro-'
 const PRIME_PRO_TASK_PREFIX = 'mr-wan30-prime-pro-'
 
-export type MuleRouterWanModel = 'standard' | 'prime' | 'pro' | 'prime-pro'
+export type MuleRouterWanModel = keyof typeof MIO_WAN_MODELS
 
 export interface MuleRouterVideoTaskInput {
   model: MuleRouterWanModel
@@ -42,13 +39,13 @@ export interface MuleRouterVideoTaskResult {
   error?: string
 }
 
-function getApiKey(): string {
+function legacyApiKey(): string {
   const key = process.env.MULEROUTER_API_KEY
   if (!key) throw new Error('MULEROUTER_API_KEY not configured')
   return key
 }
 
-function getPath(model: MuleRouterWanModel): string {
+function legacyPath(model: MuleRouterWanModel): string {
   if (model === 'prime') return PRIME_PATH
   if (model === 'pro') return PRO_PATH
   if (model === 'prime-pro') return PRIME_PRO_PATH
@@ -113,7 +110,7 @@ export async function createMuleRouterVideoTask(input: MuleRouterVideoTaskInput)
 
   const payload: Record<string, unknown> = {
     prompt,
-    resolution: input.resolution,
+    resolution: input.resolution.toUpperCase(),
     ratio: input.aspectRatio || 'adaptive',
     audio: input.generateAudio ?? true,
     prompt_extend: input.promptExtend ?? true,
@@ -124,32 +121,28 @@ export async function createMuleRouterVideoTask(input: MuleRouterVideoTaskInput)
   // Makaron intentionally uses Wan's feature-reference path for every media
   // input, including a single image. Do not silently reinterpret one image as
   // an opening keyframe (`first_frame`).
-  if (images.length) payload.reference_images = images
-  if (videoUrls.length) payload.reference_videos = videoUrls
-  if (audioUrls.length) payload.reference_audios = audioUrls
+  const media = [
+    ...images.map(url => ({ type: 'reference_image', url })),
+    ...videoUrls.map(url => ({ type: 'reference_video', url })),
+    ...audioUrls.map(url => ({ type: 'reference_audio', url })),
+  ]
+  if (media.length) payload.media = media
 
-  console.log(`[mulerouter] Creating ${model} Wan task: ${images.length} images, ${videoUrls.length} videos, ${audioUrls.length} audios, duration=${input.duration ?? 'smart'}, resolution=${input.resolution}`)
-  const response = await fetch(`${BASE_URL}${getPath(model)}`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${getApiKey()}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
+  const task = await submitMioTask(MIO_WAN_MODELS[model], payload).catch(error => {
+    if (error instanceof MioSubmissionRejected) throw new VideoProviderRejection(error.message)
+    throw error
   })
-  const data = await readResponseData(response)
-  if (!response.ok) {
-    throw new Error(`MuleRouter API error ${response.status}: ${readError(data) || JSON.stringify(data)}`)
-  }
-  const providerTaskId = data?.task_info?.id
-  if (!providerTaskId) throw new Error(`MuleRouter API did not return task id: ${JSON.stringify(data)}`)
-  return wrapTaskId(model, providerTaskId)
+  return wrapTaskId(model, MIO_MARKER + task.id)
 }
 
 export async function getMuleRouterVideoTask(taskId: string): Promise<MuleRouterVideoTaskResult> {
   const { model, providerTaskId } = parseTaskId(taskId)
-  const response = await fetch(`${BASE_URL}${getPath(model)}/${providerTaskId}`, {
-    headers: { Authorization: `Bearer ${getApiKey()}` },
+  if (providerTaskId.startsWith(MIO_MARKER)) {
+    const task = await queryMioTask(MIO_WAN_MODELS[model], providerTaskId.slice(MIO_MARKER.length))
+    return { taskId, status: task.status, videoUrl: task.url, error: task.error }
+  }
+  const response = await fetch(`${BASE_URL}${legacyPath(model)}/${encodeURIComponent(providerTaskId)}`, {
+    headers: { Authorization: `Bearer ${legacyApiKey()}` },
   })
   const data = await readResponseData(response)
   if (!response.ok) {

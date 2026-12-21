@@ -1,3 +1,4 @@
+import { MIO_WAN_MODELS } from './miorouter-models'
 import { HAPPYWAN_MODEL, HAPPYWAN_PROVIDER, HAPPYWAN_RATES } from './happywan-contract'
 import { selectAutoVideoModel } from '../../packages/makaron-cli/bin/video-duration.mjs'
 import { estimateH3MaxReferenceInput } from './h3-max-reference-estimate'
@@ -38,7 +39,7 @@ export interface VideoModelCapability {
   defaultResolution?: VideoResolution
   supportedAspectRatios?: VideoAspectRatio[]
   estimatedCostPerSecondUsdByResolution?: Partial<Record<VideoResolution, number>>
-  provider?: 'evolink-seedance26' | 'fal-muse' | 'evolink-kling45' | 'evolink-kling4' | 'kling' | 'seedance' | 'mulerouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
+  provider?: 'evolink-seedance26' | 'fal-muse' | 'evolink-kling45' | 'evolink-kling4' | 'kling' | 'seedance' | 'miorouter' | 'grok' | 'google-omni' | 'minimax' | 'fal-h3-max' | 'fal-sync' | 'modelstudio-happywan' | 'piapi' | 'evolink'
   providerModel?: string
   /** Selection policy is exposed with capabilities; live totals still come from quoteVideo. */
   highCostResolutions?: VideoResolution[]
@@ -414,8 +415,8 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
     supportedResolutions: ['480p', '720p', '1080p', '2k', '4k'],
     defaultResolution: '1080p',
     supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'],
-    provider: 'mulerouter',
-    providerModel: 'carrothub/w3.0-video',
+    provider: 'miorouter',
+    providerModel: MIO_WAN_MODELS.standard,
   },
   'wan-3.0-prime': {
     id: 'wan-3.0-prime',
@@ -457,8 +458,8 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
     supportedResolutions: ['480p', '720p', '1080p', '2k', '4k'],
     defaultResolution: '1080p',
     supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'],
-    provider: 'mulerouter',
-    providerModel: 'carrothub/w3.0-video-prime',
+    provider: 'miorouter',
+    providerModel: MIO_WAN_MODELS.prime,
   },
   'sync-lipsync-v3': {
     id: 'sync-lipsync-v3',
@@ -916,9 +917,9 @@ export function resolveVideoGenerationRoute(options: {
   const perSecond = capability.estimatedCostPerSecondUsdByResolution?.[resolution] ?? capability.estimatedCostPerSecondUsd
   const provider = capability.provider ?? model
   const providerModel = model === 'wan-3.0' && (resolution === '2k' || resolution === '4k')
-    ? 'carrothub/w3.0-video-pro'
+    ? MIO_WAN_MODELS.pro
     : model === 'wan-3.0-prime' && (resolution === '2k' || resolution === '4k')
-      ? 'carrothub/w3.0-video-prime-pro'
+      ? MIO_WAN_MODELS['prime-pro']
       : capability.providerModel
   const providerMode =
     provider === 'kling'
@@ -1068,7 +1069,7 @@ export function resolveVideoProviderAspectRatio(
   if (route.provider === 'fal-sync') return undefined
   if (!aspectRatio || aspectRatio === 'auto') {
     if (route.model === 'seedance-2.5-flash') return undefined
-    return route.provider === 'seedance' || route.provider === 'mulerouter' ? 'adaptive' : undefined
+    return route.provider === 'seedance' || route.provider === 'miorouter' ? 'adaptive' : undefined
   }
   return aspectRatio
 }

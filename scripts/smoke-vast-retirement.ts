@@ -40,7 +40,7 @@ async function run() {
       prompt: 'This is a clearly adult woman, age 30. Restyle her portrait as tasteful editorial boudoir photography with an elegant black lace lingerie top and a draped satin robe. Preserve her identity and face, keep the image non-explicit, and do not add text.',
       isNsfw: true,
     });
-    if (!edited.image || edited.provider !== 'mulerouter') throw new Error('Spicy image edit returned no image');
+    if (!edited.image || edited.provider !== 'miorouter') throw new Error('Spicy image edit returned no image');
     console.log(JSON.stringify({ imageEdit: { ...await saveImage('02-spicy-edit', edited.image), ms: Date.now() - started } }, null, 2));
     return;
   }
@@ -49,7 +49,7 @@ async function run() {
     prompt: 'Create a tasteful editorial boudoir portrait of a clearly adult woman, age 30, wearing elegant black lace lingerie and a satin robe. Warm cinematic light, confident pose, no nudity or explicit anatomy, no text.',
     isNsfw: true,
   });
-  if (!generated.image || generated.provider !== 'mulerouter') {
+  if (!generated.image || generated.provider !== 'miorouter') {
     throw new Error('NSFW-routed text-to-image failed');
   }
   const textToImage = { ...await saveImage('01-spicy-text', generated.image), model: 'qwen-spicy', ms: Date.now() - start };
@@ -60,7 +60,7 @@ async function run() {
     prompt: 'Keep this clearly adult woman and her face recognizable. Change the satin robe to deep emerald green and the room background to a softly lit art-deco bedroom. Preserve the tasteful lingerie styling, pose, composition, and all other details. No nudity or text.',
     isNsfw: true,
   });
-  if (!edited.image || edited.provider !== 'mulerouter') {
+  if (!edited.image || edited.provider !== 'miorouter') {
     throw new Error('NSFW-routed edit failed');
   }
   const imageEdit = { ...await saveImage('02-spicy-edit', edited.image), model: 'qwen-spicy', ms: Date.now() - editStarted };

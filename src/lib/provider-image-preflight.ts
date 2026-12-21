@@ -51,7 +51,7 @@ export async function readProviderImage(source: string, limit: number, options?:
       || (options?.bflAsset === true && /^delivery\.[a-z0-9-]+\.bfl\.ai$/.test(host))
       || (options?.falAsset === true && (host === 'fal.media' || host.endsWith('.fal.media')))
       || (options?.evolinkAsset === true && host === 'files.evolink.ai')
-      || (options?.muleAsset === true && host === 'mule-router-assets.muleusercontent.com')
+      || (options?.muleAsset === true && (host === 'mule-router-assets.muleusercontent.com' || host === 'files.miorouter.com'))
       || (options?.wavespeedAsset === true && (host === 'wavespeed.ai' || host.endsWith('.wavespeed.ai')))
       || (options?.xaiAsset === true && host === 'vidgen.x.ai'));
 

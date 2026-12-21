@@ -1,20 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 function taskCreated(id: string) {
-  return new Response(JSON.stringify({
-    task_info: {
-      id,
-      status: 'pending',
-      created_at: '2026-08-31T00:00:00Z',
-      updated_at: '2026-08-31T00:00:00Z',
-    },
-  }), { status: 200 })
+  return Response.json({ code: '200', output: { task_id: id, task_status: 'RUNNING' } })
 }
 
-describe('Wan 3.0 MuleRouter integration', () => {
+describe('Wan 3.0 MioRouter integration', () => {
   beforeEach(() => {
     vi.resetModules()
-    vi.stubEnv('MULEROUTER_API_KEY', 'test-mulerouter-key')
+    vi.stubEnv('MULEROUTER_API_KEY', 'legacy-key')
+    vi.stubEnv('MIOROUTER_API_KEY', 'mio-key')
   })
 
   afterEach(() => {
@@ -37,7 +31,7 @@ describe('Wan 3.0 MuleRouter integration', () => {
     expect(normalizeVideoModelId('w3.0-video-pro')).toBe('wan-3.0')
     expect(normalizeVideoModelId('w3.0-video-prime-pro')).toBe('wan-3.0-prime')
     expect(getVideoModelCapability('wan-3.0')).toMatchObject({
-      provider: 'mulerouter',
+      provider: 'miorouter',
       minOutputDuration: 2,
       maxOutputDuration: 30,
       maxReferenceVideoDuration: 15,
@@ -49,19 +43,19 @@ describe('Wan 3.0 MuleRouter integration', () => {
       supportedResolutions: ['480p', '720p', '1080p', '2k', '4k'],
     })
     expect(getVideoModelCapability('wan-3.0-prime')).toMatchObject({
-      provider: 'mulerouter',
+      provider: 'miorouter',
       defaultResolution: '1080p',
       supportedResolutions: ['480p', '720p', '1080p', '2k', '4k'],
     })
-    expect(resolveVideoProviderModel({ model: 'wan-3.0' })).toBe('carrothub/w3.0-video')
-    expect(resolveVideoProviderModel({ model: 'wan-3.0-prime' })).toBe('carrothub/w3.0-video-prime')
-    expect(resolveVideoProviderModel({ model: 'wan-3.0', resolution: '2k' })).toBe('carrothub/w3.0-video-pro')
-    expect(resolveVideoProviderModel({ model: 'wan-3.0-prime', resolution: '4k' })).toBe('carrothub/w3.0-video-prime-pro')
+    expect(resolveVideoProviderModel({ model: 'wan-3.0' })).toBe('mtree/Berry1.0')
+    expect(resolveVideoProviderModel({ model: 'wan-3.0-prime' })).toBe('mtree/Berry1.0_Turbo')
+    expect(resolveVideoProviderModel({ model: 'wan-3.0', resolution: '2k' })).toBe('mtree/Berry1.0_SD')
+    expect(resolveVideoProviderModel({ model: 'wan-3.0-prime', resolution: '4k' })).toBe('mtree/Berry1.0_SD_Turbo')
     expect(validateVideoModelRequest({ model: 'wan-3.0', outputDuration: 1 })).toContain('2 seconds or more')
     expect(validateVideoModelRequest({ model: 'wan-3.0-prime', operation: 'edit' })).toContain('does not expose typed video edit')
   })
 
-  it('rejects Wan reference-plus-output requests before calling MuleRouter', async () => {
+  it('rejects Wan reference-plus-output requests before calling MioRouter', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
 
@@ -82,12 +76,12 @@ describe('Wan 3.0 MuleRouter integration', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('submits Standard native text-to-video with the official MuleRouter field names', async () => {
+  it('submits Standard native text-to-video with the official MioRouter field names', async () => {
     let providerUrl = ''
     let providerBody: Record<string, unknown> | undefined
     vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       providerUrl = String(url)
-      providerBody = JSON.parse(String(init?.body || '{}'))
+      providerBody = JSON.parse(String(init?.body || '{}')).input.payload
       return taskCreated('11111111-1111-4111-8111-111111111111')
     }))
 
@@ -104,19 +98,20 @@ describe('Wan 3.0 MuleRouter integration', () => {
 
     expect(result).toMatchObject({
       success: true,
-      taskId: 'mr-wan30-11111111-1111-4111-8111-111111111111',
-      providerModel: 'carrothub/w3.0-video',
+      taskId: 'mr-wan30-mio-11111111-1111-4111-8111-111111111111',
+      providerModel: 'mtree/Berry1.0',
     })
-    expect(providerUrl).toBe('https://api.mulerouter.ai/vendors/carrothub/v1/w3.0-video/generation')
+    expect(providerUrl).toBe('https://api.miorouter.com/vendors/mtree/Berry1.0/v1/generation')
     expect(providerBody).toMatchObject({
       prompt: expect.stringContaining('paper planet'),
       duration: 2,
-      resolution: '480p',
+      resolution: '480P',
       ratio: '1:1',
       audio: false,
       prompt_extend: true,
     })
     expect(providerBody).not.toHaveProperty('content_filter')
+    expect(providerBody).not.toHaveProperty('disable_content_moderation')
     expect(providerBody).not.toHaveProperty('model')
   })
 
@@ -125,7 +120,7 @@ describe('Wan 3.0 MuleRouter integration', () => {
     let providerBody: Record<string, unknown> | undefined
     vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       providerUrl = String(url)
-      providerBody = JSON.parse(String(init?.body || '{}'))
+      providerBody = JSON.parse(String(init?.body || '{}')).input.payload
       return taskCreated('12121212-1212-4212-8212-121212121212')
     }))
 
@@ -141,23 +136,23 @@ describe('Wan 3.0 MuleRouter integration', () => {
 
     expect(result).toMatchObject({
       success: true,
-      taskId: 'mr-wan30-prime-12121212-1212-4212-8212-121212121212',
-      providerModel: 'carrothub/w3.0-video-prime',
+      taskId: 'mr-wan30-prime-mio-12121212-1212-4212-8212-121212121212',
+      providerModel: 'mtree/Berry1.0_Turbo',
     })
-    expect(providerUrl).toBe('https://api.mulerouter.ai/vendors/carrothub/v1/w3.0-video-prime/generation')
+    expect(providerUrl).toBe('https://api.miorouter.com/vendors/mtree/Berry1.0_Turbo/v1/generation')
     expect(providerBody).toMatchObject({
-      reference_images: ['https://example.com/prime-reference.jpg'],
-      resolution: '480p',
+      media: [{ type: 'reference_image', url: 'https://example.com/prime-reference.jpg' }],
+      resolution: '480P',
     })
     expect(providerBody).not.toHaveProperty('first_frame')
   })
 
-  it('submits Wan 4K through w3.0-video-pro based only on the resolution', async () => {
+  it('submits Wan 4K through Berry1.0_SD based only on the resolution', async () => {
     let providerUrl = ''
     let providerBody: Record<string, unknown> | undefined
     vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       providerUrl = String(url)
-      providerBody = JSON.parse(String(init?.body || '{}'))
+      providerBody = JSON.parse(String(init?.body || '{}')).input.payload
       return taskCreated('22222222-2222-4222-8222-222222222222')
     }))
 
@@ -172,14 +167,14 @@ describe('Wan 3.0 MuleRouter integration', () => {
 
     expect(result).toMatchObject({
       success: true,
-      taskId: 'mr-wan30-pro-22222222-2222-4222-8222-222222222222',
-      providerModel: 'carrothub/w3.0-video-pro',
+      taskId: 'mr-wan30-pro-mio-22222222-2222-4222-8222-222222222222',
+      providerModel: 'mtree/Berry1.0_SD',
     })
-    expect(providerUrl).toBe('https://api.mulerouter.ai/vendors/carrothub/v1/w3.0-video-pro/generation')
-    expect(providerBody).toMatchObject({ resolution: '4k', duration: 3 })
+    expect(providerUrl).toBe('https://api.miorouter.com/vendors/mtree/Berry1.0_SD/v1/generation')
+    expect(providerBody).toMatchObject({ resolution: '4K', duration: 3 })
   })
 
-  it('submits Wan Prime 2K through w3.0-video-prime-pro based only on the resolution', async () => {
+  it('submits Wan Prime 2K through Berry1.0_SD_Turbo based only on the resolution', async () => {
     let providerUrl = ''
     vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
       providerUrl = String(url)
@@ -197,16 +192,16 @@ describe('Wan 3.0 MuleRouter integration', () => {
 
     expect(result).toMatchObject({
       success: true,
-      taskId: 'mr-wan30-prime-pro-23232323-2323-4323-8323-232323232323',
-      providerModel: 'carrothub/w3.0-video-prime-pro',
+      taskId: 'mr-wan30-prime-pro-mio-23232323-2323-4323-8323-232323232323',
+      providerModel: 'mtree/Berry1.0_SD_Turbo',
     })
-    expect(providerUrl).toBe('https://api.mulerouter.ai/vendors/carrothub/v1/w3.0-video-prime-pro/generation')
+    expect(providerUrl).toBe('https://api.miorouter.com/vendors/mtree/Berry1.0_SD_Turbo/v1/generation')
   })
 
   it('drops a generic enabled content-filter default before submitting Wan', async () => {
     let providerBody: Record<string, unknown> | undefined
     vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      providerBody = JSON.parse(String(init?.body || '{}'))
+      providerBody = JSON.parse(String(init?.body || '{}')).input.payload
       return taskCreated('24242424-2424-4424-8424-242424242424')
     }))
 
@@ -221,12 +216,13 @@ describe('Wan 3.0 MuleRouter integration', () => {
 
     expect(result).toMatchObject({ success: true })
     expect(providerBody).not.toHaveProperty('content_filter')
+    expect(providerBody).not.toHaveProperty('disable_content_moderation')
   })
 
   it('drops a serialized false content-filter value before submitting Wan', async () => {
     let providerBody: Record<string, unknown> | undefined
     vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      providerBody = JSON.parse(String(init?.body || '{}'))
+      providerBody = JSON.parse(String(init?.body || '{}')).input.payload
       return taskCreated('25252525-2525-4525-8525-252525252525')
     }))
     const { createVideo } = await import('@/lib/skills/create-video')
@@ -239,13 +235,14 @@ describe('Wan 3.0 MuleRouter integration', () => {
     })
     expect(result).toMatchObject({ success: true })
     expect(providerBody).not.toHaveProperty('content_filter')
+    expect(providerBody).not.toHaveProperty('disable_content_moderation')
   })
 
   it('uses reference mode for one image and mixed media on Wan and Prime', async () => {
     const bodies: Record<string, unknown>[] = []
     vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       if (init?.method !== 'POST') return new Response(new Uint8Array(), { status: 200 })
-      bodies.push(JSON.parse(String(init.body || '{}')))
+      bodies.push(JSON.parse(String(init.body || '{}')).input.payload)
       return taskCreated(`33333333-3333-4333-8333-33333333333${bodies.length}`)
     }))
 
@@ -258,8 +255,8 @@ describe('Wan 3.0 MuleRouter integration', () => {
     })
     expect(imageResult.success).toBe(true)
     expect(bodies[0]).toMatchObject({
-      reference_images: ['https://example.com/portrait.jpg'],
-      resolution: '1080p',
+      media: [{ type: 'reference_image', url: 'https://example.com/portrait.jpg' }],
+      resolution: '1080P',
     })
     expect(bodies[0]).not.toHaveProperty('first_frame')
     expect(String(bodies[0].prompt)).toContain('Image 1 slowly comes alive')
@@ -276,10 +273,12 @@ describe('Wan 3.0 MuleRouter integration', () => {
     })
     expect(mixedResult.success).toBe(true)
     expect(bodies[1]).toMatchObject({
-      reference_images: ['https://example.com/subject.jpg'],
-      reference_videos: ['https://example.com/motion.mp4'],
-      reference_audios: ['https://example.com/beat.mp3'],
-      resolution: '1080p',
+      media: [
+        { type: 'reference_image', url: 'https://example.com/subject.jpg' },
+        { type: 'reference_video', url: 'https://example.com/motion.mp4' },
+        { type: 'reference_audio', url: 'https://example.com/beat.mp3' },
+      ],
+      resolution: '1080P',
     })
     expect(String(bodies[1].prompt)).toContain('Image 1 as the subject')
     expect(String(bodies[1].prompt)).toContain('Video 1 for motion')
@@ -294,8 +293,8 @@ describe('Wan 3.0 MuleRouter integration', () => {
     })
     expect(proImageResult.success).toBe(true)
     expect(bodies[2]).toMatchObject({
-      reference_images: ['https://example.com/pro-portrait.jpg'],
-      resolution: '4k',
+      media: [{ type: 'reference_image', url: 'https://example.com/pro-portrait.jpg' }],
+      resolution: '4K',
     })
     expect(bodies[2]).not.toHaveProperty('first_frame')
   })
@@ -303,7 +302,7 @@ describe('Wan 3.0 MuleRouter integration', () => {
   it('uses the existing post-selection harness when the timeline exceeds the model limit', async () => {
     const bodies: Record<string, unknown>[] = []
     vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body || '{}')))
+      bodies.push(JSON.parse(String(init?.body || '{}')).input.payload)
       const suffix = String(bodies.length).padStart(12, '0')
       return taskCreated(`44444444-4444-4444-8444-${suffix}`)
     }))
@@ -320,14 +319,34 @@ describe('Wan 3.0 MuleRouter integration', () => {
     })
     expect(imageOnly.success).toBe(true)
     expect(bodies[0]).toMatchObject({
-      reference_images: ['https://example.com/original-media-4.jpg'],
+      media: [{ type: 'reference_image', url: 'https://example.com/original-media-4.jpg' }],
     })
     expect(bodies[0]).not.toHaveProperty('reference_videos')
   })
 
-  it('polls native and FlashVSR task ids against their matching endpoint', async () => {
+  it.each([
+    ['mr-wan30-', 'Berry1.0'],
+    ['mr-wan30-prime-', 'Berry1.0_Turbo'],
+    ['mr-wan30-pro-', 'Berry1.0_SD'],
+    ['mr-wan30-prime-pro-', 'Berry1.0_SD_Turbo'],
+  ])('polls new %s tasks with the Mio key and original model', async (prefix, model) => {
+    const url = 'https://files.miorouter.com/test.mp4'
+    const fetcher = vi.fn().mockResolvedValue(Response.json({
+      code: '200', output: { task_id: 'task_123', task_status: 'SUCCEEDED', video_url: [url] },
+    }))
+    vi.stubGlobal('fetch', fetcher)
+    const { getVideoStatus } = await import('@/lib/skills/get-video-status')
+    await expect(getVideoStatus({ taskId: prefix + 'mio-task_123' })).resolves.toMatchObject({
+      success: true, status: 'completed', videoUrl: url,
+    })
+    expect(fetcher).toHaveBeenCalledWith(`https://api.miorouter.com/vendors/mtree/${model}/v1/generation/task_123`,
+      expect.objectContaining({ method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer mio-key' }) }))
+  })
+
+  it('polls legacy native and FlashVSR task ids against their matching endpoint', async () => {
     const urls: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(init?.headers).toMatchObject({ Authorization: 'Bearer legacy-key' })
       urls.push(String(url))
       return new Response(JSON.stringify({
         task_info: { id: 'x', status: 'completed', created_at: 'x', updated_at: 'x' },

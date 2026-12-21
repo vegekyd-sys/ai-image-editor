@@ -414,7 +414,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   }
   // Agent runtimes may serialize optional booleans as either true or false even
   // when the selected model does not own that option. Wan has no Makaron
-  // content-filter toggle, and its MuleRouter request builder never forwards
+  // content-filter toggle, and its MioRouter request builder never forwards
   // this field, so both values are harmless no-ops. Seedance 2.5 remains the
   // only route where contentFilter changes provider behavior or billing.
   if ((videoOperation === 'edit' || videoOperation === 'extend') && !hasVideoReference) {
@@ -435,7 +435,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
       message: `Google Omni stateful extension supports a maximum cumulative duration of ${GOOGLE_OMNI_MAX_CUMULATIVE_SECONDS} seconds.`,
     };
   }
-  if (hasAudioReference && route.provider !== 'seedance' && route.provider !== 'mulerouter' && route.provider !== 'minimax' && route.provider !== 'fal-sync' && provider !== 'fal-h3-max' && !isMagi2) {
+  if (hasAudioReference && route.provider !== 'seedance' && route.provider !== 'miorouter' && route.provider !== 'minimax' && route.provider !== 'fal-sync' && provider !== 'fal-h3-max' && !isMagi2) {
     return {
       success: false,
       message: route.provider === 'google-omni'
@@ -798,7 +798,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
         providerModel,
         message: `Video rendering task created. Task ID: ${taskId}. Rendering time depends on the selected model. Use makaron_get_video_status to poll.`,
       };
-    } else if (route.provider === 'mulerouter') {
+    } else if (route.provider === 'miorouter') {
       const { createMuleRouterVideoTask } = await import('../mulerouter-video');
       const usesProResolution = route.resolution === '2k' || route.resolution === '4k';
       taskId = await createMuleRouterVideoTask({
@@ -814,13 +814,13 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
         resolution: route.resolution as '480p' | '720p' | '1080p' | '2k' | '4k',
         generateAudio,
       });
-      console.log(`✅ [create_video] ${capability.label} (MuleRouter) task created: ${taskId}`);
+      console.log(`✅ [create_video] ${capability.label} (MioRouter) task created: ${taskId}`);
       return {
         success: true,
         taskId,
         videoModel: provider,
         providerModel: route.providerModel,
-        message: `MuleRouter video task created. Task ID: ${taskId}. Use makaron_get_video_status to poll.`,
+        message: `MioRouter video task created. Task ID: ${taskId}. Use makaron_get_video_status to poll.`,
       };
     } else if (route.provider === 'minimax') {
       const { createMinimaxVideoTask } = await import('../minimax-video');

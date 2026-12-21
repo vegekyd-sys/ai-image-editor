@@ -1,6 +1,6 @@
 import { prepareImageModelRequest } from '../image-model-capabilities'
 /**
- * Qwen Image Edit Spicy — MuleRouter image backend replacing the Vast Qwen route.
+ * Qwen Image Edit Spicy — MioRouter image backend replacing the Vast Qwen route.
  */
 import type { GenerateImageRequest, ModelBackend } from './types'
 import {
@@ -26,7 +26,7 @@ export const qwenSpicyBackend: ModelBackend = {
       image: images.length
         ? await generateWithMuleRouterQwenEdit(images, req.prompt)
         : await generateWithMuleRouterZImage(req.prompt, req.aspectRatio),
-      provider: 'mulerouter',
+      provider: 'miorouter',
     }
   },
 }

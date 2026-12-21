@@ -64,7 +64,7 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
     id: 'qwen-spicy', label: 'Qwen Spicy', autoPriority: 3, maxInputImages: 3,
     textToImageSize: { longSide: 1536, minShortSide: 256 },
     aspectRatio: { kind: 'range', min: 1 / 6, max: 6 }, editAspectRatio: { kind: 'source' },
-    supportsTransparency: false, supportsNsfw: true, promptMode: 'edit', provider: 'mulerouter',
+    supportsTransparency: false, supportsNsfw: true, promptMode: 'edit', provider: 'miorouter',
     notes: 'NSFW routes here directly. Text-to-image uses Z-Image (long side 1536, minimum short side 256); Qwen image editing exposes no hard output-ratio control. Provider may still reject content.',
   },
   gemini: {

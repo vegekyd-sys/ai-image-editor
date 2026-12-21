@@ -471,8 +471,8 @@ Models:
 - seedance-2.5-eco — Seedance 2.5 480p then automatic ByteDance Fast enhancement to 720p, 1080p (API default), 2K or 4K, one root task; lower cost than native HD.
 - seedance-2.5-flash — EvoLink 4–30s, 480p/720p (default720p), 10 images/5 videos/5 audios, reference generation or edit (source 4–30s). No extend, draft, MOV or web search. First/last-frame mode requires imageWorkflow=image-to-video with1–2 images.
 - seedance-2.5 — public default remains Eco; use seedance-2.5-native explicitly for native480p(default)/720p/1080p/4k EvoLink generation, edit and extend. Native4K is not enhancement; native1080p/4k MP4 uses10bit HEVC and requires compatible playback.
-- wan-3.0 — Wan 3.0 via MuleRouter, 2-30s, 480p/720p/1080p/2k/4k, native audio, up to 10 image + 5 video + 5 audio feature references; 2k/4k use FlashVSR automatically
-- wan-3.0-prime — Wan 3.0 Prime fast tier via MuleRouter with the same duration, resolutions, and reference limits; 2k/4k use Prime FlashVSR automatically
+- wan-3.0 — Wan 3.0 via MioRouter, 2-30s, 480p/720p/1080p/2k/4k, native audio, up to 10 image + 5 video + 5 audio feature references; 2k/4k use FlashVSR automatically
+- wan-3.0-prime — Wan 3.0 Prime fast tier via MioRouter with the same duration, resolutions, and reference limits; 2k/4k use Prime FlashVSR automatically
 - grok — one Makaron selector with split xAI routing: Grok Imagine Video 1.5 for text generation (up to 1080p) or feature/reference generation (1-7 images or preset voices, up to 720p, native audio), and Grok Imagine Video for one-video edit/extend (up to 720p)
 - google-omni — Gemini Omni 1.2 Flash via Google, fast 3-15s text/image/video generation, editing, and forward extension with multi-speaker dialogue, 360p/720p/upscaled 1080p/4k, up to 6 image references without a video reference, one video reference for edit/extend, native generated audio, no uploaded audio references
 - minimax-h3 — MiniMax H3 direct API, native text-to-video plus up to 9 image / 3 video / 3 audio references, 4-15s, public 768p/2K, default 768P

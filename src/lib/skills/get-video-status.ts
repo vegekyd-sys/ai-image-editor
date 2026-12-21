@@ -79,10 +79,10 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
         videoUrl: result.videoUrl,
         error: result.error,
         message: result.status === 'completed'
-          ? 'MuleRouter Wan video rendering completed!'
+          ? 'Wan video rendering completed!'
           : result.status === 'failed'
-            ? `MuleRouter Wan video rendering failed: ${result.error || 'Unknown error'}`
-            : 'MuleRouter Wan video is rendering.',
+            ? `Wan video rendering failed: ${result.error || 'Unknown error'}`
+            : 'Wan video is rendering.',
       };
     }
 

@@ -856,8 +856,8 @@ describe('video model reference limits', () => {
   })
 
   it.each([
-    ['wan-3.0', 0.12, 120, 'carrothub/w3.0-video'],
-    ['wan-3.0-prime', 0.196, 196, 'carrothub/w3.0-video-prime'],
+    ['wan-3.0', 0.12, 120, 'mtree/Berry1.0'],
+    ['wan-3.0-prime', 0.196, 196, 'mtree/Berry1.0_Turbo'],
   ] as const)('keeps %s default pricing and routing on native 1080p', (model, costPerSecond, credits, providerModel) => {
     expect(getVideoModelCapability(model)?.estimatedCostPerSecondUsd).toBe(costPerSecond)
     expect(resolveVideoGenerationRoute({ model })).toMatchObject({ resolution: '1080p', providerModel })

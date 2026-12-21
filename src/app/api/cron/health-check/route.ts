@@ -11,7 +11,7 @@ interface CheckResult {
   error?: string;
 }
 
-function checkProviderKey(name: string, envVar: 'MULEROUTER_API_KEY' | 'FAL_KEY'): CheckResult {
+function checkProviderKey(name: string, envVar: 'MIOROUTER_API_KEY' | 'FAL_KEY'): CheckResult {
   const healthy = Boolean(process.env[envVar]?.trim());
   return { name, url: `config:${envVar}`, healthy, latencyMs: 0, error: healthy ? undefined : `${envVar} not set` };
 }
@@ -27,7 +27,7 @@ export async function GET(req: Request) {
   // Configuration only; real paid output is checked in release acceptance.
   // Do not keep polling the retired Vast host after the production cutover.
   const results = [
-    checkProviderKey('mulerouter_image_key', 'MULEROUTER_API_KEY'),
+    checkProviderKey('miorouter_image_key', 'MIOROUTER_API_KEY'),
     checkProviderKey('fal_rotation_key', 'FAL_KEY'),
   ];
   const unhealthy = results.filter(r => !r.healthy);
