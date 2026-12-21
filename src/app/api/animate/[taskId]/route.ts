@@ -106,6 +106,11 @@ export async function GET(
       result = await getMinimaxVideoTask(taskId)
     } else if (redberryTaskModel(taskId)) {
       result = await (await import('@/lib/miorouter-redberry')).getRedberryTask(taskId)
+      // CLI --wait polls this route directly, bypassing the MCP status hook.
+      const owner = 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId
+      if (owner && (result.status === 'completed' || result.status === 'failed')) {
+        await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(owner, taskId, result.status)
+      }
     } else if (happyWanTaskProvider(taskId)) {
       result = { taskId: taskId, ...await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(taskId) }
     } else if (isFalH3Max) {
