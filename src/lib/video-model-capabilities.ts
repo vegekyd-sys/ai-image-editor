@@ -127,8 +127,8 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
     defaultImageWorkflow: 'reference-to-video', supportsExplicitImageToVideo: true, longVideoChunkSeconds: 30,
     supportedResolutions: ['720p', '1080p', '4k'], defaultResolution: '720p',
     supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
-    estimatedCostPerSecondUsdByResolution: { '720p': .313, '1080p': .781, '4k': 1.250 },
-    estimatedInputCostUsdPerVideoSecondByResolution: { '720p': .191, '1080p': .475, '4k': .766 },
+    estimatedCostPerSecondUsdByResolution: { '720p': .293, '1080p': .721, '4k': 1.164 },
+    estimatedInputCostUsdPerVideoSecondByResolution: { '720p': .176, '1080p': .434, '4k': .716 },
     provider: 'evolink-seedance26', providerModel: 'seedance-2.6-text-to-video',
     highCostResolutions: ['4k'], pricing: { requiresReferenceTariff: true, adaptiveEditDuration: true },
   },
@@ -1139,6 +1139,13 @@ export function resolveClosestSupportedAspectRatio(
   return best
 }
 
+export const SEEDANCE26_STANDARD_MULTIPLIER = 1.1
+
+/** EvoLink Standard rounds the combined charge once, including fractional edits. */
+export function seedance26BillableSeconds(output: number, reference: number) {
+  return Math.ceil((output + Math.max(output, reference)) * 10 - 1e-9) / 10
+}
+
 /** Seed/migration estimate only. Live charging and UI quotes must use billing/quoteVideo. */
 export function estimateVideoProviderCostUsd(options: {
   model?: string | null
@@ -1169,7 +1176,13 @@ export function estimateVideoProviderCostUsd(options: {
   // $0.01/s. Generation/reference modes use the 1.5 resolution table above.
   const perSecond = isGrokVideoInput ? 0.07 : route.estimatedCostPerSecondUsd
   if (perSecond == null) return undefined
-  if ((normalizedModel === 'seedance-2.6' || normalizedModel === 'seedance-2.6-flash') && (options.referenceVideoDurationSec ?? 0) > 0) {
+  if (normalizedModel === 'seedance-2.6') {
+    const reference = options.referenceVideoDurationSec ?? 0
+    if (!reference) return options.durationSec * perSecond * SEEDANCE26_STANDARD_MULTIPLIER
+    const rate = capability.estimatedInputCostUsdPerVideoSecondByResolution?.[route.resolution]
+    return rate && seedance26BillableSeconds(options.durationSec, reference) * rate * SEEDANCE26_STANDARD_MULTIPLIER
+  }
+  if (normalizedModel === 'seedance-2.6-flash' && (options.referenceVideoDurationSec ?? 0) > 0) {
     const rate = getVideoModelCapability(normalizedModel).estimatedInputCostUsdPerVideoSecondByResolution?.[route.resolution]
     return rate && (options.durationSec + Math.max(options.durationSec, options.referenceVideoDurationSec!)) * rate
   }

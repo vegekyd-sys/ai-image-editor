@@ -2567,7 +2567,7 @@ function createGenerateAnimationTool(
             provider: skillResult.provider,
             operation: video_operation || 'generate',
             ...(isSeed26 || isRedberry(videoModel) ? { generateAudio: generate_audio ?? true, imageWorkflow: image_workflow } : {}),
-            contentFilter: ['seedance-2.5', 'seedance-2.5-eco'].includes(actualVideoModel) ? content_filter !== false : undefined,
+            contentFilter: actualVideoModel === 'seedance-2.6' ? false : ['seedance-2.5', 'seedance-2.5-eco'].includes(actualVideoModel) ? content_filter !== false : undefined,
             providerUrl: skillResult.videoUrl,
             createdAt: new Date().toISOString(),
             creditsCharged: reservedVideoCredits,

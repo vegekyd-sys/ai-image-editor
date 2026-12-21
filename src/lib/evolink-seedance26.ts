@@ -15,11 +15,11 @@ export async function submitSeedance26(input: CreateVideoInput): Promise<CreateV
   let submitted = false
   try {
     if (!input.userId || !input.onBeforeProviderSubmit || !input.billingRequestId) throw new Error('Authenticated video reservation required.')
-    if (input.previousInteractionId || input.keepOriginalSound || input.retake || input.contentFilter === false ||
+    if (input.previousInteractionId || input.keepOriginalSound || input.retake || (flash && input.contentFilter === false) ||
         input.webSearch || input.videoExtendDirection === 'backward' ||
         input.draftTaskId || input.endFrameOnly || input.motionControl ||
         input.imageWorkflow && !['reference-to-video', 'image-to-video'].includes(input.imageWorkflow))
-      throw new Error('Seedance 2.6 requires standard safety and forward continuation.')
+      throw new Error('Unsupported Seedance 2.6 options. Use forward continuation and omit filter controls on Flash.')
     const { images, videos, audio, prompt } = orderedVideoReferences({ ...input,
       script: input.script.replace(/@(image|video|audio)(\d+)/gi, (_, type, n) => '@' + type[0].toUpperCase() + type.slice(1).toLowerCase() + n),
     }, 'Seedance 2.6')
@@ -69,7 +69,7 @@ export async function submitSeedance26(input: CreateVideoInput): Promise<CreateV
       seconds += length
     }
     await input.onBeforeProviderSubmit({ model, resolution, operation, durationSec: duration,
-      referenceVideoDurationSec: seconds, imageCount: images.length })
+      referenceVideoDurationSec: seconds, imageCount: images.length, ...(!flash && { contentFilter: false }) })
     submitted = true
     const id = await createEvolinkTask({
       model: endpoint, prompt: prompt.replace(/@(Image|Video|Audio)\d+/g, tag => tag.toLowerCase()),

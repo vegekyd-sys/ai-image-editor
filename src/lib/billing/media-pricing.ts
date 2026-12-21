@@ -2,7 +2,7 @@ import { REDBERRY, REDBERRY_TURBO, isRedberry } from '@/lib/redberry-contract'
 import { kling45PriceModel } from '@/lib/kling45-contract'
 import { HAPPYWAN_MODEL, HAPPYWAN_RATES } from '@/lib/happywan-contract'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
-import { getVideoModelCapability, normalizeVideoModelId, resolveVideoGenerationRoute, type VideoGenerationOperation, type VideoResolutionInput } from '@/lib/video-model-capabilities'
+import { SEEDANCE26_STANDARD_MULTIPLIER, seedance26BillableSeconds, getVideoModelCapability, normalizeVideoModelId, resolveVideoGenerationRoute, type VideoGenerationOperation, type VideoResolutionInput } from '@/lib/video-model-capabilities'
 
 export interface MediaPrice {
   id: string
@@ -120,13 +120,26 @@ export async function getMediaPrices(): Promise<MediaPrice[]> {
       for (const resolution of cap.supportedResolutions!) {
         for (const operation of ['generate', 'edit', 'extend']) {
           const id = `video:${model_id}:${resolution}:${operation}`
-          if (!prices.some(row => row.id === id)) prices.push({
-            id, kind: 'video', model_id, resolution, operation,
+          const row = prices.find(price => price.id === id)
+          const standard = model_id === 'seedance-2.6'
+          const rates = {
             output_usd_per_second: cap.estimatedCostPerSecondUsdByResolution![resolution]!,
             video_reference_usd_per_second: cap.estimatedInputCostUsdPerVideoSecondByResolution![resolution]!,
+            unfiltered_multiplier: standard ? SEEDANCE26_STANDARD_MULTIPLIER : 1,
+            updated_at: standard ? 'seedance26-standard-preview-v2' : 'seedance26-evolink-preview-v1',
+          }
+          if (!row) prices.push({
+            id, kind: 'video', model_id, resolution, operation, ...rates,
             input_usd_per_second: 0, input_usd_per_image: 0, free_image_references: cap.maxImageReferences!,
-            markup: 2, unfiltered_multiplier: 1, is_active: true, updated_at: 'seedance26-evolink-preview-v1',
+            markup: 2, is_active: true,
           })
+          // Preview shares the production database. Overlay only the pre-migration Standard rates.
+          else if (standard && row.is_active && row.unfiltered_multiplier === 1 &&
+            ((resolution === '720p' && row.output_usd_per_second === .313 && row.video_reference_usd_per_second === .191) ||
+             (resolution === '1080p' && row.output_usd_per_second === .781 && row.video_reference_usd_per_second === .475) ||
+             (resolution === '4k' && row.output_usd_per_second === 1.25 && row.video_reference_usd_per_second === .766))) {
+            Object.assign(row, rates)
+          }
         }
       }
     }
@@ -159,12 +172,16 @@ export function calculateMediaQuote(price: MediaPrice, input: Omit<VideoQuoteInp
     + referenceVideoDurationSec * (price.input_tokens_per_video_second ?? 0)
     + referenceAudioDurationSec * (price.input_tokens_per_audio_second ?? 0)
   const billableReferenceTokens = Math.max(0, referenceTokens - (price.free_input_tokens ?? 0))
-  const multiplier = input.contentFilter === false ? price.unfiltered_multiplier : 1
+  // Standard always sends content_filter=false, even when quoting before submission.
+  const standard26 = price.model_id === 'seedance-2.6'
+  if (standard26 && price.unfiltered_multiplier !== SEEDANCE26_STANDARD_MULTIPLIER)
+    throw new PricingUnavailableError('Seedance 2.6 Standard needs the current EvoLink tariff.')
+  const multiplier = standard26 || input.contentFilter === false ? price.unfiltered_multiplier : 1
   if (price.video_reference_usd_per_second != null) {
     nonNegative(price.video_reference_usd_per_second, 'video reference rate')
     if (price.video_reference_usd_per_second === 0) throw new PricingUnavailableError('Video reference rate must be positive.')
   }
-  const seed26 = (price.model_id === 'seedance-2.6' || price.model_id === 'seedance-2.6-flash')
+  const seed26 = standard26 || price.model_id === 'seedance-2.6-flash'
   if (seed26 && (referenceVideoDurationSec > 30 || durationSec < 4 || durationSec > 30 ||
       (price.operation !== 'edit' && !Number.isInteger(durationSec)) ||
       (price.operation !== 'generate' && !referenceVideoDurationSec) ||
@@ -182,7 +199,9 @@ export function calculateMediaQuote(price: MediaPrice, input: Omit<VideoQuoteInp
     ? Math.round(referenceVideoDurationSec)
     : price.model_id === 'seedance-2.5-flash' || price.model_id === 'kling-4' && price.operation === 'edit'
       ? Math.ceil(referenceVideoDurationSec) : referenceVideoDurationSec
-  const billedInput = Math.max(billableSourceSeconds, durationSec)
+  const billedInput = standard26 && hasVideoReferenceTariff
+    ? seedance26BillableSeconds(durationSec, referenceVideoDurationSec) - durationSec
+    : Math.max(billableSourceSeconds, durationSec)
   const supplierCostUsd = hasVideoReferenceTariff && price.model_id === 'seedance-2.5-flash' && price.operation === 'edit'
     ? 2 * billableSourceSeconds * price.video_reference_usd_per_second! * multiplier
     : hasVideoReferenceTariff

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createVideo, type CreateVideoInput } from '@/lib/skills/create-video'
 import { getVideoStatus } from '@/lib/skills/get-video-status'
 import { quoteVideo, type MediaPrice } from '@/lib/billing/media-pricing'
-import { validateVideoModelRequest, resolveVideoProviderModel } from '@/lib/video-model-capabilities'
+import { seededMediaPrices } from './helpers/media-prices'
+import { estimateVideoCredits, validateVideoModelRequest, resolveVideoProviderModel } from '@/lib/video-model-capabilities'
 
 const stubs = vi.hoisted(() => ({ streams: vi.fn(), probe: vi.fn(), read: vi.fn(), settle: vi.fn(), receipt: vi.fn() }))
 vi.mock('@/lib/mp4-probe', () => ({ probeMP4Duration: stubs.probe, probeMP4Dimensions: () => ({width:1280,height:720}) }))
@@ -48,7 +49,7 @@ it('distinguishes native text, optional audio, multimodal and boundary frames', 
   expect((await createVideo({ ...req, imageWorkflow: 'image-to-video', images: [img,img] })).providerModel)
     .toBe('seedance-2.6-image-to-video')
   expect(JSON.parse(send.mock.lastCall![1].body)).toEqual({ prompt: 'Sprint', model: 'seedance-2.6-image-to-video', output_format: 'mp4', duration: 5, quality: '720p',
-    image_urls: [img,img], aspect_ratio: 'adaptive', generate_audio: true })
+    image_urls: [img,img], aspect_ratio: 'adaptive', generate_audio: true, content_filter: false })
 })
 it('edits at the first measured duration, remaps sparse references and bills all videos', async () => {
   const result = await createVideo({ ...req, script: '<<<media_3>>> near <<<media_2>>> to <<<audio_1>>>',
@@ -64,11 +65,11 @@ it('extends with a separate source tariff and minimum source padding', async () 
   expect(result.outputDuration).toBe(8)
   expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ model: 'seedance-2.6-video-extend', duration: 8, video_urls: [video] })
   const row: MediaPrice = { kind: 'video', model_id: model, id: 'video:seedance-2.6:720p:extend', resolution: '720p', operation: 'extend',
-    output_usd_per_second: .313, video_reference_usd_per_second: .191,
+    output_usd_per_second: .293, video_reference_usd_per_second: .176,
     input_usd_per_second: 0, input_usd_per_image: 0, free_image_references: 30,
-    markup: 2, unfiltered_multiplier: 1, is_active: true, updated_at: 'test' }
+    markup: 2, unfiltered_multiplier: 1.1, is_active: true, updated_at: 'test' }
   const q = { model, operation: 'extend' as const, durationSec: 8, referenceVideoDurationSec: 6 }
-  expect((await quoteVideo(q, [row])).supplierCostUsd).toBeCloseTo(.191 * 16)
+  expect((await quoteVideo(q, [row])).supplierCostUsd).toBeCloseTo(.176 * 16 * 1.1)
   await expect(quoteVideo(q, [{...row,video_reference_usd_per_second:null}])).rejects.toThrow()
 })
 it('rejects invalid source and control combinations before reservation', async () => {
@@ -124,6 +125,41 @@ it('keeps Flash on its own five routes and rejects unsupported combinations befo
   })) {
     const result = await createVideo({...flash,...input} as CreateVideoInput)
     expect(result).toMatchObject({taskId:'sd26-f-task-unified-123',providerModel:'seedance-2.6-flash-'+mode})
+    expect(JSON.parse(send.mock.lastCall![1].body)).not.toHaveProperty('content_filter')
     expect(send.mock.lastCall![0]).toBe('https://api.evolink.ai/v1/videos/generations')
   }
+})
+
+it('always submits a boolean false for Standard, matching the reserved usage across all five routes', async () => {
+  for (const input of [{}, { images: [img], imageWorkflow: 'image-to-video' },
+    { videoUrls: [video], contentFilter: false }, { videoOperation: 'edit', videoUrl: video },
+    { videoOperation: 'extend', videoUrl: video, contentFilter: true }] as Partial<CreateVideoInput>[]) {
+    expect((await createVideo({ ...req, ...input })).success).toBe(true)
+    expect(reserve.mock.lastCall![0].contentFilter).toBe(false)
+    expect(JSON.parse(send.mock.lastCall![1].body).content_filter).toBe(false)
+  }
+  expect(new Set(send.mock.calls.map(call => JSON.parse(call[1].body).model)).size).toBe(5)
+})
+
+it('matches all nine migrated rates, charges the surcharge once and leaves Flash unchanged', async () => {
+  const rows = seededMediaPrices()
+  const standard = rows.filter(row => row.model_id === model)
+  expect(standard).toHaveLength(9)
+  for (const row of standard) {
+    const resolution = row.resolution as '720p' | '1080p' | '4k'
+    const operation = row.operation as 'generate' | 'extend' | 'edit'
+    const ref = operation === 'generate' ? 0 : operation === 'edit' ? 5.02 : 6.01
+    const args = { model, resolution, operation, durationSec: operation === 'edit' ? ref : 5, referenceVideoDurationSec: ref }
+    const rate = ref ? { '720p': .176, '1080p': .434, '4k': .716 }[resolution] : { '720p': .293, '1080p': .721, '4k': 1.164 }[resolution]
+    const seconds = operation === 'generate' ? 5 : operation === 'edit' ? 10.1 : 11.1
+    const credits = Math.ceil(rate * seconds * 1.1 * 200 - 1e-9)
+    expect(estimateVideoCredits(args)).toBe(credits)
+    for (const contentFilter of [undefined, true, false]) {
+      const quote = await quoteVideo({ ...args, contentFilter }, rows)
+      expect(quote).toMatchObject({ credits, multiplier: 1.1, referenceVideoDurationSec: ref })
+      expect(quote.supplierCostUsd).toBeCloseTo(rate * seconds * 1.1, 10)
+    }
+    await expect(quoteVideo(args, [{...row, unfiltered_multiplier: 1}])).rejects.toThrow(/tariff/)
+  }
+  expect(await quoteVideo({model: 'seedance-2.6-flash', durationSec: 5}, rows)).toMatchObject({credits: 152, multiplier: 1})
 })

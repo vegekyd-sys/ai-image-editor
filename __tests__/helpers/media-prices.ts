@@ -75,6 +75,15 @@ export function seededMediaPrices(): MediaPrice[] {
       input_usd_per_second: 0, input_usd_per_image: 0, free_image_references: Number(n), markup: 2,
       unfiltered_multiplier: 1, is_active: true, updated_at: '2026-12-18T20:00:00Z',
     } as MediaPrice)))
+  const standardSql = readFileSync('supabase/migrations/20261221090000_seedance26_standard_rates.sql', 'utf8')
+  for (const [, res, oldBase, oldRef, base, ref] of standardSql.matchAll(/\('(720p|1080p|4k)', ([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+)\)/g)) {
+    for (const row of seed26.filter(p => p.model_id === 'seedance-2.6' && p.resolution === res &&
+      p.output_usd_per_second === Number(oldBase) && p.video_reference_usd_per_second === Number(oldRef))) {
+      row.output_usd_per_second = Number(base)
+      row.video_reference_usd_per_second = Number(ref)
+      row.unfiltered_multiplier = Number(standardSql.match(/SET[^;]+?unfiltered_multiplier = ([\d.]+)/)?.[1])
+    }
+  }
   const redberrySql = readFileSync('supabase/migrations/20261221080000_redberry_pricing.sql', 'utf8')
   const redberry = [...redberrySql.matchAll(/\('(redberry-1\.0(?:-turbo)?)', '([\w-]+)', ([\d.]+), ([\d.]+)\)/g)]
     .map(([, model_id, resolution, output, input]): MediaPrice => ({

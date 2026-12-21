@@ -2254,6 +2254,7 @@ Recent model choices:
   seedance-2.6  4–30s, 720p/1080p/4k, optional native audio. Up to 30 images, 10 MP4s
                 and 10 MP3/WAV clips (≤30s per modality). Use image-to-video for one
                 or two boundary frames alone. Edit follows source, extend adds footage.
+                Standard quotes include the 10% relaxed-filter surcharge automatically.
   muse-video-2  4–30s, 720p with sound. Up to 20 images, 5 audio clips (first 30s each),
                 5 MP4s (each >=4s, <=30s combined). @Image1, @Audio1, @Video1.
                 --image-workflow image-to-video locks one image alone as first frame.

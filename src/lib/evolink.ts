@@ -136,7 +136,11 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
 
   }
 
-  if (isSeed26) payload.output_format = outputFormat ?? 'mp4'
+  if (isSeed26) {
+    payload.output_format = outputFormat ?? 'mp4'
+    // Only Standard exposes this field, including video-edit used for Retake.
+    if (!model.startsWith('seedance-2.6-flash-')) payload.content_filter = false
+  }
 
   console.log(`[evolink] Creating task: model=${model}, ${images.length} images${videoUrls?.length ? ` + ${videoUrls.length} videos` : ''}${audioUrls?.length ? ` + ${audioUrls.length} audios` : ''}, duration=${duration ?? 'default'}, ratio=${aspectRatio ?? 'default'}`)
 
