@@ -206,9 +206,26 @@ function toUnixSeconds(value) {
   return Number.isFinite(parsed) ? Math.round(parsed / 1_000) : undefined;
 }
 
+// Grok omits zero usage in a fresh unified week. Only recognize the complete
+// weekly response verified against Settings > Usage, never a partial/error payload.
+function isUnusedUnifiedWeek(config, period) {
+  if (config.isUnifiedBillingUser !== true || period?.type !== 'USAGE_PERIOD_TYPE_WEEKLY'
+      || typeof period.start !== 'string' || typeof period.end !== 'string'
+      || period.start !== config.billingPeriodStart || period.end !== config.billingPeriodEnd
+      || ['creditUsagePercent', 'credit_usage_percent', 'used', 'monthlyLimit', 'monthly_limit',
+          'productUsage', 'product_usage', 'includedUsed', 'totalUsed'].some(key => Object.hasOwn(config, key))) {
+    return false;
+  }
+  const start = Date.parse(period.start);
+  const end = Date.parse(period.end);
+  const now = Date.now();
+  return end - start === 7 * 86_400_000 && start <= now && now < end;
+}
+
 function clampPercent(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return undefined;
   const numeric = Number(value);
-  return Number.isFinite(numeric) ? Math.max(0, Math.min(100, numeric)) : undefined;
+  return Number.isFinite(numeric) && numeric >= 0 ? Math.min(100, numeric) : undefined;
 }
 
 export function normalizeGrokUsage(value) {
@@ -224,6 +241,7 @@ export function normalizeGrokUsage(value) {
   const period = config.currentPeriod && typeof config.currentPeriod === 'object'
     ? config.currentPeriod
     : {};
+  if (usedPercent === undefined && isUnusedUnifiedWeek(config, period)) usedPercent = 0;
   const startsAt = toUnixSeconds(period.start ?? config.billingPeriodStart);
   const resetsAt = toUnixSeconds(period.end ?? config.billingPeriodEnd);
   const windowDurationMins = startsAt && resetsAt && resetsAt > startsAt

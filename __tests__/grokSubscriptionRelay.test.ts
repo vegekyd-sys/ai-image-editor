@@ -113,4 +113,40 @@ describe('Grok subscription relay boundary', () => {
       },
     })
   })
+  const start = new Date(Date.now() - 3600000).toISOString()
+  const end = new Date(Date.parse(start) + 7 * 86400000).toISOString()
+  const weekly = {
+    isUnifiedBillingUser: true,
+    currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', start, end },
+    billingPeriodStart: start,
+    billingPeriodEnd: end,
+    prepaidBalance: { val: 0 },
+    onDemandCap: { val: 0 },
+    onDemandUsed: { val: 0 },
+  }
+
+  it('reads the omitted zero percentage only for a complete unified week', () => {
+    expect(normalizeGrokUsage({ config: weekly }).usage).toEqual({
+      usedPercent: 0, remainingPercent: 100, windowDurationMins: 10080,
+      resetsAt: Math.round(Date.parse(end) / 1000), periodType: weekly.currentPeriod.type,
+    })
+    for (const used of [0, 12.5, 100]) {
+      expect(normalizeGrokUsage({ config: { ...weekly, creditUsagePercent: used } }).usage)
+        .toMatchObject({ usedPercent: used, remainingPercent: 100 - used })
+    }
+  })
+
+  it.each([
+    { ...weekly, creditUsagePercent: null },
+    { ...weekly, creditUsagePercent: 'invalid' },
+    { ...weekly, isUnifiedBillingUser: false },
+    { ...weekly, currentPeriod: { ...weekly.currentPeriod, type: 'MONTHLY' } },
+    { ...weekly, billingPeriodEnd: start },
+    { ...weekly, productUsage: [{ usagePercent: 2 }] },
+    { ...weekly, used: { val: 1 } },
+    { ...weekly, currentPeriod: { ...weekly.currentPeriod, start: end } },
+    {},
+  ])('keeps incomplete or contradictory usage unknown %#', (config) => {
+    expect(normalizeGrokUsage({ config }).usage).toBeNull()
+  })
 })
