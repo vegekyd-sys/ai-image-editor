@@ -212,6 +212,7 @@ function isUnusedUnifiedWeek(config, period) {
   if (config.isUnifiedBillingUser !== true || period?.type !== 'USAGE_PERIOD_TYPE_WEEKLY'
       || typeof period.start !== 'string' || typeof period.end !== 'string'
       || period.start !== config.billingPeriodStart || period.end !== config.billingPeriodEnd
+      || ['onDemandCap', 'onDemandUsed', 'prepaidBalance'].some(key => config[key]?.val !== 0)
       || ['creditUsagePercent', 'credit_usage_percent', 'used', 'monthlyLimit', 'monthly_limit',
           'productUsage', 'product_usage', 'includedUsed', 'totalUsed'].some(key => Object.hasOwn(config, key))) {
     return false;

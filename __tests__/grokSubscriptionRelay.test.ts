@@ -138,6 +138,9 @@ describe('Grok subscription relay boundary', () => {
 
   it.each([
     { ...weekly, creditUsagePercent: null },
+    { ...weekly, onDemandCap: undefined },
+    { ...weekly, onDemandUsed: { val: 2 } },
+    { ...weekly, prepaidBalance: {} },
     { ...weekly, creditUsagePercent: 'invalid' },
     { ...weekly, isUnifiedBillingUser: false },
     { ...weekly, currentPeriod: { ...weekly.currentPeriod, type: 'MONTHLY' } },
