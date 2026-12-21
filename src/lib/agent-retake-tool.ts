@@ -1,4 +1,4 @@
-import { SEEDANCE_SELECTION } from './seedance-selection';
+import { SEEDANCE_SELECTION, SEEDANCE_RETAKE_FILTER_GUIDANCE } from './seedance-selection';
 import { createHash } from 'node:crypto';
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -35,6 +35,7 @@ export function createInspectedRetakeVideoTool({ ctx, serializeVideoSubmission, 
       source_observation: z.string().optional().describe('Timestamped visible evidence: subject identity, original camera coverage, selected opening/middle/closing action states, travel direction/contact/occlusion, and uncertainty. Keep contextual boundary states separate. Do not substitute requested changes for observed facts.'),
       model: z.enum(RETAKE_MODELS).default(DEFAULT_RETAKE_MODEL),
       video_resolution: z.enum(['480p','720p','1080p','4k']).optional().describe('Optional HappyWan or Seedance 2.6 output resolution. 4k is only for standard Seedance 2.6. Otherwise use its selected UI resolution or 720p.'),
+      content_filter: z.boolean().optional().describe(SEEDANCE_RETAKE_FILTER_GUIDANCE),
       max_credits: z.number().int().positive().optional().describe('Optional approved HappyWan or Seedance 2.6 Retake credit ceiling, covering both source context and output.'),
       reference_media_indices: z.array(z.number().int().positive()).max(6).optional().describe('Timeline IMAGE references to incorporate into the edited scene, such as the supplied logo, product or ending card. Read their pixels first. Mention each as <<<media_N>>> in prompt. These are creative image references, not screenshot locators, source videos or camera middle keyframes.'),
       end_frame_media_index: z.number().int().positive().optional().describe('The ready IMAGE explicitly selected by the user as the final frame of the whole video. The selection must reach the video end. Pass that existing image directly, mention <<<media_N>>> in prompt, and transition into its actual composition. The provider makes the transition; delivery settles on the original image without regenerating its text/layout. Supported with H3 and Seedance 2.5 or Eco. Do not generate a substitute image. A content reference to integrate inside a scene is reference_media_indices instead.'),
@@ -43,7 +44,7 @@ export function createInspectedRetakeVideoTool({ ctx, serializeVideoSubmission, 
       corrected_boundary_media_indices: z.object({start:z.number().int().positive(),end:z.number().int().positive()}).optional().describe('Optional H3 modify controls when a user-requested correction must also change a defective attribute in the selected opening/closing. Use two inspected source-led images matching those exact source boundary compositions, poses and action states, changing ONLY the explicitly requested attributes. Read both actual images before use. Native Image 1/2; mention both timeline markers in prompt. Not arbitrary new shots, not ordinary creative references, and not the final whole-video asset. Omit when original endpoints are suitable; incompatible with replace, Seedance, or end_frame_media_index.'),
       request_id: z.string().uuid().optional(),
     }),
-    execute: async ({ media_index, start, end, prompt, shot_plan, camera_change, audio_mode = 'original', edit_mode, boundary_mode: legacy_boundary_mode, model, video_resolution, max_credits, request_id, inspection_id, source_observation, reference_media_indices = [], end_frame_media_index, middle_frame_media_index, middle_frame_time, corrected_boundary_media_indices }) => serializeVideoSubmission(async () => {
+    execute: async ({ media_index, start, end, prompt, shot_plan, camera_change, audio_mode = 'original', edit_mode, boundary_mode: legacy_boundary_mode, model, video_resolution, content_filter, max_credits, request_id, inspection_id, source_observation, reference_media_indices = [], end_frame_media_index, middle_frame_media_index, middle_frame_time, corrected_boundary_media_indices }) => serializeVideoSubmission(async () => {
       if (!ctx.userId || !ctx.projectId) return { success: false, message: 'Retake requires an authenticated project.' };
       const boundary_mode = edit_mode ? edit_mode === 'modify' ? 'exact' : 'scene' : legacy_boundary_mode ?? 'exact';
       if (edit_mode && legacy_boundary_mode && legacy_boundary_mode !== boundary_mode) return {success:false,errorCode:'retake_edit_mode_conflict',message:'No provider submitted. Choose edit_mode from user intent; omit boundary_mode. modify preserves endpoints, replace does not lock original endpoints.'};
@@ -53,6 +54,8 @@ export function createInspectedRetakeVideoTool({ ctx, serializeVideoSubmission, 
         repair: { model, edit_mode, omit: fields },
       });
       const seed26 = isSeedance26Retake(model)
+      if (content_filter === false && model !== 'seedance-2.6')
+        return { success: false, errorCode: 'retake_controls_unsupported', message: 'Mature Mode for Retake requires standard Seedance 2.6. Do not silently switch models.' }
       if (video_resolution === '4k' && model !== 'seedance-2.6') return unsupportedControls(['video_resolution'], '4k Retake requires standard Seedance 2.6.')
       if (seed26 && end_frame_media_index) return unsupportedControls(['end_frame_media_index'], 'Seedance 2.6 editing has no native final-frame lock.')
       if (model === 'happywan' && end_frame_media_index) return unsupportedControls(['end_frame_media_index'], 'HappyWan video editing has no native final-frame lock.');
@@ -117,9 +120,9 @@ export function createInspectedRetakeVideoTool({ ctx, serializeVideoSubmission, 
       const resolution = seed26 || model === 'happywan'
         ? video_resolution ?? (ctx.videoModel === model ? ctx.videoResolution : undefined)
         : model === 'seedance-2.5-flash' ? ctx.videoResolution : undefined;
-      const hash = ctx.execution ? createHash('sha256').update(JSON.stringify([ctx.execution.runId, ctx.execution.inputEpoch, media_index, start, end, providerPrompt, model, resolution, camera_change, audio_mode, boundary_mode ?? 'exact', edit_mode, middleFrame, ...(referenceImages.length ? [referenceImages] : []),...(endFrame ? [endFrame] : []),...(correctedBoundaries ? [correctedBoundaries] : [])])).digest('hex') : undefined;
+      const hash = ctx.execution ? createHash('sha256').update(JSON.stringify([ctx.execution.runId, ctx.execution.inputEpoch, media_index, start, end, providerPrompt, model, resolution, camera_change, audio_mode, boundary_mode ?? 'exact', edit_mode, middleFrame, ...(content_filter === false ? ['mature'] : []), ...(referenceImages.length ? [referenceImages] : []),...(endFrame ? [endFrame] : []),...(correctedBoundaries ? [correctedBoundaries] : [])])).digest('hex') : undefined;
       const stableId = hash ? `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}` : undefined;
-      const result = await submit({ images: referenceImages, script: providerPrompt, videoUrl: source.videoUrl,
+      const result = await submit({ ...(content_filter === false ? { contentFilter: false } : {}), images: referenceImages, script: providerPrompt, videoUrl: source.videoUrl,
         retake: { start, end, ...(audio_mode === 'generated' ? {audioMode:audio_mode} : {}), ...(edit_mode ? {editMode:edit_mode} : {}), ...(camera_change ? {cameraChange:true} : {}), ...(boundary_mode === 'scene' ? {boundaryMode:'scene' as const} : {}), ...(middleFrame ? {middleFrame} : {}),...(endFrame ? {endFrame} : {}),...(correctedBoundaries ? {correctedBoundaries} : {}) }, videoModel: model, ...(resolution ? { videoResolution: resolution } : {}), ...((seed26 || model === 'happywan') && max_credits ? { maxCredits: max_credits } : {}), projectId: ctx.projectId, billingRequestId: request_id ?? stableId,
       }, { userId: ctx.userId, apiKeyId: null, toolName: 'retake_video' });
       const snapshotId = result.snapshotId ?? result.taskId?.replace(/^video-retake-/, '');

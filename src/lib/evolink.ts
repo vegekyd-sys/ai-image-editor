@@ -1,7 +1,7 @@
 import { buildMagi2Payload } from './magi2'
 import { buildSeedance25FlashPayload } from './seedance25-flash'
 /**
- * Evolink Seedance 2.0 / 2.5 Video API Client
+ * Evolink Seedance Video API Client
  *
  * Shared client for Evolink-hosted Seedance model families.
  * Seedance API Docs: https://docs.evolink.ai/en/api-manual/video-series/seedance2.0/seedance-2.0-overview
@@ -24,7 +24,7 @@ export interface EvolinkTaskInput {
   generateAudio?: boolean    // default true
   videoUrls?: string[]       // 0-3 reference videos; <=50MB, width/height 300-6000px, frame pixels 409,600-2,086,876
   audioUrls?: string[]       // 0-3 reference audios
-  contentFilter?: boolean    // Seedance 2.5 default true; false costs 10% more
+  contentFilter?: boolean    // Seedance 2.5 / 2.6 Standard: opt-in Mature Mode costs 10% more
   outputFormat?: 'mp4' | 'mov'
   webSearch?: boolean        // Seedance 2.5 text-to-video only
 }
@@ -120,11 +120,11 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
     generate_audio: generateAudio ?? true,
   }
 
-  if (isSeedance25) {
-    payload.content_filter = contentFilter ?? true
-    payload.output_format = outputFormat ?? 'mp4'
-    if (webSearch) payload.model_params = { web_search: true }
+  if (isSeedance25 || isSeed26) payload.output_format = outputFormat ?? 'mp4'
+  if (isSeedance25 || (isSeed26 && !model.startsWith('seedance-2.6-flash-'))) {
+    payload.content_filter = contentFilter !== false
   }
+  if (isSeedance25 && webSearch) payload.model_params = { web_search: true }
 
   if (!isFlash && !isMagi2) {
     if (images.length > 0) payload.image_urls = images
@@ -134,12 +134,6 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
     if (aspectRatio) payload.aspect_ratio = aspectRatio
     if (quality) payload.quality = quality
 
-  }
-
-  if (isSeed26) {
-    payload.output_format = outputFormat ?? 'mp4'
-    // Only Standard exposes this field, including video-edit used for Retake.
-    if (!model.startsWith('seedance-2.6-flash-')) payload.content_filter = false
   }
 
   console.log(`[evolink] Creating task: model=${model}, ${images.length} images${videoUrls?.length ? ` + ${videoUrls.length} videos` : ''}${audioUrls?.length ? ` + ${audioUrls.length} audios` : ''}, duration=${duration ?? 'default'}, ratio=${aspectRatio ?? 'default'}`)

@@ -1,4 +1,4 @@
-import { SEEDANCE_SELECTION } from './seedance-selection';
+import { SEEDANCE_SELECTION, SEEDANCE_FILTER_GUIDANCE } from './seedance-selection';
 import { kling45TaskPattern } from '@/lib/kling45-contract'
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -25,7 +25,7 @@ export const modelPriceRequestSchema = z.object({
   audio_reference_count: quantity.int().max(100).default(0),
   reference_audio_seconds: quantity.optional(),
   output_fps: z.number().finite().min(1).max(60).optional(),
-  content_filter: z.boolean().optional(),
+  content_filter: z.boolean().optional().describe(SEEDANCE_FILTER_GUIDANCE),
   image_quality: z.enum(['auto', 'low', 'medium', 'high']).optional().describe('For FLUX 3.1 Image, pass low for Fast or high for Quality. Omission quotes Fast. Explicitly set low and high on separate requests when comparing both tiers.'),
   image_reasoning_effort: z.enum(['low', 'medium', 'high']).optional(),
   aspect_ratio: z.string().optional(),
@@ -104,6 +104,8 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       const model = selection.model;
       const capability = listVideoModelCapabilities().find(c => c.id === model);
       if (!capability) return unresolved(r, 'unsupported', 'Model is not in the active video registry; no substitution.');
+      if (model === 'seedance-2.6-flash' && r.content_filter === false)
+        return unresolved(r, 'unsupported', 'Seedance 2.6 Flash does not support Mature Mode.');
       const pricing = capability.pricing;
       if (r.options && Object.keys(r.options).length) return unresolved(r, 'unsupported', 'This model does not accept extra quote options. Pass output size in the resolution field.');
       const resolution = r.resolution === 'auto' ? undefined : r.resolution?.toLowerCase() as VideoResolution | undefined;

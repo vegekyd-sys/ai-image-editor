@@ -49,7 +49,7 @@ it('distinguishes native text, optional audio, multimodal and boundary frames', 
   expect((await createVideo({ ...req, imageWorkflow: 'image-to-video', images: [img,img] })).providerModel)
     .toBe('seedance-2.6-image-to-video')
   expect(JSON.parse(send.mock.lastCall![1].body)).toEqual({ prompt: 'Sprint', model: 'seedance-2.6-image-to-video', output_format: 'mp4', duration: 5, quality: '720p',
-    image_urls: [img,img], aspect_ratio: 'adaptive', generate_audio: true, content_filter: false })
+    image_urls: [img,img], aspect_ratio: 'adaptive', generate_audio: true, content_filter: true })
 })
 it('edits at the first measured duration, remaps sparse references and bills all videos', async () => {
   const result = await createVideo({ ...req, script: '<<<media_3>>> near <<<media_2>>> to <<<audio_1>>>',
@@ -69,7 +69,7 @@ it('extends with a separate source tariff and minimum source padding', async () 
     input_usd_per_second: 0, input_usd_per_image: 0, free_image_references: 30,
     markup: 2, unfiltered_multiplier: 1.1, is_active: true, updated_at: 'test' }
   const q = { model, operation: 'extend' as const, durationSec: 8, referenceVideoDurationSec: 6 }
-  expect((await quoteVideo(q, [row])).supplierCostUsd).toBeCloseTo(.176 * 16 * 1.1)
+  expect((await quoteVideo(q, [row])).supplierCostUsd).toBeCloseTo(.176 * 16)
   await expect(quoteVideo(q, [{...row,video_reference_usd_per_second:null}])).rejects.toThrow()
 })
 it('rejects invalid source and control combinations before reservation', async () => {
@@ -113,7 +113,7 @@ it('checks ownership and distinguishes a persisted inference failure from a poll
 
 it('keeps Flash on its own five routes and rejects unsupported combinations before reserve', async () => {
   const flash = { ...req, videoModel: 'seedance-2.6-flash' }
-  for (const input of [{ videoResolution:'4k' }, {images:Array(11).fill(img)}, {videoOperation:'extend',videoUrl:video,images:[img]},
+  for (const input of [{ contentFilter:false }, { videoResolution:'4k' }, {images:Array(11).fill(img)}, {videoOperation:'extend',videoUrl:video,images:[img]},
       {videoOperation:'edit',videoUrls:[video,video]}, {audioUrls:Array(6).fill(audio)}] as Partial<CreateVideoInput>[]) {
     expect((await createVideo({...flash,...input})).success).toBe(false)
   }
@@ -130,13 +130,13 @@ it('keeps Flash on its own five routes and rejects unsupported combinations befo
   }
 })
 
-it('always submits a boolean false for Standard, matching the reserved usage across all five routes', async () => {
+it.each([undefined, true, false])('matches Standard billing and payload on all five routes for filter=%s', async contentFilter => {
   for (const input of [{}, { images: [img], imageWorkflow: 'image-to-video' },
-    { videoUrls: [video], contentFilter: false }, { videoOperation: 'edit', videoUrl: video },
-    { videoOperation: 'extend', videoUrl: video, contentFilter: true }] as Partial<CreateVideoInput>[]) {
-    expect((await createVideo({ ...req, ...input })).success).toBe(true)
-    expect(reserve.mock.lastCall![0].contentFilter).toBe(false)
-    expect(JSON.parse(send.mock.lastCall![1].body).content_filter).toBe(false)
+    { videoUrls: [video] }, { videoOperation: 'edit', videoUrl: video },
+    { videoOperation: 'extend', videoUrl: video }] as Partial<CreateVideoInput>[]) {
+    expect((await createVideo({ ...req, ...input, contentFilter })).success).toBe(true)
+    expect(reserve.mock.lastCall![0].contentFilter).toBe(contentFilter !== false)
+    expect(JSON.parse(send.mock.lastCall![1].body).content_filter).toBe(contentFilter !== false)
   }
   expect(new Set(send.mock.calls.map(call => JSON.parse(call[1].body).model)).size).toBe(5)
 })
@@ -152,12 +152,13 @@ it('matches all nine migrated rates, charges the surcharge once and leaves Flash
     const args = { model, resolution, operation, durationSec: operation === 'edit' ? ref : 5, referenceVideoDurationSec: ref }
     const rate = ref ? { '720p': .176, '1080p': .434, '4k': .716 }[resolution] : { '720p': .293, '1080p': .721, '4k': 1.164 }[resolution]
     const seconds = operation === 'generate' ? 5 : operation === 'edit' ? 10.1 : 11.1
-    const credits = Math.ceil(rate * seconds * 1.1 * 200 - 1e-9)
-    expect(estimateVideoCredits(args)).toBe(credits)
     for (const contentFilter of [undefined, true, false]) {
+      const multiplier = contentFilter === false ? 1.1 : 1
+      const credits = Math.ceil(rate * seconds * multiplier * 200 - 1e-9)
+      expect(estimateVideoCredits({ ...args, contentFilter })).toBe(credits)
       const quote = await quoteVideo({ ...args, contentFilter }, rows)
-      expect(quote).toMatchObject({ credits, multiplier: 1.1, referenceVideoDurationSec: ref })
-      expect(quote.supplierCostUsd).toBeCloseTo(rate * seconds * 1.1, 10)
+      expect(quote).toMatchObject({ credits, multiplier, referenceVideoDurationSec: ref })
+      expect(quote.supplierCostUsd).toBeCloseTo(rate * seconds * multiplier, 10)
     }
     await expect(quoteVideo(args, [{...row, unfiltered_multiplier: 1}])).rejects.toThrow(/tariff/)
   }

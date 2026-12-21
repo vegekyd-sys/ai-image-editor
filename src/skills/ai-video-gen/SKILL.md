@@ -49,6 +49,8 @@ Return a submitted or completed video with the selected model, duration, referen
 
 ## Seedance 2.6
 
+Only an explicit request for Mature Mode on this job or a confirmed Mature Mode retry enables `content_filter: false` (+10%) for quotes and submissions. For Seedance Mature Mode without a version, select `seedance-2.6` Standard at 720p. Flash does not support it. Ask before switching an explicit model. Never infer consent from subject matter or a previous attempt.
+
 When the user names only Seedance, use `seedance-2.6-flash` at 720p for pricing, generation, editing, extension and Retake. Honor explicit model and size choices. Use 1080p only for an explicit selection or a required delivery size. High quality alone stays at 720p. When the user names Seedance 2.5 without a size, explicitly request Eco at 720p unless they chose another variant. Use `seedance-2.6-flash` for Flash (720p/1080p, 10 images, 5 videos, 5 audios, edit one video, extend one video alone). Use `seedance-2.6` for standard. Both bill video inputs at output + max(input, output) seconds. Standard limits follow. Generate 4–30 whole seconds at 720p (default), 1080p or 4k with optional synchronized sound. Use up to 30 reference images, 10 MP4s and 10 MP3/WAV clips, each clip 2–30s, up to 30s per modality. Use @Image1, @Video1 and @Audio1. For fixed boundaries select image-to-video with one or two images alone and auto aspect. Edit follows the first video (at least 4s). Extend adds new footage forward. Preserve the billing request ID across retries.
 
 ## Muse Video 2

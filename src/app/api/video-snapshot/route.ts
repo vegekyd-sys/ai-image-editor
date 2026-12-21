@@ -1,3 +1,4 @@
+import { seedanceContentFilter } from '@/lib/seedance-selection'
 import { isRedberry } from '@/lib/redberry-contract'
 import { kling45TaskPattern } from '@/lib/kling45-contract'
 import { randomUUID } from 'node:crypto'
@@ -355,7 +356,7 @@ export async function POST(req: NextRequest) {
         provider: skillResult.provider,
         operation: videoOperation || 'generate',
         ...(isSeed26 ? { generateAudio: generateAudio ?? true, imageWorkflow } : {}),
-        contentFilter: actualVideoModel === 'seedance-2.6' ? false : actualVideoModel === 'seedance-2.5' ? contentFilter !== false : undefined,
+        contentFilter: seedanceContentFilter(actualVideoModel, contentFilter),
         createdAt: new Date().toISOString(),
         creditsCharged: reservedCredits,
         ...(reservedCredits > 0 || usesReservation ? { billingQuote } : {}),

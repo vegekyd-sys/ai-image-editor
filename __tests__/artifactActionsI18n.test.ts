@@ -81,12 +81,12 @@ describe('buildVideoFailureActions i18n', () => {
   };
 
   for (const locale of Object.keys(matureLabels) as Locale[]) {
-    it(`offers one explicit Mature Mode retry for a Seedance 2.5 moderation failure in ${locale}`, () => {
+    it.each(['seedance-2.5', 'seedance-2.6'])(`offers one explicit Mature Mode retry for %s in ${locale}`, model => {
       const actions = buildVideoFailureActions({
         error: 'Blocked by content safety policy',
         prompt: 'A fashion film by the pool',
         duration: 30,
-        model: 'seedance-2.5',
+        model,
         contentFilter: true,
       }, locale);
 
@@ -94,7 +94,8 @@ describe('buildVideoFailureActions i18n', () => {
       expect(actions[0].label).toBe(matureLabels[locale]);
       expect(actions[1].label).toBe(expectedCopy[locale].explainLabel);
       expect(actions[0].description).toContain('+10%');
-      expect(actions[0].prompt).toContain('seedance-2.5');
+      expect(actions[0].prompt).toContain('model: ' + model);
+      expect(actions[0].policy).toBe('confirm');
       expect(actions[0].prompt).toContain('content_filter: false');
       expect(actions[0].prompt).toContain('+10%');
       expect(actions[0].prompt).toContain('A fashion film by the pool');
@@ -102,12 +103,22 @@ describe('buildVideoFailureActions i18n', () => {
     });
   }
 
-  it('does not offer Mature Mode again after a Mature Mode attempt fails', () => {
+  it('keeps a 2.6 Retake retry on the selected interval', () => {
+    const [action] = buildVideoFailureActions({
+      model: 'seedance-2.6', error: 'Blocked by content safety policy', resolution: '1080p',
+      retake: { start: 1, end: 3, audioMode: 'original', sourceUrl: 'https://example.com/a.mp4' },
+    }, 'zh');
+    expect(action.prompt).toContain('retake_video (start: 1, end: 3');
+    expect(action.prompt).toContain('video_resolution: 1080p');
+    expect(action.prompt).not.toContain('generate_animation');
+  });
+
+  it.each(['seedance-2.5', 'seedance-2.6', 'seedance-2.6-flash'])('does not repeat or offer unsupported Mature Mode for %s', model => {
     const actions = buildVideoFailureActions({
       error: 'Blocked by content safety policy',
       prompt: 'A fashion film by the pool',
-      model: 'seedance-2.5',
-      contentFilter: false,
+      model,
+      contentFilter: model.endsWith('flash') ? undefined : false,
     }, 'en');
 
     expect(actions[0].label).not.toBe('Retry with Mature Mode');

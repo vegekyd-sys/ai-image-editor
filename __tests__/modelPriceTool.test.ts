@@ -62,6 +62,14 @@ describe('read-only Agent price awareness', () => {
     expect(image3k).toMatchObject({ status: 'estimated', resolution: '3K', credits: 17, details: { billableInputImages: 3 } });
     expect([...new Set(db.reads)].sort()).toEqual(['media_pricing', 'token_rates']);
   });
+  it('quotes Seedance 2.6 Mature Mode only on explicit opt-in and never on Flash', async () => {
+    const base = request({ model: 'seedance-2.6', resolution: '720p' });
+    const { estimates } = await quoteRequests({ requests: [
+      base, { ...base, content_filter: false }, { ...base, content_filter: true },
+      { ...base, model: 'seedance-2.6-flash', content_filter: false },
+    ] });
+    expect(estimates).toMatchObject([{ credits: 293 }, { credits: 323 }, { credits: 293 }, { status: 'unsupported' }]);
+  });
   it('preserves public Seedance Eco versus explicit native routing', async () => {
     expect(await estimateModelPrice(request({ model: 'seedance-2.5', resolution: '720p' }))).toMatchObject({ status: 'estimated', model: 'seedance-2.5-eco' });
     expect(await estimateModelPrice(request({ model: 'seedance-2.5-native', resolution: '720p' }))).toMatchObject({ status: 'estimated', model: 'seedance-2.5' });

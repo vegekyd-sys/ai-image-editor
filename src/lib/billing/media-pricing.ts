@@ -2,7 +2,7 @@ import { REDBERRY, REDBERRY_TURBO, isRedberry } from '@/lib/redberry-contract'
 import { kling45PriceModel } from '@/lib/kling45-contract'
 import { HAPPYWAN_MODEL, HAPPYWAN_RATES } from '@/lib/happywan-contract'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
-import { SEEDANCE26_STANDARD_MULTIPLIER, seedance26BillableSeconds, getVideoModelCapability, normalizeVideoModelId, resolveVideoGenerationRoute, type VideoGenerationOperation, type VideoResolutionInput } from '@/lib/video-model-capabilities'
+import { SEEDANCE_MATURE_MULTIPLIER, seedance26BillableSeconds, getVideoModelCapability, normalizeVideoModelId, resolveVideoGenerationRoute, type VideoGenerationOperation, type VideoResolutionInput } from '@/lib/video-model-capabilities'
 
 export interface MediaPrice {
   id: string
@@ -125,8 +125,8 @@ export async function getMediaPrices(): Promise<MediaPrice[]> {
           const rates = {
             output_usd_per_second: cap.estimatedCostPerSecondUsdByResolution![resolution]!,
             video_reference_usd_per_second: cap.estimatedInputCostUsdPerVideoSecondByResolution![resolution]!,
-            unfiltered_multiplier: standard ? SEEDANCE26_STANDARD_MULTIPLIER : 1,
-            updated_at: standard ? 'seedance26-standard-preview-v2' : 'seedance26-evolink-preview-v1',
+            unfiltered_multiplier: standard ? SEEDANCE_MATURE_MULTIPLIER : 1,
+            updated_at: standard ? 'seedance26-standard-preview-v3' : 'seedance26-evolink-preview-v1',
           }
           if (!row) prices.push({
             id, kind: 'video', model_id, resolution, operation, ...rates,
@@ -172,11 +172,10 @@ export function calculateMediaQuote(price: MediaPrice, input: Omit<VideoQuoteInp
     + referenceVideoDurationSec * (price.input_tokens_per_video_second ?? 0)
     + referenceAudioDurationSec * (price.input_tokens_per_audio_second ?? 0)
   const billableReferenceTokens = Math.max(0, referenceTokens - (price.free_input_tokens ?? 0))
-  // Standard always sends content_filter=false, even when quoting before submission.
   const standard26 = price.model_id === 'seedance-2.6'
-  if (standard26 && price.unfiltered_multiplier !== SEEDANCE26_STANDARD_MULTIPLIER)
+  if (standard26 && price.unfiltered_multiplier !== SEEDANCE_MATURE_MULTIPLIER)
     throw new PricingUnavailableError('Seedance 2.6 Standard needs the current EvoLink tariff.')
-  const multiplier = standard26 || input.contentFilter === false ? price.unfiltered_multiplier : 1
+  const multiplier = input.contentFilter === false ? price.unfiltered_multiplier : 1
   if (price.video_reference_usd_per_second != null) {
     nonNegative(price.video_reference_usd_per_second, 'video reference rate')
     if (price.video_reference_usd_per_second === 0) throw new PricingUnavailableError('Video reference rate must be positive.')
@@ -271,6 +270,8 @@ export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: reado
     // for 24fps or underquote a source above 30fps.
     return calculateMediaQuote({ ...price, output_usd_per_second: price.output_usd_per_second * (fps > 30 ? 2 : 1) }, input)
   }
+  if (price.model_id === 'seedance-2.6-flash' && input.contentFilter === false)
+    throw new PricingUnavailableError('Seedance 2.6 Flash does not support Mature Mode.')
   if (price.model_id === 'muse-video-2') {
     const source = input.referenceVideoDurationSec ?? 0
     if (source > 0 && !(price.input_usd_per_second > 0)) throw new PricingUnavailableError('Missing Muse video input rate.')

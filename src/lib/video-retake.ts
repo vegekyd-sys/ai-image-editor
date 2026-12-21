@@ -37,6 +37,7 @@ export function retakeVideoMeta(job: Job): VideoMeta {
   return { taskId: PREFIX + job.id, videoUrl: job.output_url ?? null, prompt: job.instruction,
     sourceSnapshotIds: [], sourceUrls: [job.source_url, ...((job.source_meta.referenceImages as string[] | undefined) ?? []),...(job.source_meta.endFrameUrl ? [String(job.source_meta.endFrameUrl)] : []),...(job.source_meta.correctedBoundaries ? Object.values(job.source_meta.correctedBoundaries as {startUrl:string;endUrl:string}) : [])], status: job.stage === 'completed' ? 'completed' : job.stage === 'failed' ? 'failed' : 'processing',
     duration: job.plan.sourceDuration, model: job.model_id, resolution: job.resolution as VideoMeta['resolution'], operation: 'edit',
+    ...(typeof job.source_meta.contentFilter === 'boolean' ? { contentFilter: job.source_meta.contentFilter } : {}),
     createdAt: job.created_at, error: job.error, pipelineStage: job.stage,
     retake: { start: job.plan.start, end: job.plan.end, sourceUrl: job.source_url, audioMode: job.plan.audioMode ?? 'original',
       inputDuration: (job.model_id === 'fal-h3-max' && (job.source_meta.correctedBoundaries || job.source_meta.endFrameUrl || job.source_meta.cameraChange || job.source_meta.boundaryMode === 'scene')) ? 0
@@ -96,6 +97,7 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
     const model = resolveRetakeModel(input.videoModel)
     const happyWan = model === 'happywan'
     const seed26 = isSeedance26Retake(model)
+    if (input.contentFilter === false && model !== 'seedance-2.6') throw new Error('Mature Mode for Retake requires Seedance 2.6 Standard.')
     if (seed26) {
       const resolution = input.videoResolution
       if (resolution && !['auto', '720p', '1080p'].includes(resolution) && !(model === 'seedance-2.6' && resolution === '4k'))
@@ -129,7 +131,7 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
       if (error || !data) throw new Error('Retake project is unavailable or not owned by this user.')
     }
     const id = input.billingRequestId ?? randomUUID()
-    const fingerprint = createHash('sha256').update(JSON.stringify([input.videoUrl, input.retake, input.script, model, input.videoResolution, input.projectId, ...(referenceImages.length ? [referenceImages] : [])])).digest('hex')
+    const fingerprint = createHash('sha256').update(JSON.stringify([input.videoUrl, input.retake, input.script, model, input.videoResolution, input.projectId, ...(input.contentFilter === false ? ['mature'] : []), ...(referenceImages.length ? [referenceImages] : [])])).digest('hex')
     const { data: old, error: oldError } = await admin.from(TABLE).select('*').eq('id', id).eq('user_id', input.userId).maybeSingle()
     if (oldError) throw new Error('Retake task storage is not configured. No provider submitted.')
     if (old) {
@@ -150,7 +152,7 @@ export async function createVideoRetake(input: CreateVideoInput): Promise<Create
     const now = new Date().toISOString()
     job = { id, user_id: input.userId, project_id: input.projectId ?? null, fingerprint, stage: 'preparing', source_url: input.videoUrl,
       instruction: input.script, model_id: model, resolution: input.videoResolution && input.videoResolution !== 'auto' ? input.videoResolution : (model === 'fal-h3-max' || model === 'minimax-h3') ? '768p' : '720p',
-      plan, source_meta: { fps: meta.fps, width: meta.width, height: meta.height, aspectRatio, duration: meta.duration, audioCodec: meta.audioCodec, frameCount: meta.frameCount, ...(referenceImages.length ? {referenceImages} : {}),...(input.retake.endFrame ? {endFrameUrl:input.retake.endFrame.imageUrl} : {}), ...(input.retake.cameraChange ? {cameraChange:true} : {}), ...(input.retake.boundaryMode ? {boundaryMode:input.retake.boundaryMode} : {}), ...(input.retake.editMode ? {editMode:input.retake.editMode} : {}) },
+      plan, source_meta: { ...(model === 'seedance-2.6' ? { contentFilter: input.contentFilter !== false } : {}), fps: meta.fps, width: meta.width, height: meta.height, aspectRatio, duration: meta.duration, audioCodec: meta.audioCodec, frameCount: meta.frameCount, ...(referenceImages.length ? {referenceImages} : {}),...(input.retake.endFrame ? {endFrameUrl:input.retake.endFrame.imageUrl} : {}), ...(input.retake.cameraChange ? {cameraChange:true} : {}), ...(input.retake.boundaryMode ? {boundaryMode:input.retake.boundaryMode} : {}), ...(input.retake.editMode ? {editMode:input.retake.editMode} : {}) },
       timings: {}, created_at: now, updated_at: now }
     const { error: insertError } = await admin.from(TABLE).insert(job)
     if (insertError) {

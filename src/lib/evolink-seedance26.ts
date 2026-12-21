@@ -1,3 +1,4 @@
+import { seedanceContentFilter } from './seedance-selection'
 import { orderedVideoReferences } from './ordered-video-references'
 import { createEvolinkTask, getEvolinkTask, EvolinkSubmissionError, getEvolinkVideoApiKey } from './evolink'
 import { getSupabaseAdmin } from './supabase/service'
@@ -15,11 +16,12 @@ export async function submitSeedance26(input: CreateVideoInput): Promise<CreateV
   let submitted = false
   try {
     if (!input.userId || !input.onBeforeProviderSubmit || !input.billingRequestId) throw new Error('Authenticated video reservation required.')
-    if (input.previousInteractionId || input.keepOriginalSound || input.retake || (flash && input.contentFilter === false) ||
+    if (flash && input.contentFilter === false) throw new Error('Seedance 2.6 Flash does not support Mature Mode.')
+    if (input.previousInteractionId || input.keepOriginalSound || input.retake ||
         input.webSearch || input.videoExtendDirection === 'backward' ||
         input.draftTaskId || input.endFrameOnly || input.motionControl ||
         input.imageWorkflow && !['reference-to-video', 'image-to-video'].includes(input.imageWorkflow))
-      throw new Error('Unsupported Seedance 2.6 options. Use forward continuation and omit filter controls on Flash.')
+      throw new Error('Unsupported Seedance 2.6 options. Use forward continuation.')
     const { images, videos, audio, prompt } = orderedVideoReferences({ ...input,
       script: input.script.replace(/@(image|video|audio)(\d+)/gi, (_, type, n) => '@' + type[0].toUpperCase() + type.slice(1).toLowerCase() + n),
     }, 'Seedance 2.6')
@@ -68,8 +70,9 @@ export async function submitSeedance26(input: CreateVideoInput): Promise<CreateV
       }
       seconds += length
     }
+    const contentFilter = seedanceContentFilter(model, input.contentFilter)
     await input.onBeforeProviderSubmit({ model, resolution, operation, durationSec: duration,
-      referenceVideoDurationSec: seconds, imageCount: images.length, ...(!flash && { contentFilter: false }) })
+      referenceVideoDurationSec: seconds, imageCount: images.length, contentFilter })
     submitted = true
     const id = await createEvolinkTask({
       model: endpoint, prompt: prompt.replace(/@(Image|Video|Audio)\d+/g, tag => tag.toLowerCase()),
@@ -77,7 +80,7 @@ export async function submitSeedance26(input: CreateVideoInput): Promise<CreateV
       aspectRatio: frame || operation !== 'generate' ? 'adaptive'
         : input.aspectRatio && input.aspectRatio !== 'auto' ? input.aspectRatio : flash ? '16:9' : 'adaptive',
       duration: operation === 'edit' ? -1 : duration,
-      generateAudio: input.generateAudio ?? true, outputFormat: input.outputFormat,
+      generateAudio: input.generateAudio ?? true, contentFilter, outputFormat: input.outputFormat,
     })
     const taskId = (flash ? 'sd26-f-' : 'sd26-') + id
     return { success: true, taskId, provider: 'evolink-seedance26', providerModel: endpoint, videoModel: model,

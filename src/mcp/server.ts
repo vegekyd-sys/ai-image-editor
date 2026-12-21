@@ -1,4 +1,4 @@
-import { SEEDANCE_SELECTION } from '../lib/seedance-selection';
+import { SEEDANCE_SELECTION, SEEDANCE_FILTER_GUIDANCE, SEEDANCE_RETAKE_FILTER_GUIDANCE } from '../lib/seedance-selection';
 import { randomUUID } from 'node:crypto';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from '../lib/nano-banana-3-options';
 import { describeIndependentSvgParts, independentSvgPartsSchema } from '../lib/nano-banana-3-layer-options';
@@ -427,17 +427,19 @@ Tips:
       model: z.enum(RETAKE_MODELS).default(DEFAULT_RETAKE_MODEL),
       video_resolution: z.enum(['480p','720p','768p','1080p','4k']).optional().describe('Retake output quality. Seedance 2.6 supports 720p/1080p plus 4k on standard only. HappyWan supports 480p/720p/1080p, Seedance 2.5 Flash supports 480p/720p.'),
       reference_images: z.array(z.string().url()).max(6).optional().describe('Creative image URLs for Seedance 2.6 Retake, referenced in the prompt as @image1, @image2, etc. The original video is @video1.'),
+      content_filter: z.boolean().optional().describe(SEEDANCE_RETAKE_FILTER_GUIDANCE),
       max_credits: z.number().int().positive().optional().describe('Optional approved HappyWan or Seedance 2.6 charge ceiling covering both the source context and output.'),
       audio_mode: z.enum(['original','generated']).default('original').describe('original keeps the complete source soundtrack; generated replaces only selected sound with synchronized generated audio.'),
       project_id: z.string().uuid().optional(),
       request_id: z.string().uuid().optional(),
     },
-    async ({ video_url, start, end, prompt, model, video_resolution, reference_images, max_credits, audio_mode, project_id, request_id }) => {
+    async ({ video_url, start, end, prompt, model, video_resolution, reference_images, content_filter, max_credits, audio_mode, project_id, request_id }) => {
       try {
         if (!options?.userId || !options.submitVideo) throw new Error('Retake requires authenticated hosted video submission.');
         if (video_resolution === '4k' && model !== 'seedance-2.6') throw new Error('4k Retake requires standard Seedance 2.6.');
         if (reference_images?.length && !isSeedance26Retake(model)) throw new Error('Retake reference_images requires Seedance 2.6 or Flash.');
-        const result = await options.submitVideo({ images: reference_images ?? [], script: prompt, videoUrl: video_url,
+        if (content_filter === false && model !== 'seedance-2.6') throw new Error('Mature Mode for Retake requires Seedance 2.6 Standard.')
+        const result = await options.submitVideo({ contentFilter: content_filter, images: reference_images ?? [], script: prompt, videoUrl: video_url,
           retake: { start, end, ...(audio_mode === 'generated' ? {audioMode:audio_mode} : {}) }, videoModel: model, videoResolution: video_resolution, maxCredits: max_credits, projectId: project_id, billingRequestId: request_id,
         }, 'makaron_retake_video');
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: !result.success };
@@ -509,7 +511,7 @@ Style: Cinematic, warm golden light.`,
       imageWorkflow: z.enum(['reference-to-video', 'image-to-video']).optional().describe('Seedance 2.6 defaults to references. For locked first and optional last frames use image-to-video with images alone and auto aspect. Muse Video 2 supports one explicit first frame alone or multimodal references. Seedance 2.5 Flash images default to feature references. Select image-to-video for 1–2 first/last frames. For MAGI-2, omit this field and pass media references directly.'),
       extendDirection: z.enum(['forward', 'backward']).optional().describe('Seedance 2.5 extension direction. Omit or use forward for Gemini Omni.'),
       generateAudio: z.boolean().optional().describe('Generate synchronized model-native audio. Supported providers default to true. Set false only when the user explicitly requests a silent video; otherwise describe the desired sound naturally in the script.'),
-      contentFilter: z.boolean().optional().describe('Seedance 2.5-only output content filter. Omit it for every other model. Seedance 2.5 defaults to true; false enables Mature Mode and costs 10% more, so use it only after explicit user confirmation, including the recovery action.'),
+      contentFilter: z.boolean().optional().describe(SEEDANCE_FILTER_GUIDANCE),
       outputFormat: z.enum(['mp4', 'mov']).optional().describe('MP4 for playback (Seedance2.5 native1080p/4k is10bit HEVC; lower resolutions H264), or MOV for grading.'),
       webSearch: z.boolean().optional().describe('Enable Seedance 2.5 text-to-video web search grounding.'),
     },

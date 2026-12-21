@@ -2245,7 +2245,7 @@ Generation options:
   --no-generated-audio     Disable provider-generated audio.
   --keep-original-sound    Preserve source-video sound where supported.
   --web-search             Enable Seedance 2.5 web search.
-  --relaxed-content-filter Seedance 2.5 only.
+  --relaxed-content-filter Opt into Mature Mode (+10%) on Seedance 2.5 or 2.6 Standard. Excludes Flash.
   --help, -h                Show this help.
 
 Recent model choices:
@@ -2254,7 +2254,6 @@ Recent model choices:
   seedance-2.6  4–30s, 720p/1080p/4k, optional native audio. Up to 30 images, 10 MP4s
                 and 10 MP3/WAV clips (≤30s per modality). Use image-to-video for one
                 or two boundary frames alone. Edit follows source, extend adds footage.
-                Standard quotes include the 10% relaxed-filter surcharge automatically.
   muse-video-2  4–30s, 720p with sound. Up to 20 images, 5 audio clips (first 30s each),
                 5 MP4s (each >=4s, <=30s combined). @Image1, @Audio1, @Video1.
                 --image-workflow image-to-video locks one image alone as first frame.
@@ -2614,7 +2613,7 @@ Not sure which built-in skill to use? Start with:
   } else if (topic === 'video') {
     if (subtopic === 'script') console.log('Usage: makaron video script --image <file> [--image <file>] [--lang en|zh] "direction"');
     else if (subtopic === 'create') printVideoCreateHelp();
-    else if (subtopic === 'retake') console.log('Usage: makaron video retake --video <url|file> --start <seconds> --end <seconds> --prompt "change" [--model seedance-2.6|seedance-2.6-flash|seedance-2.5-eco|seedance-2.5|seedance-2.5-flash|fal-h3-max|kling-4|kling-4-flash|happywan|wan-3.0|wan-3.0-prime|grok|google-omni|minimax-h3] [--project <id>] [--wait] [--json] [--request-id <uuid>] [--audio-mode original|generated] [--reference-image <url|file>] [--video-resolution <resolution>] [--max-credits <N>]\nSeedance 2.6 / Flash: source >=4s, 720p or 1080p, standard also 4k. Repeat --reference-image up to six times (@image1, @image2, ...).\nDefault: kling-4 at 720p; source >=3s, original audio only. Select another compatible model explicitly for generated audio.');
+    else if (subtopic === 'retake') console.log('Usage: makaron video retake --video <url|file> --start <seconds> --end <seconds> --prompt "change" [--model seedance-2.6|seedance-2.6-flash|seedance-2.5-eco|seedance-2.5|seedance-2.5-flash|fal-h3-max|kling-4|kling-4-flash|happywan|wan-3.0|wan-3.0-prime|grok|google-omni|minimax-h3] [--project <id>] [--wait] [--json] [--request-id <uuid>] [--audio-mode original|generated] [--reference-image <url|file>] [--video-resolution <resolution>] [--max-credits <N>]\nSeedance 2.6 Standard only: --relaxed-content-filter enables Mature Mode (+10%).\nSeedance 2.6 / Flash: source >=4s, 720p or 1080p, standard also 4k. Repeat --reference-image up to six times (@image1, @image2, ...).\nDefault: kling-4 at 720p; source >=3s, original audio only. Select another compatible model explicitly for generated audio.');
     else if (subtopic === 'status') console.log('Usage: makaron video status <taskId> | --snapshot <snapshotId> [--wait]');
     else printVideoHelp();
   } else if (topic === 'music') {
@@ -3722,6 +3721,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       else if (flag === '--start' && args[i + 1]) params.start = Number(args[++i]);
       else if (flag === '--end' && args[i + 1]) params.end = Number(args[++i]);
       else if (flag === '--audio-mode' && args[i + 1]) params.audio_mode = args[++i];
+      else if (flag === '--relaxed-content-filter') params.content_filter = false;
       else if (flag === '--reference-image' && args[i + 1]) (params.reference_images ??= []).push(args[++i]);
       else if (flag === '--prompt' && args[i + 1]) params.prompt = args[++i];
       else if ((flag === '--model' || flag === '--video-model') && args[i + 1]) params.model = args[++i];
@@ -3729,13 +3729,16 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       else if (flag === '--request-id' && args[i + 1]) params.request_id = args[++i];
       else if (flag === '--video-resolution' && args[i + 1]) params.video_resolution = args[++i];
       else if (flag === '--max-credits' && args[i + 1]) params.max_credits = Number(args[++i]);
-      else { console.error('Usage: makaron video retake --video <url|file> --start <seconds> --end <seconds> --prompt "change" [--model seedance-2.6|seedance-2.6-flash|seedance-2.5-eco|seedance-2.5|seedance-2.5-flash|fal-h3-max|kling-4|kling-4-flash|happywan|wan-3.0|wan-3.0-prime|grok|google-omni|minimax-h3] [--project <id>] [--wait] [--json] [--request-id <uuid>] [--audio-mode original|generated] [--reference-image <url|file>] [--video-resolution <resolution>] [--max-credits <N>]\nSeedance 2.6 / Flash: source >=4s, 720p or 1080p, standard also 4k. Repeat --reference-image up to six times (@image1, @image2, ...).\nDefault: kling-4 at 720p; source >=3s, original audio only. Select another compatible model explicitly for generated audio.'); process.exit(1); }
+      else { console.error('Usage: makaron video retake --video <url|file> --start <seconds> --end <seconds> --prompt "change" [--model seedance-2.6|seedance-2.6-flash|seedance-2.5-eco|seedance-2.5|seedance-2.5-flash|fal-h3-max|kling-4|kling-4-flash|happywan|wan-3.0|wan-3.0-prime|grok|google-omni|minimax-h3] [--project <id>] [--wait] [--json] [--request-id <uuid>] [--audio-mode original|generated] [--reference-image <url|file>] [--video-resolution <resolution>] [--max-credits <N>]\nSeedance 2.6 Standard only: --relaxed-content-filter enables Mature Mode (+10%).\nSeedance 2.6 / Flash: source >=4s, 720p or 1080p, standard also 4k. Repeat --reference-image up to six times (@image1, @image2, ...).\nDefault: kling-4 at 720p; source >=3s, original audio only. Select another compatible model explicitly for generated audio.'); process.exit(1); }
     }
     if (!params.video_url || !params.prompt || !Number.isFinite(params.start) || !Number.isFinite(params.end)
       || params.start < 0 || params.end - params.start < .1 || params.end - params.start > 15
       || (params.audio_mode && !['original','generated'].includes(params.audio_mode))
       || !['seedance-2.6', 'seedance-2.6-flash', 'seedance-2.5-eco', 'seedance-2.5', 'seedance-2.5-flash', 'fal-h3-max', 'kling-4', 'kling-4-flash', 'happywan', 'wan-3.0', 'wan-3.0-prime', 'grok', 'google-omni', 'minimax-h3'].includes(params.model)) {
       console.error('Retake needs one video, a prompt, a valid 0.1–15 second interval, and a supported model.'); process.exit(1);
+    }
+    if (params.content_filter === false && params.model !== 'seedance-2.6') {
+      console.error('Retake --relaxed-content-filter requires Seedance 2.6 Standard (+10%).'); process.exit(1);
     }
     const retake26 = ['seedance-2.6', 'seedance-2.6-flash'].includes(params.model);
     if (params.reference_images && (!retake26 || params.reference_images.length > 6)) {
@@ -3902,7 +3905,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
         frame && (!images.length || images.length > 2 || videos.length || audios.length) ||
         (frame || source) && aspectRatio && aspectRatio !== 'auto' ||
         source && !videos.length || keepOriginalSound || extendDirection === 'backward' ||
-        webSearch || contentFilter != null) {
+        webSearch) {
         console.error('Seedance 2.6 needs 4–30s at 720p/1080p/4k. Use auto aspect for boundary frames, edit and forward extension.'); process.exit(1);
       }
     }
@@ -3981,7 +3984,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     }
     if (videoOperation && !['generate', 'edit', 'extend'].includes(videoOperation)) { console.error('--video-operation must be generate, edit, or extend.'); process.exit(1); }
     if (isWan30 && videoOperation && videoOperation !== 'generate') { console.error('Wan 3.0 supports generation with feature references, not typed edit or extend.'); process.exit(1); }
-    if (!isSeedance25 && contentFilter === false) { console.error('--relaxed-content-filter is only supported with --video-model seedance-2.5.'); process.exit(1); }
+    if (!isSeedance25 && selectedVideoModel !== 'seedance-2.6' && contentFilter === false) { console.error('--relaxed-content-filter requires Seedance 2.5 or 2.6 Standard. Flash does not support Mature Mode.'); process.exit(1); }
     if (extendDirection && !['forward', 'backward'].includes(extendDirection)) { console.error('--extend-direction must be forward or backward.'); process.exit(1); }
     if (outputFormat && !['mp4', 'mov'].includes(outputFormat)) { console.error('--output-format must be mp4 or mov.'); process.exit(1); }
 

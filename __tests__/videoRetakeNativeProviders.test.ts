@@ -10,7 +10,7 @@ vi.mock('@/lib/skills/get-video-status',()=>({getVideoStatus:(x:unknown)=>state.
 vi.mock('@/lib/google-omni-video',()=>({fetchGoogleOmniVideoBytes:(x:unknown)=>state.google(x)}))
 vi.mock('@/lib/video-retake-media',()=>({inspectRetakeSource:async()=>({width:1280,height:720,fps:24,duration:6}),extractRetakeContext:async()=>Buffer.from('context'),extractRetakeBoundaryFrames:vi.fn(),assembleRetake:(...x:unknown[])=>state.assemble(...x),RetakeDeliveryError:class extends Error{}}))
 vi.mock('@/lib/billing/mcp-video',()=>({settleMcpVideoStatus:vi.fn()}))
-import {createVideoRetake,advanceVideoRetake} from '@/lib/video-retake'
+import {createVideoRetake,advanceVideoRetake,retakeVideoMeta} from '@/lib/video-retake'
 const base={userId:'owner',script:'Make the book red',images:[],videoUrl:'https://cdn.makaron.app/source.mp4',billingRequestId:'0e532fce-b833-4163-a545-5dc549991a86',retake:{start:2,end:4}}
 beforeEach(()=>{state.row=null;vi.clearAllMocks();vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://cdn.makaron.app')})
 it('persists and resumes synchronous Omni output without re-querying or regenerating it',async()=>{
@@ -100,4 +100,14 @@ it.each(['seedance-2.6', 'seedance-2.6-flash'])('validates %s duration, frame co
   state.create.mockResolvedValue({ success: true, taskId: 'test-id' })
   await createVideoRetake({ ...input, videoResolution: '1080p', retake: { ...base.retake, audioMode: 'generated' } })
   expect(state.create).toHaveBeenCalledWith(expect.objectContaining({ generateAudio: true, videoResolution: '1080p' }))
+})
+
+it('retains the paid mode on Retake metadata and rejects reusing the request for another mode', async () => {
+  const input = { ...base, videoModel: 'seedance-2.6', contentFilter: false, onBeforeProviderSubmit: vi.fn() }
+  state.create.mockResolvedValue({ success:true, taskId:'sd26-task-unified-123', providerModel:'seedance-2.6-video-edit' })
+  expect((await createVideoRetake(input)).success).toBe(true)
+  expect(state.create.mock.calls[0][0].contentFilter).toBe(false)
+  expect(retakeVideoMeta(state.row).contentFilter).toBe(false)
+  expect((await createVideoRetake({...input, contentFilter:undefined})).success).toBe(false)
+  expect(state.create).toHaveBeenCalledTimes(1)
 })

@@ -48,6 +48,8 @@ Only when explicitly selected, use `kling-4.5` Preview for 3–45 whole seconds.
 
 ## Seedance selection
 
+Only an explicit request for Mature Mode on this job or a confirmed Mature Mode retry enables `content_filter: false` (+10%) for quotes and submissions. For Seedance Mature Mode without a version, select `seedance-2.6` Standard at 720p. Flash does not support it. Ask before switching an explicit model. Never infer consent from subject matter or a previous attempt.
+
 When the user names only Seedance, use `seedance-2.6-flash` at 720p for pricing, generation, editing, extension and Retake. Honor explicit model and size choices. Use 1080p only for an explicit selection or a required delivery size. High quality alone stays at 720p. When the user names Seedance 2.5 without a size, explicitly request Eco at 720p unless they chose another variant. For Retake use the same model for inspection and submission. The literal model ID `seedance` is reserved for 2.0.
 
 ## Seedance 2.5 Eco and video enhancement

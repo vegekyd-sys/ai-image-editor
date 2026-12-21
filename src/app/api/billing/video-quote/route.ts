@@ -13,6 +13,7 @@ export async function POST(req: Request) {
     draftTaskId: z.string().regex(kling45TaskPattern).optional(),
     model: z.string(), resolution: z.enum(['auto','360p','480p','720p','768p','1080p','2k','4k','4k-hdr']),
     imageUrls: z.array(z.string().url()).max(9).optional(),
+    contentFilter: z.boolean().optional(),
     durationSec: z.number().positive().max(120), imageCount: z.number().int().nonnegative().max(100),
     operation: z.enum(['generate', 'edit', 'extend']).optional(),
     referenceVideoDurationSec: z.number().finite().nonnegative().max(45).optional(),
@@ -22,6 +23,8 @@ export async function POST(req: Request) {
   const selection = resolveRequestedVideoGeneration({ model: data.model, duration: data.durationSec, operation: data.operation })
   if (selection.model === undefined) return NextResponse.json({ error: selection.error }, { status: 400 })
   const model = selection.model
+  if (model === 'seedance-2.6-flash' && data.contentFilter === false)
+    return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
   const route = resolveVideoGenerationRoute({ model, resolution: data.resolution })
   if (data.draftTaskId && (model !== 'kling-4.5' || route.resolution !== '1080p' || data.imageCount || data.imageUrls?.length))
     return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })

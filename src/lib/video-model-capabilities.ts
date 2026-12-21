@@ -1139,7 +1139,7 @@ export function resolveClosestSupportedAspectRatio(
   return best
 }
 
-export const SEEDANCE26_STANDARD_MULTIPLIER = 1.1
+export const SEEDANCE_MATURE_MULTIPLIER = 1.1
 
 /** EvoLink Standard rounds the combined charge once, including fractional edits. */
 export function seedance26BillableSeconds(output: number, reference: number) {
@@ -1176,11 +1176,12 @@ export function estimateVideoProviderCostUsd(options: {
   // $0.01/s. Generation/reference modes use the 1.5 resolution table above.
   const perSecond = isGrokVideoInput ? 0.07 : route.estimatedCostPerSecondUsd
   if (perSecond == null) return undefined
+  const seedanceMultiplier = options.contentFilter === false ? SEEDANCE_MATURE_MULTIPLIER : 1
   if (normalizedModel === 'seedance-2.6') {
     const reference = options.referenceVideoDurationSec ?? 0
-    if (!reference) return options.durationSec * perSecond * SEEDANCE26_STANDARD_MULTIPLIER
+    if (!reference) return options.durationSec * perSecond * seedanceMultiplier
     const rate = capability.estimatedInputCostUsdPerVideoSecondByResolution?.[route.resolution]
-    return rate && seedance26BillableSeconds(options.durationSec, reference) * rate * SEEDANCE26_STANDARD_MULTIPLIER
+    return rate && seedance26BillableSeconds(options.durationSec, reference) * rate * seedanceMultiplier
   }
   if (normalizedModel === 'seedance-2.6-flash' && (options.referenceVideoDurationSec ?? 0) > 0) {
     const rate = getVideoModelCapability(normalizedModel).estimatedInputCostUsdPerVideoSecondByResolution?.[route.resolution]
@@ -1214,7 +1215,7 @@ export function estimateVideoProviderCostUsd(options: {
   if (normalizedModel === 'seedance-2.5' && (options.referenceVideoDurationSec ?? 0) > 0) {
     const referenceRate = { '480p': 0.084, '720p': 0.180, '1080p': 0.450, '4k': 0.724 }[route.resolution as '480p' | '720p' | '1080p' | '4k']
     const billableInput = Math.max(options.referenceVideoDurationSec ?? 0, options.durationSec)
-    return (billableInput + options.durationSec) * referenceRate * (options.contentFilter === false ? 1.1 : 1)
+    return (billableInput + options.durationSec) * referenceRate * seedanceMultiplier
   }
   const acceptedImages = capability.maxImageReferences != null
     ? Math.min(options.imageCount ?? 0, capability.maxImageReferences)
@@ -1237,8 +1238,8 @@ export function estimateVideoProviderCostUsd(options: {
     + referenceUsd
     + billableImages * (capability.estimatedInputCostUsdPerImage ?? 0)
     + Math.max(0, options.referenceVideoDurationSec ?? 0) * inputVideoPerSecond
-  return normalizeVideoModelId(options.model) === 'seedance-2.5' && options.contentFilter === false
-    ? standardCost * 1.1
+  return normalizedModel === 'seedance-2.5'
+    ? standardCost * seedanceMultiplier
     : standardCost
 }
 

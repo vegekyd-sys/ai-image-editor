@@ -494,7 +494,8 @@ npx makaron-cli video script --image img1.jpg "cinematic story"
 npx makaron-cli analyze --video input.mp4 "describe the key actions and pacing"
 
 # 3a. Submit reference-to-video rendering (images must be public URLs from step 1 or uploaded)
-# Standard 2.6 quotes include EvoLink’s 10% relaxed-filter surcharge automatically. Flash is unchanged.
+# Seedance 2.6 Standard defaults to normal filtering. Only for an explicit Mature Mode request (+10%),
+# add --relaxed-content-filter to video create or video retake. Quote with price video --content-filter false. Flash does not support it.
 # Seedance 2.6 via EvoLink. Flash: --video-model seedance-2.6-flash (up to 1080p, 10 images, 5 videos, 5 audios). Default 5s at 720p. Use auto aspect for boundary frames or source edits.
 npx makaron-cli video create --video-model seedance-2.6 --duration 6 --video-resolution 4k --script "A leaf drifts down a stream"
 npx makaron-cli video create --video-model seedance-2.6 --image start.png --image end.png --image-workflow image-to-video --script "Dolly forward"

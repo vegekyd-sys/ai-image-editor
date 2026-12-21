@@ -418,8 +418,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   // Agent runtimes may serialize optional booleans as either true or false even
   // when the selected model does not own that option. Wan has no Makaron
   // content-filter toggle, and its MioRouter request builder never forwards
-  // this field, so both values are harmless no-ops. Seedance 2.5 remains the
-  // only route where contentFilter changes provider behavior or billing.
+  // this field, so both values are harmless no-ops. Seedance 2.5 and 2.6 Standard use it for Mature Mode.
   if ((videoOperation === 'edit' || videoOperation === 'extend') && !hasVideoReference) {
     return {
       success: false,

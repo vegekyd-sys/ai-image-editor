@@ -261,7 +261,7 @@ export interface VideoMeta {
   baseVideoUrl?: string;
   enhancementStatus?: 'processing' | 'completed' | 'failed';
   requestedResolution?: VideoResolution;
-  /** EvoLink output moderation. False is the explicit Seedance 2.5 Mature Mode retry. */
+  /** EvoLink output moderation. False records an explicit Seedance Mature Mode request. */
   contentFilter?: boolean;
   createdAt?: string;
   error?: string;

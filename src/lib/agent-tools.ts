@@ -1,5 +1,5 @@
 import { isRedberry, isRedberry4k } from '@/lib/redberry-contract'
-import { SEEDANCE_SELECTION } from './seedance-selection';
+import { SEEDANCE_SELECTION, SEEDANCE_FILTER_GUIDANCE, seedanceContentFilter } from './seedance-selection';
 import { createHash } from 'node:crypto';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from './nano-banana-3-options';
 import { describeIndependentSvgParts, independentSvgPartsSchema } from './nano-banana-3-layer-options';
@@ -1971,7 +1971,7 @@ function createGenerateAnimationTool(
         video_operation: z.enum(['generate', 'edit', 'extend']).optional().describe('Typed video operation. Seedance 2.6, Muse Video 2, HappyWan, Grok, Gemini Omni and Seedance 2.5 support edit/extend and need a source video. HappyWan uses the first video as the source. Grok edit preserves source duration/aspect and caps output at 720p; Grok extend adds 2-10s.'),
         extend_direction: z.enum(['forward', 'backward']).optional().describe('Direction for Seedance 2.5 video extension. Gemini Omni only extends forward.'),
         generate_audio: z.boolean().optional().describe('Generate synchronized model-native audio. Supported providers default to true. Set false only when the user explicitly requests a silent video; otherwise describe the desired sound naturally in story_prompt and let the video model render it.'),
-        content_filter: z.boolean().optional().describe('Seedance 2.5-only output content filter. Omit it for every other model. Seedance 2.5 defaults to true; set false only after explicit user confirmation, including the Mature Mode recovery action, because it costs 10% more. Never infer or auto-enable Mature Mode from prompt wording.'),
+        content_filter: z.boolean().optional().describe(SEEDANCE_FILTER_GUIDANCE),
         output_format: z.enum(['mp4', 'mov']).optional().describe('MP4 for playback or MOV for grading.'),
         web_search: z.boolean().optional().describe('Enable Seedance 2.5 text-to-video web grounding.'),
         replication_contract: z.object({
@@ -2567,7 +2567,7 @@ function createGenerateAnimationTool(
             provider: skillResult.provider,
             operation: video_operation || 'generate',
             ...(isSeed26 || isRedberry(videoModel) ? { generateAudio: generate_audio ?? true, imageWorkflow: image_workflow } : {}),
-            contentFilter: actualVideoModel === 'seedance-2.6' ? false : ['seedance-2.5', 'seedance-2.5-eco'].includes(actualVideoModel) ? content_filter !== false : undefined,
+            contentFilter: seedanceContentFilter(actualVideoModel, content_filter),
             providerUrl: skillResult.videoUrl,
             createdAt: new Date().toISOString(),
             creditsCharged: reservedVideoCredits,

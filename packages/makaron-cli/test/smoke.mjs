@@ -1483,6 +1483,12 @@ try {
       assert.equal(sent.arguments.model, model);
       assert.equal(sent.arguments.max_credits, 700);
       assert.deepEqual(sent.arguments.reference_images, ['https://cdn.example/mascot.jpg']);
+      assert.equal(sent.arguments.content_filter, undefined);
+      if (model.endsWith('flash')) await expectFailure([...args, '--relaxed-content-filter']);
+      else {
+        await expectSuccess([...args, '--relaxed-content-filter']);
+        assert.equal(requests.filter(r => r.pathname === '/api/mcp').at(-1).body.params.arguments.content_filter, false);
+      }
       const before = requests.length;
       await expectFailure([...args,'--video-resolution',model.endsWith('-flash') ? '4k' : '480p']);
       assert.equal(requests.length, before);
@@ -1521,6 +1527,7 @@ try {
     assert.equal(requests.length, afterValid);
     const flash26 = ['video', 'create', '--video-model', 'seedance-2.6-flash', '--script', 'Follow the river'];
     await expectFailure([...flash26, '--resolution', '4k']);
+    await expectFailure([...flash26, '--relaxed-content-filter']);
     const seed26 = ['video', 'create', '--video-model', 'seedance-2.6', '--script', 'Follow the river'];
     await expectFailure([...seed26, '--resolution', '480p']);
     await expectFailure([...seed26, '--duration', '31']);
@@ -1535,6 +1542,9 @@ try {
     assert.equal(extension.arguments.videoResolution, '4k');
     assert.equal(extension.arguments.operation, 'extend');
     assert.equal(extension.arguments.duration, 7);
+    assert.equal(extension.arguments.contentFilter, undefined);
+    await expectSuccess([...seed26, '--relaxed-content-filter']);
+    assert.equal(requests.filter(r => r.pathname === '/api/mcp').at(-1).body.params.arguments.contentFilter, false);
     assert.ok(extension.arguments.billingRequestId);
     assert.deepEqual(extension.arguments.audioUrls, ['https://cdn.example/beat.wav']);
     await expectSuccess([...flash26, '--resolution','1080p','--video','https://cdn.example/clip.mp4','--video-operation','generate']);

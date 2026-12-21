@@ -123,14 +123,14 @@ describe('AgentChatView video failure action i18n', () => {
     window.localStorage.removeItem('locale');
   });
 
-  it('renders the Seedance 2.5 Mature Mode recovery only inside the failure card', () => {
+  it.each(['seedance-2.5', 'seedance-2.6'])('renders the %s Mature Mode recovery only inside the failure card', model => {
     installDomStubs();
     const onArtifactAction = vi.fn();
     const actions = buildVideoFailureActions({
       error: 'Blocked by content safety policy',
       prompt: 'A fashion film by the pool',
       duration: 30,
-      model: 'seedance-2.5',
+      model,
       contentFilter: true,
     }, 'en');
     const message: Message = {
@@ -163,5 +163,6 @@ describe('AgentChatView video failure action i18n', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Continue' })[0]);
     expect(onArtifactAction).toHaveBeenCalledTimes(1);
     expect(onArtifactAction.mock.calls[0][0].prompt).toContain('content_filter: false');
+    expect(onArtifactAction.mock.calls[0][0].prompt).toContain('model: ' + model);
   });
 });

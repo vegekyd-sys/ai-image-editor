@@ -185,4 +185,11 @@ it.each(['seedance-2.6', 'seedance-2.6-flash'])('binds inspected %s source, imag
   expect(submit).toHaveBeenCalledTimes(1)
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({videoModel:model,videoResolution:'1080p',maxCredits:800,
     script:'Edit @video1 using <<<image_1>>>.',images:[ctx.snapshotImages[1]]}),expect.anything())
+  const optIn = await run({ ...args, content_filter: false })
+  if (model.endsWith('flash')) {
+    expect(optIn).toMatchObject({ errorCode: 'retake_controls_unsupported' })
+    expect(submit).toHaveBeenCalledTimes(1)
+  } else {
+    expect(submit.mock.calls[1][0]).toMatchObject({ contentFilter: false })
+  }
 })
