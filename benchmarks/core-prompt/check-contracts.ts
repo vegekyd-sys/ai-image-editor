@@ -33,6 +33,8 @@ async function main() {
  // The frozen rollback stays byte-for-byte intact; the active guide gains
  // the verified H3 Max capability and user-selected Seedance 2.5 Eco default.
  const activeVideoDescription=currentKlingContract(baseline.toolDescriptions.video).replace(
+  'MuleRouter accepts provider-readable MP4/MOV',
+  'Keep reference audio to 15 seconds total. MioRouter accepts provider-readable MP4/MOV').replace(
   'reference-to-video at 480p/768p (default',
   'reference-to-video at 480p/768p/1080p (default').replace(
   'Use `seedance-2.5` for a non-NSFW single 21-30 second generation',
