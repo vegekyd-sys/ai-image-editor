@@ -1,3 +1,4 @@
+import { isRedberry, isRedberry4k } from '@/lib/redberry-contract';
 import { readFileSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
@@ -59,7 +60,7 @@ export function generateAnimationHarness(kind: 'generate' | 'upscale' = 'generat
     videoAuto: true, videoModel: 'fal-h3-max',
   };
   const context = vm.createContext({
-    ...capabilities, SEEDANCE_SELECTION, native4kQuoteResult, native4kNeedsDisclosure, z, tool: (value: unknown) => value, crypto: webcrypto,
+    ...capabilities, isRedberry, isRedberry4k, SEEDANCE_SELECTION, native4kQuoteResult, native4kNeedsDisclosure, z, tool: (value: unknown) => value, crypto: webcrypto,
     createVideoValidationReporter, compileVideoReplicationPrompt, resolveAudioRefs,
     refreshSnapshotUrls: vi.fn(), createVideo, requireCredits, deductFixedCredits, refundCredits,
     quoteVideo: async (input: VideoQuoteInput) => {
