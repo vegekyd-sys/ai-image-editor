@@ -1,3 +1,4 @@
+import { isRedberry4k, REDBERRY_MODELS, isRedberry } from '@/lib/redberry-contract'
 import { kling45Provider } from '@/lib/kling45-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { createHash, randomUUID } from 'node:crypto'
@@ -30,7 +31,10 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
   const kling45 = normalizeVideoModelId(input.videoModel) === 'kling-4.5'
   const isSeed26 = (normalizeVideoModelId(input.videoModel) === 'seedance-2.6' || normalizeVideoModelId(input.videoModel) === 'seedance-2.6-flash')
   const isMuseOrSeed26 = isSeed26 || normalizeVideoModelId(input.videoModel) === 'muse-video-2'
-  const isHappyWan = normalizeVideoModelId(input.videoModel) === 'happywan'
+  const model = normalizeVideoModelId(input.videoModel)
+  const redberry = isRedberry(model)
+  const isHappyWan = model === 'happywan'
+  const requiresReservation = kling45 || isMuseOrSeed26 || isHappyWan || redberry
   // The returned ID must be reusable even when the first call omitted it.
   // Normalize top-level key order so equivalent requests hash identically.
   const parameters = Object.fromEntries(Object.entries({ ...input, userId: owner.userId, toolName: owner.toolName })
@@ -50,6 +54,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
       return { success: Boolean(previous.task_id), taskId: previous.task_id ?? undefined,
         ...(kling45 ? { provider: kling45Provider(previous.task_id), videoModel: 'kling-4.5', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
         ...(isMuseOrSeed26 ? { provider: isSeed26 ? 'evolink-seedance26' : 'fal-muse', videoModel: isSeed26 ? normalizeVideoModelId(input.videoModel) : 'muse-video-2', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
+        ...(redberry ? { provider: 'miorouter', providerModel: REDBERRY_MODELS[model], videoModel: model, outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
         ...(isHappyWan ? { provider: happyWanTaskProvider(previous.task_id), videoModel: 'happywan', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
         retryable: false,
         message: previous.task_id ? `Existing video. Task ID: ${previous.task_id}` : `Request ${requestId}: ${previous.status}. Do not create another provider job.` }
@@ -59,24 +64,26 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
   let usage: VideoQuoteInput | undefined
   let disclosureQuote: MediaQuote | undefined
   const native4k = isSeedance25Native4k(input.videoModel, input.videoResolution)
+    || isRedberry4k(model, input.videoResolution)
   let reserved = false
   let reservedQuote: MediaQuote | undefined
   let replay: CreateVideoResult | undefined
   const reserve = async () => {
     if (reserved) return
     const billingEnabled = await isBillingEnabled()
-    if (!billingEnabled && !native4k && !isMuseOrSeed26 && !isHappyWan && !kling45) return
+    if (!billingEnabled && !native4k && !requiresReservation) return
     if (!usage) throw new Error('Resolved video usage is required before paid API submission.')
     const quote = await quoteVideo(usage)
     if (native4k && native4kNeedsDisclosure(quote, input.maxCredits)) {
       disclosureQuote = quote
       throw new Error('Native 4K cost disclosure required before submission.')
     }
-    if ((kling45 || isMuseOrSeed26 || isHappyWan) && input.maxCredits != null && quote.credits > input.maxCredits) {
-      throw new Error(`${kling45 ? "Kling 4.5" : isSeed26 ? "Seedance 2.6" : isMuseOrSeed26 ? "Muse Video 2" : "HappyWan"} costs ${quote.credits} credits, above the approved maximum of ${input.maxCredits}. Refresh the quote before generating.`)
+    if (requiresReservation && input.maxCredits != null && quote.credits > input.maxCredits) {
+      throw new Error(`${kling45 ? "Kling 4.5" : isSeed26 ? "Seedance 2.6" : isMuseOrSeed26 ? "Muse Video 2" : redberry ? "Redberry" : "HappyWan"} costs ${quote.credits} credits, above the approved maximum of ${input.maxCredits}. Refresh the quote before generating.`)
     }
     if (!billingEnabled && isMuseOrSeed26) throw new Error(isSeed26 ? 'Seedance 2.6 requires billing.' : 'Muse Video 2 requires billing.')
     if (!billingEnabled && kling45) throw new Error('Kling requires billing.')
+    if (!billingEnabled && redberry) throw new Error('Redberry requires an active billing reservation before submission.')
     if (!billingEnabled && isHappyWan) throw new Error('HappyWan requires an active billing reservation before submission.')
     if (!billingEnabled) return
     const balance = await requireCredits(owner.userId, quote.credits)
@@ -110,6 +117,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
         success: Boolean(row.task_id), taskId: row.task_id ?? undefined,
         ...(kling45 ? { provider: kling45Provider(row.task_id), videoModel: 'kling-4.5', outputDuration: quote.durationSec, billingQuote: quote } : {}),
         ...(isMuseOrSeed26 ? { provider: isSeed26 ? 'evolink-seedance26' : 'fal-muse', videoModel: isSeed26 ? normalizeVideoModelId(input.videoModel) : 'muse-video-2', outputDuration: quote?.durationSec, billingQuote: quote } : {}),
+        ...(redberry ? { provider: 'miorouter', providerModel: REDBERRY_MODELS[model], videoModel: model, outputDuration: quote.durationSec, billingQuote: quote } : {}),
         ...(isHappyWan ? { provider: happyWanTaskProvider(row.task_id), videoModel: 'happywan', outputDuration: quote.durationSec, billingQuote: quote } : {}),
         retryable: false,
         message: row.task_id ? `Existing video. Task ID: ${row.task_id}` : `Request ${requestId} already exists (${row.status}); do not resubmit the provider job.`,
@@ -141,7 +149,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
       console.error('[billing] MCP submission reconciliation required', { requestId, taskId: result.taskId, error })
       // Preserve the provider receipt; a bookkeeping error must not encourage
       // the client to submit and pay for a duplicate generation.
-      return { ...result, ...((kling45 || isMuseOrSeed26 || isHappyWan) && reservedQuote ? { billingQuote: reservedQuote } : {}), retryable: false, message: `${result.message}\nBilling reconciliation required. Request: ${requestId}. Do not resubmit this job.` }
+      return { ...result, ...(requiresReservation && reservedQuote ? { billingQuote: reservedQuote } : {}), retryable: false, message: `${result.message}\nBilling reconciliation required. Request: ${requestId}. Do not resubmit this job.` }
     }
   } else if (result.success && result.provider === 'grok-subscription') {
     await recordSubscriptionUsage(owner.userId, 'grok-subscription', owner.toolName, 'grok', { apiKeyId: owner.apiKeyId ?? undefined })
@@ -150,7 +158,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
     return { ...result, retryable: false, errorCode: 'SUBMISSION_UNCERTAIN',
       message: `${result.message}\nProvider submission is unconfirmed. Credits remain reserved pending reconciliation. Billing request: ${requestId}. Do not submit another generation; retry only with this same billingRequestId to check its receipt.` }
   }
-  return { ...result, ...((kling45 || isMuseOrSeed26 || isHappyWan) && reservedQuote ? { billingQuote: reservedQuote } : {}), message: `${result.message}\nBilling request: ${requestId}` }
+  return { ...result, ...(requiresReservation && reservedQuote ? { billingQuote: reservedQuote } : {}), message: `${result.message}\nBilling request: ${requestId}` }
 }
 
 /** Only confirmed provider failure is refundable; a poll transport error isn't failure. */

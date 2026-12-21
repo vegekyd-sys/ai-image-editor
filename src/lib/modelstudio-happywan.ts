@@ -1,3 +1,4 @@
+import { prepareReferences, inspectReferences } from './wan-media-references'
 import type { CreateVideoInput, CreateVideoResult } from './skills/create-video'
 import { HAPPYWAN_MODEL, HAPPYWAN_PROVIDER, HAPPYWAN_TASK_PREFIX, LEGACY_HAPPYWAN_TASK_PREFIX } from './happywan-contract'
 import { modelStudioSingaporeOrigin } from './modelstudio-endpoint'
@@ -28,31 +29,6 @@ const submissionRejections: Readonly<Record<string, string>> = {
 
 function providerRejection(code?: string) {
   return code && Object.hasOwn(submissionRejections, code) ? submissionRejections[code] : undefined
-}
-
-function prepareReferences(prompt: string, input: CreateVideoInput, videos: string[]) {
-  const mapped = new Map<number, string>()
-  const images: string[] = []
-  let videoIndex = input.videoUrl ? 1 : 0
-  const text = prompt.replace(/<<<(?:image|media)_(\d+)>>>/gi, (_match, raw: string) => {
-    const index = Number(raw)
-    const existing = mapped.get(index)
-    if (existing) return existing
-    const image = input.images[index - 1]
-    let label: string
-    if (image) label = `Image ${images.push(image)}`
-    else if (index > 0 && index <= input.images.length && videoIndex < videos.length) label = `Video ${++videoIndex}`
-    else throw new Error(`HappyWan media reference ${index} has no corresponding input.`)
-    mapped.set(index, label)
-    return label
-  }).replace(/<<<(image|video|audio)_(\d+)>>>|@audio(\d+)/gi, (_match, type: string | undefined, index: string | undefined, audio: string | undefined) => {
-    const number = Number(index ?? audio)
-    const kind = type?.toLowerCase() === 'video' ? 'Video' : 'Audio'
-    const count = kind === 'Video' ? videos.length : input.audioUrls?.length ?? 0
-    if (number < 1 || number > count) throw new Error(`HappyWan ${kind} ${number} has no corresponding input.`)
-    return `${kind} ${number}`
-  })
-  return { prompt: text, images: mapped.size ? images : input.images.filter(Boolean) }
 }
 
 export function prepareHappyWanRequest(input: CreateVideoInput) {
@@ -108,40 +84,6 @@ export function prepareHappyWanRequest(input: CreateVideoInput) {
       },
     },
   }
-}
-
-async function inspectReferences({ images, videos, audio }: ReturnType<typeof prepareHappyWanRequest>) {
-  if (!images.length && !videos.length && !audio.length) return []
-  const [{ default: sharp }, { readProviderImage }, { inspectProviderMedia }] = await Promise.all([
-    import('sharp'), import('./provider-image-preflight'), import('./provider-media-inspection'),
-  ])
-  for (const [i, url] of images.entries()) {
-    try {
-      const meta = await sharp(await readProviderImage(url, 30_000_000), { limitInputPixels: 64_000_000 }).metadata()
-      if (!['jpeg', 'png', 'webp', 'heif'].includes(meta.format ?? '') ||
-        [meta.width, meta.height].some(side => !side || side < 240 || side > 8000)) throw new Error()
-    } catch {
-      throw new Error(`HappyWan image ${i + 1} must be JPEG, PNG, WebP or HEIC, 240–8000 px per side and at most 30 MB.`)
-    }
-  }
-  const videoSeconds: number[] = []
-  for (const [kind, urls] of [['video', videos], ['audio', audio]] as const) {
-    let total = 0
-    for (const [i, url] of urls.entries()) {
-      const clip = await inspectProviderMedia(url, kind, kind === 'video' ? 100_000_000 : 15_000_000).catch(() => null)
-      const validTrack = clip && (kind === 'video'
-        ? clip.formats.includes('mp4') && clip.fps >= 24 && clip.fps <= 60
-        : clip.hasAudio && clip.formats.some(format => ['wav', 'mp3'].includes(format)))
-      if (!validTrack || !clip || !Number.isFinite(clip.seconds) || clip.seconds < 2 || clip.seconds > 45) {
-        const format = kind === 'video' ? 'MP4/MOV at 24–60 fps, up to 100 MB' : 'WAV/MP3, up to 15 MB'
-        throw new Error(`HappyWan ${kind} ${i + 1} must be readable, 2–45 seconds, ${format}.`)
-      }
-      total += clip.seconds
-      if (total > 45) throw new Error(`HappyWan ${kind} references must total at most 45 seconds.`)
-      if (kind === 'video') videoSeconds.push(clip.seconds)
-    }
-  }
-  return videoSeconds
 }
 
 export async function createHappyWanVideo(input: CreateVideoInput): Promise<CreateVideoResult> {

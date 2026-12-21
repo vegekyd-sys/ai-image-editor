@@ -7,8 +7,8 @@ import { findFfmpeg } from './ffmpeg-runtime'
 import { readProviderImage } from './provider-image-preflight'
 
 /** Inspect downloaded bytes. FFmpeg never opens caller-controlled URLs. */
-export async function inspectProviderMedia(url: string, kind: 'audio' | 'video', maxBytes: number) {
-  const bytes = await readProviderImage(url, maxBytes, { falAsset: true, mediaType: kind === 'video' ? 'video' : undefined })
+export async function inspectProviderMedia(url: string, kind: 'audio' | 'video', maxBytes: number, mioAsset = false) {
+  const bytes = await readProviderImage(url, maxBytes, { falAsset: true, ...(mioAsset ? { muleAsset: true } : {}), mediaType: kind === 'video' ? 'video' : undefined })
   const ffmpeg = await findFfmpeg()
   const dir = await mkdtemp(join(tmpdir(), 'provider-media-'))
   try {

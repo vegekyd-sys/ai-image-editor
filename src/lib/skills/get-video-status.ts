@@ -1,3 +1,4 @@
+import { redberryTaskModel } from '../redberry-contract'
 import { happyWanTaskProvider } from '../happywan-contract'
 import { VideoTaskLookupUnavailable } from '../video-provider-error';
 
@@ -140,6 +141,10 @@ export async function getVideoStatus(input: GetVideoStatusInput): Promise<GetVid
       };
     }
 
+    if (redberryTaskModel(taskId)) {
+      const result = await (await import('../miorouter-redberry')).getRedberryTask(taskId);
+      return { ...result, success: result.status !== 'failed', message: result.error ?? `Redberry: ${result.status}` };
+    }
     if (happyWanTaskProvider(taskId)) {
       const { getHappyWanVideoTask } = await import('../modelstudio-happywan');
       const result = await getHappyWanVideoTask(taskId);

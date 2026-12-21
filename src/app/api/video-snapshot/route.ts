@@ -1,3 +1,4 @@
+import { isRedberry } from '@/lib/redberry-contract'
 import { kling45TaskPattern } from '@/lib/kling45-contract'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -83,10 +84,10 @@ export async function POST(req: NextRequest) {
     if (kling45 && (endFrameOnly || draftTaskId != null && (typeof draftTaskId !== 'string' || !kling45TaskPattern.test(draftTaskId) || videoResolution !== '1080p' || imageUrls?.length))) {
       return NextResponse.json({ error: 'Use a first frame with an optional last frame, or promote a draft alone at 1080p.' }, { status: 400 })
     }
-    const isHappyWan = selectedVideoModel === 'happywan'
+    const usesMeasuredReferences = selectedVideoModel === 'happywan' || isRedberry(selectedVideoModel)
     const isSeed26 = (selectedVideoModel === 'seedance-2.6' || selectedVideoModel === 'seedance-2.6-flash')
     const isMuseOrSeed26 = isSeed26 || selectedVideoModel === 'muse-video-2'
-    const usesReservation = isHappyWan || isMuseOrSeed26 || kling45
+    const usesReservation = usesMeasuredReferences || isMuseOrSeed26 || kling45
     if (kling45 && (videoOperation && videoOperation !== 'generate' || imageWorkflow === 'reference-to-video')) {
       return NextResponse.json({ error: 'Kling 4.5 accepts only generation with text or boundary frames.' }, { status: 400 })
     }
@@ -187,14 +188,14 @@ export async function POST(req: NextRequest) {
       model: selectedVideoModel,
       operation: videoOperation,
     })
-    const extraVideoUrls: string[] = (isHappyWan || isMuseOrSeed26) && Array.isArray(videoUrls) ? videoUrls : []
+    const extraVideoUrls: string[] = (usesMeasuredReferences || isMuseOrSeed26) && Array.isArray(videoUrls) ? videoUrls : []
     if (extraVideoUrls.length + autoVideoUrls.length + Number(Boolean(inputVideoUrl)) > (videoCapability.maxVideoReferences ?? 10)) {
       return NextResponse.json({ error: 'Too many video references.' }, { status: 400 })
     }
     const originalVideoUrls = [...(inputVideoUrl ? [inputVideoUrl] : []), ...autoVideoUrls, ...extraVideoUrls]
     let providerInputVideoUrl = inputVideoUrl
     let providerAutoVideoUrls = [...autoVideoUrls, ...extraVideoUrls]
-    if (originalVideoUrls.length > 0 && !isHappyWan && !isMuseOrSeed26) {
+    if (originalVideoUrls.length > 0 && !usesMeasuredReferences && !isMuseOrSeed26) {
       const { prepareProviderVideoReferences } = await import('@/lib/provider-video-reference')
       const prepared = await prepareProviderVideoReferences({
         supabase,
@@ -289,6 +290,7 @@ export async function POST(req: NextRequest) {
         } : undefined,
       })
       providerDuration = durationMs(providerStartedAt)
+      if (skillResult.costQuote) return NextResponse.json({ ...skillResult, error: skillResult.message }, { status: 409 })
       if (usesReservation && skillResult.billingQuote) billingQuote = skillResult.billingQuote
 
       if (disclosureQuote) {

@@ -1,3 +1,4 @@
+import { REDBERRY, REDBERRY_TURBO, isRedberry } from '@/lib/redberry-contract'
 import { kling45PriceModel } from '@/lib/kling45-contract'
 import { HAPPYWAN_MODEL, HAPPYWAN_RATES } from '@/lib/happywan-contract'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
@@ -85,6 +86,21 @@ export async function getMediaPrices(): Promise<MediaPrice[]> {
   const { data, error } = await getSupabaseAdmin().from('media_pricing').select('*').order('id')
   if (error || !data?.length) throw new PricingUnavailableError('Media pricing unavailable. Please retry after pricing is configured.')
   const prices = data as MediaPrice[]
+  if (process.env.VERCEL_ENV === 'preview' && process.env.REDBERRY_PREVIEW_PRICING === '1') {
+    for (const model_id of [REDBERRY, REDBERRY_TURBO]) {
+      const cap = getVideoModelCapability(model_id)
+      for (const resolution of cap.supportedResolutions!) {
+        const id = `video:${model_id}:${resolution}:generate`
+        if (!prices.some(row => row.id === id)) prices.push({
+          id, kind: 'video', model_id, resolution, operation: 'generate',
+          output_usd_per_second: cap.estimatedCostPerSecondUsdByResolution![resolution]!,
+          input_usd_per_second: cap.estimatedInputCostUsdPerVideoSecondByResolution![resolution]!,
+          input_usd_per_image: 0, free_image_references: 7, markup: 2, unfiltered_multiplier: 1,
+          is_active: true, updated_at: 'redberry-mio-preview-v1',
+        })
+      }
+    }
+  }
   if (process.env.VERCEL_ENV === 'preview' && process.env.HAPPYWAN_PREVIEW_PRICING === '1') {
     for (const [resolution, rate] of Object.entries(HAPPYWAN_RATES)) {
       for (const operation of ['generate', 'edit', 'extend']) {
@@ -242,6 +258,8 @@ export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: reado
     // Continuation only sends the last 30s of a longer source to Meta.
     if (input.operation === 'extend') return calculateMediaQuote(price, { ...input, referenceVideoDurationSec: Math.min(30, source) })
   }
+  if (isRedberry(price.model_id) && !(price.input_usd_per_second > 0 && price.output_usd_per_second > 0))
+    throw new PricingUnavailableError('Missing Redberry input or output rate.')
   if (price.model_id === HAPPYWAN_MODEL) {
     price = { ...price, updated_at: `${price.updated_at}|modelstudio-singapore-standard` }
   }

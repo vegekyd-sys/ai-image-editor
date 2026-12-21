@@ -168,3 +168,19 @@ it('binds Seedance 2.6 to one charged receipt even if a later quote changes', as
   expect(mocks.create).toHaveBeenCalledTimes(1)
   expect(mocks.quote).toHaveBeenCalledTimes(1)
 })
+
+it.each(['4k', '4k-hdr'] as const)('Redberry Turbo %s discloses, reserves once and replays', async videoResolution => {
+  const request = { ...input, videoModel: 'redberry-1.0-turbo', videoResolution }
+  const quote = { credits: 625, priceId: 'video:redberry-1.0-turbo:' + videoResolution + ':generate', durationSec: 5, referenceVideoDurationSec: 0 }
+  mocks.quote.mockResolvedValue(quote)
+  expect(await submitMcpVideo(request, owner)).toMatchObject({ errorCode: 'NATIVE_4K_COST_DISCLOSURE_REQUIRED', costQuote: { credits: 625 } })
+  expect(mocks.rpc).not.toHaveBeenCalled()
+  expect(await submitMcpVideo({ ...request, maxCredits: 625 }, owner)).toMatchObject({ success: true, billingQuote: quote })
+  const params = mocks.rpc.mock.calls[0][1]
+  mocks.previous.mockResolvedValue({ data: { fingerprint: params.p_fingerprint, task_id: 'mio-rb1-turbo-task_1', quote } })
+  mocks.create.mockClear()
+  expect(await submitMcpVideo({ ...request, billingRequestId: params.p_id }, owner)).toMatchObject({
+    videoModel: request.videoModel, provider: 'miorouter', providerModel: 'mtree/Redberry1.0_Turbo', billingQuote: quote,
+  })
+  expect(mocks.create).not.toHaveBeenCalled()
+})

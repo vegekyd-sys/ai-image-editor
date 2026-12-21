@@ -1,5 +1,7 @@
 'use client';
 
+import { isRedberry } from '@/lib/redberry-contract';
+
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { Snapshot, ProjectAnimation, type VideoResolution } from '@/types';
 import type { AnimationState } from '@/components/Editor';
@@ -47,7 +49,8 @@ export default function AnimateSheet({
   const kling45 = videoModel === 'kling-4.5';
   const isMuse = videoModel === 'muse-video-2';
   const isSeed26 = (videoModel === 'seedance-2.6' || videoModel === 'seedance-2.6-flash');
-  const supportsSource = isHappyWan || isMuse || isSeed26;
+  const redberry = isRedberry(videoModel);
+  const supportsSource = redberry || isHappyWan || isMuse || isSeed26;
   const usesReservation = kling45 || supportsSource;
   const [firstFrame, setFirstFrame] = useState(false);
   const [draftId, setDraftId] = useState('');
@@ -55,7 +58,8 @@ export default function AnimateSheet({
     s.videoMeta.resolution === '480p' && s.videoMeta.status === 'completed' && s.videoMeta.duration) : [];
   const draft = drafts.find(s => s.id === draftId)?.videoMeta;
   const expired = Boolean(draft?.draftExpiresAt && draft.draftExpiresAt <= Date.now());
-  const [happyWanOperation, setHappyWanOperation] = useState<VideoGenerationOperation>('generate');
+  const [operation, setHappyWanOperation] = useState<VideoGenerationOperation>('generate');
+  const happyWanOperation = redberry ? 'generate' : operation;
   const [happyWanSourceId, setHappyWanSourceId] = useState('');
   const [happyWanAudio, setHappyWanAudio] = useState(true);
   const [happyWanAspect, setHappyWanAspect] = useState<VideoAspectRatioInput>('auto');
@@ -90,12 +94,12 @@ export default function AnimateSheet({
   const [inlineImagePreviewLoadedUrl, setInlineImagePreviewLoadedUrl] = useState<string | null>(null);
   const inlineImagePreviewRef = useRef<HTMLSpanElement>(null);
 
-  const allSnapshots = snapshots.filter(s => (!(kling45 || isMuse || isSeed26) || s.type !== 'video') && s.imageUrl?.startsWith('http'));
+  const allSnapshots = snapshots.filter(s => (!(kling45 || isMuse || isSeed26 || redberry) || s.type !== 'video') && s.imageUrl?.startsWith('http'));
   const activeSnapshots = allSnapshots.filter((_, i) => !excludedIndices.has(i));
   const activeUrls = happyWanExtend || draft ? [] : activeSnapshots.filter(s => !usesReservation || s.type !== 'video').map(s => s.imageUrl!);
   const imageCount = activeUrls.length;
   const canLockFrames = happyWanOperation === 'generate' && (
-    (isMuse && imageCount === 1) || (isSeed26 && (imageCount === 1 || imageCount === 2)));
+    (isMuse && imageCount === 1) || ((isSeed26 || (redberry && !happyWanSource)) && (imageCount === 1 || imageCount === 2)));
   const lockFrames = canLockFrames && firstFrame;
   const isMagi2 = videoModel === 'magi-2';
   const tooManyImages = (isMagi2 || usesReservation) && imageCount > (videoCapability.maxImageReferences ?? 10);
@@ -699,7 +703,7 @@ export default function AnimateSheet({
                   }}>{t('animate.model')}</div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {videoModels.map(m => (
-                      <button key={m.id} onClick={() => onStateChange({ videoModel: m.id, videoResolution: 'auto', ...((m.id === 'seedance-2.6' || m.id === 'seedance-2.6-flash') || m.id === 'muse-video-2' || m.id === 'happywan' || m.id === 'kling-4.5' ? { duration: 5 } : {}) })}
+                      <button key={m.id} onClick={() => onStateChange({ videoModel: m.id, videoResolution: 'auto', ...((m.id === 'seedance-2.6' || m.id === 'seedance-2.6-flash') || m.id === 'muse-video-2' || isRedberry(m.id) || m.id === 'happywan' || m.id === 'kling-4.5' ? { duration: 5 } : {}) })}
                         style={{
                           flex: '1 1 120px', padding: '8px 12px', borderRadius: 10,
                           border: `1px solid ${videoModel === m.id ? 'rgba(232,121,249,0.5)' : 'rgba(255,255,255,0.08)'}`,
@@ -715,7 +719,7 @@ export default function AnimateSheet({
               )}
 
               {status !== 'submitting' && tooManyImages && (
-                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t(videoModel === 'seedance-2.6-flash' ? 'animate.seed26Flash.limit' : isSeed26 ? 'animate.seed26.limit' : isMuse ? 'animate.muse2.limit' : kling45 ? 'animate.k45.limit' : isHappyWan ? 'animate.happywan.referenceLimit' : 'animate.magi2.referenceLimit')}</p>
+                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t(videoModel === 'seedance-2.6-flash' ? 'animate.seed26Flash.limit' : isSeed26 ? 'animate.seed26.limit' : isMuse ? 'animate.muse2.limit' : kling45 ? 'animate.k45.limit' : redberry ? 'animate.redberry.limit' : isHappyWan ? 'animate.happywan.referenceLimit' : 'animate.magi2.referenceLimit')}</p>
               )}
 
               {/* Resolution selector */}
@@ -732,7 +736,7 @@ export default function AnimateSheet({
                         : videoResolution !== 'auto' && resolvedResolution === resolution;
                       const label = resolution === 'auto'
                         ? `${t('model.resolution.auto')} ${videoCapability.defaultResolution ?? ''}`.trim()
-                        : resolution.toUpperCase();
+                        : resolution === '4k-hdr' ? '4K HDR' : redberry && resolution === '4k' ? '4K SDR' : resolution.toUpperCase();
                       return (
                         <button key={resolution} onClick={() => onStateChange({ videoResolution: resolution })}
                           style={{
@@ -772,7 +776,7 @@ export default function AnimateSheet({
               )}
               {supportsSource && status !== 'submitting' && (
                 <div className="mb-3 flex flex-wrap items-end gap-3 text-sm text-white/80">
-                  <label className="grid gap-1">
+                  {!redberry && <label className="grid gap-1">
                     {t('animate.happywan.operation')}
                     <select className="rounded-lg border border-white/20 bg-neutral-900 px-2 py-1.5"
                       value={happyWanOperation} onChange={e => { setHappyWanOperation(e.target.value as VideoGenerationOperation); setHappyWanSourceId(''); }}>
@@ -780,8 +784,8 @@ export default function AnimateSheet({
                       <option value="edit">{t('animate.happywan.edit')}</option>
                       <option value="extend">{t('animate.happywan.extend')}</option>
                     </select>
-                  </label>
-                  {happyWanOperation === 'generate' ? (
+                  </label>}
+                  {happyWanOperation === 'generate' && (
                     <label className="grid gap-1">
                       {t('animate.happywan.aspect')}
                       <select className="rounded-lg border border-white/20 bg-neutral-900 px-2 py-1.5"
@@ -790,9 +794,10 @@ export default function AnimateSheet({
                         {videoCapability.supportedAspectRatios?.map(ratio => <option key={ratio}>{ratio}</option>)}
                       </select>
                     </label>
-                  ) : (
+                  )}
+                  {(redberry || happyWanOperation !== 'generate') && (
                     <label className="grid gap-1">
-                      {t('animate.happywan.source')}
+                      {t(redberry ? 'animate.redberry.reference' : 'animate.happywan.source')}
                       <select className="rounded-lg border border-white/20 bg-neutral-900 px-2 py-1.5"
                         value={happyWanSourceId} onChange={e => setHappyWanSourceId(e.target.value)}>
                         <option value="">{t('animate.happywan.selectSource')}</option>
@@ -807,10 +812,10 @@ export default function AnimateSheet({
                   {canLockFrames && (
                     <label className="flex min-h-9 items-center gap-2">
                       <input type="checkbox" checked={firstFrame} onChange={e => setFirstFrame(e.target.checked)} />
-                      {t(isSeed26 ? 'animate.seed26.frame' : 'animate.muse2.frame')}
+                      {t(isSeed26 || redberry ? 'animate.seed26.frame' : 'animate.muse2.frame')}
                     </label>
                   )}
-                  {(isHappyWan || isSeed26) && <label className="flex min-h-9 items-center gap-2">
+                  {(redberry || isHappyWan || isSeed26) && <label className="flex min-h-9 items-center gap-2">
                     <input type="checkbox" checked={happyWanAudio} onChange={e => setHappyWanAudio(e.target.checked)} />
                     {t('animate.happywan.audio')}
                   </label>}

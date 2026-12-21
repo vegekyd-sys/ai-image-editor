@@ -98,6 +98,8 @@ const VIDEO_MODEL_LABELS = {
   'kling-4': 'Kling 4.0',
   'kling-4-flash': 'Kling 4.0 Flash',
   'magi-2': 'MAGI-2 (EvoLink)',
+  'redberry-1.0': 'Redberry 1.0 (MioRouter)',
+  'redberry-1.0-turbo': 'Redberry 1.0 Turbo (MioRouter)',
   happywan: 'HappyWan Standard (Alibaba Model Studio)',
   'fal-h3-max': 'FAL H3 Max',
   'minimax-h3-max': 'H3 Max Turbo',
@@ -2229,7 +2231,7 @@ Inputs:
 Generation options:
   --video-model <id>        seedance-fast, seedance-mini, seedance, seedance-2.5-flash, seedance-2.5,
                             seedance-2.5-eco (upscaled), seedance-2.5-native (high-cost native 4k: quote before submission),
-                            wan-3.0, wan-3.0-prime, kling-4, kling-4-flash, seedance-2.6, seedance-2.6-flash, muse-video-2, happywan, magi-2, grok, google-omni,
+                            wan-3.0, wan-3.0-prime, redberry-1.0, redberry-1.0-turbo, kling-4, kling-4-flash, seedance-2.6, seedance-2.6-flash, muse-video-2, happywan, magi-2, grok, google-omni,
                             minimax-h3, minimax-h3-max, fal-h3-max, or sync-lipsync-v3.
   --duration <seconds>      Output duration supported by the selected model.
                             Auto generation uses Kling 4 Flash through 20s,
@@ -2263,6 +2265,9 @@ Recent model choices:
                  Native edit preserves source audio; default for video retake.
   kling-4-flash  Kling 4.0 Flash (default): faster Kling 4.0 with the same inputs and edit route;
                  3–20s, 720p only, video inputs <=20s total, script <=2500 characters.
+  redberry-1.0  MioRouter, 2–15 whole seconds, 480p/720p/1080p. Text, first/last frames
+                or up to 7 images, 10 videos and 10 audio clips (45s total per type).
+  redberry-1.0-turbo  Also native 4k (SDR) and 4k-hdr. Quote first without --max-credits.
   happywan      Alibaba Model Studio Standard, 480p/720p/1080p, whole 2–45s, native audio,
                 multimodal references, source-length edit and forward extension.
   magi-2        Sand AI MAGI-2 via EvoLink: 1080p, 4–30s; text-to-video or up to
@@ -3849,6 +3854,18 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     )) { console.error('Kling 4.5 requires 3–45s, 480p/1080p, text, a first frame with optional last frame, or an owned draft for 1080p.'); process.exit(1); }
     if (draftTaskId) { videoResolution = '1080p'; script ||= 'Kling 4.5 Preview → 1080p'; }
     const isHappyWan = selectedVideoModel === 'happywan';
+    const redberry = ['redberry-1.0', 'redberry-1.0-turbo'].includes(selectedVideoModel);
+    const redberry4k = selectedVideoModel === 'redberry-1.0-turbo' && ['4k', '4k-hdr'].includes(videoResolution);
+    if (redberry && (!script?.trim() || Array.from(script.trim()).length > 25_000 ||
+        images.length > 7 || videos.length > 10 || audios.length > 10 || referenceVoices.length ||
+        (videoOperation && videoOperation !== 'generate') || extendDirection || keepOriginalSound || webSearch || outputFormat === 'mov' ||
+        (duration != null && (!Number.isInteger(duration) || duration < 2 || duration > 15)) ||
+        (videoResolution && !redberry4k && !['auto', '480p', '720p', '1080p'].includes(videoResolution)) ||
+        (imageWorkflow && !['reference-to-video', 'image-to-video'].includes(imageWorkflow)) ||
+        (imageWorkflow === 'image-to-video' && (!images.length || images.length > 2 || videos.length || audios.length)))) {
+      console.error('Redberry requires 2–15 whole seconds, 480p/720p/1080p or Turbo 4k/4k-hdr. Use text, 1–2 keyframes alone or up to 7 images, 10 videos and 10 audio references.');
+      process.exit(1);
+    }
     const isSeedance25 = ['seedance-2.5', 'seedance-2.5-eco', 'seedance-2.5-native'].includes(selectedVideoModel);
     const isWan30 = selectedVideoModel === 'wan-3.0' || selectedVideoModel === 'wan-3.0-prime';
     const isSeedanceModel = selectedVideoModel === 'seedance-fast' || selectedVideoModel === 'seedance-mini' || selectedVideoModel === 'seedance' || isSeedance25 || isFlash;
@@ -3863,7 +3880,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     const isKling4 = selectedVideoModel === 'kling-4' || isKling4Flash;
     const kling4Label = isKling4Flash ? 'Kling 4.0 Flash' : 'Kling 4.0';
     const kling4MaxSeconds = isKling4Flash ? 20 : 30;
-    const supportsNativeTextToVideo = isSeed26 || isMuse || kling45 || isHappyWan || isMagi2 || isKling4 || isSeedanceModel || isWan30 || isMinimaxH3 || isFalH3Max || isFalReference || isGrok || isGoogleOmni;
+    const supportsNativeTextToVideo = redberry || isSeed26 || isMuse || kling45 || isHappyWan || isMagi2 || isKling4 || isSeedanceModel || isWan30 || isMinimaxH3 || isFalH3Max || isFalReference || isGrok || isGoogleOmni;
     if ((!isMagi2 && !script) || (!images.length && !videos.length && !audios.length && !referenceVoices.length && !supportsNativeTextToVideo)) {
       console.error('Usage: makaron video create --script "..." [--image <url>] [--video <file|url>] [--audio <file|url>] [--duration 30] [--video-model seedance-2.5|wan-3.0|wan-3.0-prime|kling-4|kling-4-flash|magi-2|minimax-h3|minimax-h3-max]');
       process.exit(1);
@@ -3938,7 +3955,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     if (isFlash && duration != null && (!Number.isInteger(duration) || duration < 4 || duration > 30)) { console.error('Seedance 2.5 Flash duration must be an integer 4–30 seconds.'); process.exit(1); }
     if (isFlash && videoResolution && !['auto', '480p', '720p'].includes(videoResolution)) { console.error('Seedance 2.5 Flash supports only 480p/720p.'); process.exit(1); }
     if (isFlash && (videoOperation === 'extend' || extendDirection || outputFormat === 'mov' || webSearch || contentFilter === false)) { console.error('Flash has no extend, draft, MOV, web search or relaxed-filter mode.'); process.exit(1); }
-    if (imageWorkflow && !isMagi2 && !isHappyWan && (!isFlash && !isSeed26 && !isMuse || !['reference-to-video', 'image-to-video'].includes(imageWorkflow))) { console.error('--image-workflow is supported for Seedance 2.6, Muse Video 2 and Seedance 2.5 Flash.'); process.exit(1); }
+    if (imageWorkflow && !redberry && !isMagi2 && !isHappyWan && (!isFlash && !isSeed26 && !isMuse || !['reference-to-video', 'image-to-video'].includes(imageWorkflow))) { console.error('--image-workflow is supported for Seedance 2.6, Muse Video 2 and Seedance 2.5 Flash.'); process.exit(1); }
     if (isFlash && imageWorkflow === 'image-to-video' && (!images.length || images.length > 2 || videos.length || audios.length)) { console.error('First/last frames need one or two images only.'); process.exit(1); }
     if (isSeedance25 && images.length > 30) { console.error('Seedance 2.5 supports at most 30 image references.'); process.exit(1); }
     if (isSeedance25 && videos.length > 10) { console.error('Seedance 2.5 supports at most 10 video references.'); process.exit(1); }
@@ -3973,11 +3990,11 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     }
 
     const inferredOperation = videoOperation || ((isSeedance25 || isFlash || isGrok) && videos.length ? 'edit' : 'generate');
-    let providerMaxDuration = isSeed26 ? 30 : isMuse ? (inferredOperation === 'extend' ? Infinity : 30) : isHappyWan ? 45 : isMagi2 ? 30 : isSeedance25 || isFlash ? SEEDANCE25_MAX_VIDEO_REFERENCE_DURATION : MAX_VIDEO_PROVIDER_REFERENCE_DURATION;
+    let providerMaxDuration = isSeed26 ? 30 : isMuse ? (inferredOperation === 'extend' ? Infinity : 30) : (redberry || isHappyWan) ? 45 : isMagi2 ? 30 : isSeedance25 || isFlash ? SEEDANCE25_MAX_VIDEO_REFERENCE_DURATION : MAX_VIDEO_PROVIDER_REFERENCE_DURATION;
     if (isGrok) providerMaxDuration = inferredOperation === 'edit' ? 8.7 : 15;
     if (isSyncLipsync) providerMaxDuration = 60;
     if (isKling4) providerMaxDuration = kling4MaxSeconds;
-    const providerMaxPixels = isSeed26 ? 8295044 : isMuse || isHappyWan || isMagi2 || isSyncLipsync || isMinimaxH3 || isWan30 || isKling4 ? Infinity : isSeedance25 || isFlash ? SEEDANCE25_MAX_VIDEO_FRAME_PIXELS : MAX_VIDEO_FRAME_PIXELS;
+    const providerMaxPixels = isSeed26 ? 8295044 : isMuse || redberry || isHappyWan || isMagi2 || isSyncLipsync || isMinimaxH3 || isWan30 || isKling4 ? Infinity : isSeedance25 || isFlash ? SEEDANCE25_MAX_VIDEO_FRAME_PIXELS : MAX_VIDEO_FRAME_PIXELS;
     const localImages = images.filter(image => !isHttpUrl(image));
     if (localImages.length) {
       const uploadedImages = await uploadImageFilesViaSignedUrl(baseUrl, headers, undefined, localImages);
@@ -3990,12 +4007,12 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       if (isHttpUrl(video)) { videoUrls.push(video); continue; }
       const valid = validateVideoFile(video, {
         maxDuration: providerMaxDuration,
-        durationTolerance: isSeed26 || isMuse || isHappyWan || isMagi2 ? 0 : MAX_VIDEO_PROVIDER_REFERENCE_DURATION_TOLERANCE,
+        durationTolerance: isSeed26 || isMuse || redberry || isHappyWan || isMagi2 ? 0 : MAX_VIDEO_PROVIDER_REFERENCE_DURATION_TOLERANCE,
         maxFramePixels: providerMaxPixels,
-        maxFileSize: isSeed26 ? 200_000_000 : isMuse || isHappyWan ? 100_000_000 : isMagi2 ? 200_000_000 : isWan30 ? MULEROUTER_WAN_MAX_VIDEO_FILE_SIZE : isSeedance25 || isFlash || isSyncLipsync || isKling4 ? 200 * 1024 * 1024 : MAX_VIDEO_PROVIDER_REFERENCE_FILE_SIZE,
+        maxFileSize: isSeed26 || redberry ? 200_000_000 : isMuse || isHappyWan ? 100_000_000 : isMagi2 ? 200_000_000 : isWan30 ? MULEROUTER_WAN_MAX_VIDEO_FILE_SIZE : isSeedance25 || isFlash || isSyncLipsync || isKling4 ? 200 * 1024 * 1024 : MAX_VIDEO_PROVIDER_REFERENCE_FILE_SIZE,
         ...(isKling4 ? {
           allowedExtensions: ['mp4', 'mov'], minSide: 720, maxSide: 2160,
-        } : isMagi2 || isHappyWan ? {
+        } : isMagi2 || redberry || isHappyWan ? {
           allowedExtensions: ['mp4', 'mov'],
         } : isSeed26 ? {
           allowedExtensions: ['mp4', 'mov'], minSide: 300, maxSide: 6000, minAspect: 0.4, maxAspect: 2.5,
@@ -4035,7 +4052,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     const audioUrls = [];
     for (const audio of audios) {
       if (isHttpUrl(audio)) { audioUrls.push(audio); continue; }
-      const valid = validateAudioReferenceFile(audio, { maxDuration: isSeed26 ? 30 : isMuse ? Infinity : isHappyWan ? 45 : isSyncLipsync ? 60 : isMagi2 || isSeedance25 || isFlash ? 30 : MAX_AUDIO_REFERENCE_DURATION });
+      const valid = validateAudioReferenceFile(audio, { maxDuration: isSeed26 ? 30 : isMuse ? Infinity : (redberry || isHappyWan) ? 45 : isSyncLipsync ? 60 : isMagi2 || isSeedance25 || isFlash ? 30 : MAX_AUDIO_REFERENCE_DURATION });
       if (!valid.ok) { console.error(`❌ ${valid.error}`); process.exit(1); }
       if (isMagi2 && (valid.meta.duration < 2 || valid.meta.duration > 30 || valid.meta.fileSizeBytes > 15_000_000)) { console.error('MAGI-2 audio references must be 2–30 seconds and at most 15 MB each.'); process.exit(1); }
       process.stderr.write(`🎵 Uploading ${path.basename(audio)}...\n`);
@@ -4048,7 +4065,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     const resolvedOperation = inferredOperation;
     const vArgs = isSyncLipsync
       ? { script, images, videoUrls, audioUrls, videoModel: selectedVideoModel, videoResolution }
-      : isSeed26 || isMuse || isHappyWan || isMagi2 || isSeedance25 || isFlash || isWan30 || isGrok
+      : isSeed26 || isMuse || redberry || isHappyWan || isMagi2 || isSeedance25 || isFlash || isWan30 || isGrok
       ? { script, images, videoUrls, audioUrls, referenceVoiceIds: referenceVoices, videoModel: selectedVideoModel, videoResolution, operation: resolvedOperation, extendDirection, outputFormat, generateAudio, contentFilter, webSearch }
       : isMinimaxH3 || isFalReference
         ? { script, images, videoUrls, audioUrls, videoModel: selectedVideoModel, videoResolution }
@@ -4060,16 +4077,16 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     if (maxCredits != null) vArgs.maxCredits = maxCredits;
     if (imageWorkflow) vArgs.imageWorkflow = imageWorkflow;
     if (kling45) Object.assign(vArgs, { draftTaskId, endFrameOnly });
-    if (isSeed26 || isMuse || kling45 || isMagi2 || isHappyWan) {
+    if (redberry || isSeed26 || isMuse || kling45 || isMagi2 || isHappyWan) {
       vArgs.billingRequestId = billingRequestId || randomUUID();
       process.stderr.write(`Billing request: ${vArgs.billingRequestId}\n`);
     } else if (billingRequestId) vArgs.billingRequestId = billingRequestId;
     if (inputVideoMeta?.duration) vArgs.referenceVideoDuration = inputVideoMeta.duration;
-    const effectiveDuration = isSeed26 || isMuse ? duration : resolvedOperation === 'edit' ? undefined : duration || (!isMagi2 && !isHappyWan && inputVideoMeta?.duration ? Math.min(providerMaxDuration, Math.round(inputVideoMeta.duration)) : undefined);
+    const effectiveDuration = redberry || isSeed26 || isMuse ? duration : resolvedOperation === 'edit' ? undefined : duration || (!isMagi2 && !isHappyWan && inputVideoMeta?.duration ? Math.min(providerMaxDuration, Math.round(inputVideoMeta.duration)) : undefined);
     if (effectiveDuration) vArgs.duration = effectiveDuration;
     if (aspectRatio) vArgs.aspectRatio = aspectRatio;
     if (keepOriginalSound && videoUrls.length && !isSeedance25) vArgs.keepOriginalSound = true;
-    if (selectedVideoModel === 'seedance-2.5-native' && videoResolution === '4k') {
+    if (redberry4k || (selectedVideoModel === 'seedance-2.5-native' && videoResolution === '4k')) {
       vArgs.billingRequestId ||= randomUUID();
       const previewArgs = { ...vArgs };
       delete previewArgs.maxCredits;
@@ -4092,7 +4109,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
         process.exit(1);
       }
     }
-    const result = await callMcpTool(baseUrl, headers, videoUrls.length && !isSeed26 && !isMuse && !isHappyWan && !isMagi2 && !isSeedance25 && !isFlash && !isWan30 && !isGrok && !isMinimaxH3 && !isFalReference && !isSyncLipsync ? 'makaron_edit_video' : 'makaron_create_video', vArgs);
+    const result = await callMcpTool(baseUrl, headers, videoUrls.length && !redberry && !isSeed26 && !isMuse && !isHappyWan && !isMagi2 && !isSeedance25 && !isFlash && !isWan30 && !isGrok && !isMinimaxH3 && !isFalReference && !isSyncLipsync ? 'makaron_edit_video' : 'makaron_create_video', vArgs);
     const text = result?.content?.find(c => c.type === 'text')?.text;
     if (text) {
       console.log(text);

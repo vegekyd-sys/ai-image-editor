@@ -884,6 +884,10 @@ With an enrolled Makaron API key and the private service address in `MAKARON_DIR
 
 Narration, dialogue, speech-led mixes, sung lyrics and same-speaker audio translation default to Seed Audio 1.5. Pure effects use 1.0 and instrumental background music uses the existing Suno route. In chat, supply the spoken lines. The unversioned Seed Audio ID follows the requested audio kind when starting a new generation. For hosted MCP use `makaron_create_audio` with `model: "evolink-seed-audio-1.5"` and `kind: "voiceover"`, `"dialogue"`, `"mixed"`, `"translation"` or `"music"` with `instrumental: false` for lyrics. Supply up to six ordered voices or one still and a target up to 360 seconds. The production master defaults to 48 kHz WAV. A stable `request_id` allows recovery with `makaron_get_audio_status`; include the same `project_id` when saving in a project.
 
+**Redberry 1.0 and Turbo.** Use `--video-model redberry-1.0` or `redberry-1.0-turbo` explicitly. Both generate 2–15 whole seconds (default 5) at 480p, 720p (default) or 1080p. Use text, one or two images alone with `--image-workflow image-to-video` for first/last frames, or up to 7 reference images, 10 videos and 10 audio clips (2–45 seconds each, at most 45 seconds per type). Input video seconds and output seconds are billed separately. Turbo also offers native `4k` (SDR) and `4k-hdr`. For either, omit `--max-credits` first, show the quote, then reuse the request ID and pass the approved credit ceiling.
+
+`makaron video create --video-model redberry-1.0-turbo --video-resolution 720p --duration 5 --script "A ceramic sailboat turns in the sun"`
+
 ### HappyWan Standard
 
 For new single-clip generation with no model selected, Auto uses Kling 4 Flash for 3–20 seconds, Seedance 2.5 Eco for 21–30 seconds, and HappyWan for 31–45 seconds. Split requests over 45 seconds into clips in a project. For a quote without starting generation, run `makaron price video --model auto --duration 40 --resolution 720p`.

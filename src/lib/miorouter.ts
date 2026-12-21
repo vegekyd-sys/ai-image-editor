@@ -1,3 +1,4 @@
+import type { REDBERRY_MODELS, RedberryModel } from './redberry-contract'
 /** MioRouter's async generation protocol. Never retry a paid POST. */
 import type { MIO_WAN_MODELS } from './miorouter-models'
 
@@ -5,7 +6,7 @@ export class MioSubmissionRejected extends Error {}
 
 export const MIO_QWEN_EDIT = 'mtree/Quenepa_image_edit_pro'
 export const MIO_Z_IMAGE = 'mtree/Zimage1.0_pro'
-type MioModel = typeof MIO_WAN_MODELS[keyof typeof MIO_WAN_MODELS] | typeof MIO_QWEN_EDIT | typeof MIO_Z_IMAGE
+type MioModel = typeof REDBERRY_MODELS[RedberryModel] | typeof MIO_WAN_MODELS[keyof typeof MIO_WAN_MODELS] | typeof MIO_QWEN_EDIT | typeof MIO_Z_IMAGE
 
 interface MioResponse {
   code?: string | number

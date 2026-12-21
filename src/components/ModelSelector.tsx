@@ -302,7 +302,7 @@ function ResolutionChips({
                 cursor: 'pointer',
               }}
             >
-              {resolution.toUpperCase()}
+              {resolution === '4k-hdr' ? '4K HDR' : resolution === '4k' && options.includes('4k-hdr') ? '4K SDR' : resolution.toUpperCase()}
             </button>
           );
         })}

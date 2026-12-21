@@ -47,6 +47,8 @@ export const MODEL_REGISTRY: ModelInfo[] = [
   { id: 'seedance', nameKey: 'model.seedance.name', descKey: 'model.seedance.desc', category: 'video', speedLabel: '1080p' },
   { id: 'wan-3.0', nameKey: 'model.wan30.name', descKey: 'model.wan30.desc', category: 'video', speedLabelKey: 'model.wan30.badge' },
   { id: 'wan-3.0-prime', nameKey: 'model.wan30Prime.name', descKey: 'model.wan30Prime.desc', category: 'video', speedLabelKey: 'model.wan30Prime.badge' },
+  { id: 'redberry-1.0', nameKey: 'model.redberry.name', descKey: 'model.redberry.desc', category: 'video' },
+  { id: 'redberry-1.0-turbo', nameKey: 'model.redberryTurbo.name', descKey: 'model.redberryTurbo.desc', category: 'video' },
   { id: 'happywan', nameKey: 'model.happywan.name', descKey: 'model.happywan.desc', category: 'video' },
   { id: 'magi-2', nameKey: 'model.magi2.name', descKey: 'model.magi2.desc', category: 'video', speedLabel: '1080p' },
   { id: 'seedance-2.6', nameKey: 'model.seed26.name', descKey: 'model.seed26.desc', category: 'video', speedLabel: '4K' },

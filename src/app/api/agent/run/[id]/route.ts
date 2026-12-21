@@ -1,3 +1,4 @@
+import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server';
 import { after } from 'next/server';
@@ -121,6 +122,8 @@ async function pollVideoProvider(taskId: string, userId?: string): Promise<{ tas
   } else if (isMinimax) {
     const { getMinimaxVideoTask } = await import('@/lib/minimax-video');
     return getMinimaxVideoTask(taskId);
+  } else if (redberryTaskModel(taskId)) {
+    return await (await import('@/lib/miorouter-redberry')).getRedberryTask(taskId)
   } else if (happyWanTaskProvider(taskId)) {
       return { taskId: taskId, ...await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(taskId) };
     } else if (isFalH3Max) {
@@ -614,7 +617,7 @@ export async function GET(
               try {
                 const taskId = videoMeta.taskId as string;
                 const pollResult = await pollVideoProvider(taskId, ownerUserId);
-                if (happyWanTaskProvider(videoMeta.taskId) && (pollResult.status === 'completed' || pollResult.status === 'failed')) {
+                if ((redberryTaskModel(videoMeta.taskId) || happyWanTaskProvider(videoMeta.taskId)) && (pollResult.status === 'completed' || pollResult.status === 'failed')) {
                   await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(run.user_id, videoMeta.taskId, pollResult.status);
                 }
                 if (pollResult.status === 'completed' && pollResult.videoUrl) {

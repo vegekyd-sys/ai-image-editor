@@ -1,3 +1,4 @@
+import { isRedberry } from '@/lib/redberry-contract'
 import { kling45TaskPattern } from '@/lib/kling45-contract'
 import { resolveRequestedVideoGeneration, resolveVideoGenerationRoute, validateVideoModelRequest, validateVideoResolutionRequest } from '@/lib/video-model-capabilities'
 import { NextResponse } from 'next/server'
@@ -10,7 +11,7 @@ export async function POST(req: Request) {
   if ('error' in auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const parsed = z.object({
     draftTaskId: z.string().regex(kling45TaskPattern).optional(),
-    model: z.string(), resolution: z.enum(['auto','360p','480p','720p','768p','1080p','2k','4k']),
+    model: z.string(), resolution: z.enum(['auto','360p','480p','720p','768p','1080p','2k','4k','4k-hdr']),
     imageUrls: z.array(z.string().url()).max(9).optional(),
     durationSec: z.number().positive().max(120), imageCount: z.number().int().nonnegative().max(100),
     operation: z.enum(['generate', 'edit', 'extend']).optional(),
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
   const route = resolveVideoGenerationRoute({ model, resolution: data.resolution })
   if (data.draftTaskId && (model !== 'kling-4.5' || route.resolution !== '1080p' || data.imageCount || data.imageUrls?.length))
     return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
-  const error = data.model === 'auto' || (model === 'seedance-2.6' || model === 'seedance-2.6-flash') || model === 'muse-video-2' || model === 'kling-4.5' ? validateVideoModelRequest({
+  const error = isRedberry(model) || data.model === 'auto' || (model === 'seedance-2.6' || model === 'seedance-2.6-flash') || model === 'muse-video-2' || model === 'kling-4.5' ? validateVideoModelRequest({
     model, resolution: data.resolution, outputDuration: data.durationSec, operation: data.operation,
     imageReferenceCount: data.imageCount, hasVideoReference: (data.referenceVideoDurationSec ?? 0) > 0,
     referenceVideoDuration: data.referenceVideoDurationSec,

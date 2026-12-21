@@ -1,3 +1,4 @@
+import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
@@ -73,7 +74,7 @@ function persistProviderVideoAfterResponse(options: {
       if (!buffer) return
 
       const { probeMP4Dimensions, probeMP4Duration } = await import('@/lib/mp4-probe')
-      const needsPermanentSource = ['magi-2', 'happywan'].includes(options.videoMeta.model ?? '')
+      const needsPermanentSource = ['magi-2', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan'].includes(options.videoMeta.model ?? '')
       const measured = probeMP4Dimensions(buffer)
       if (needsPermanentSource && !measured) return
       const dims = measured || { width: 1080, height: 1920 }
@@ -152,7 +153,7 @@ export async function GET(
     const videoMeta = snap.video_meta as VideoMeta
 
     // If already completed with permanent URL, return immediately (no provider call)
-    const needsPermanentSource = ['magi-2', 'happywan', 'seedance-2.6', 'seedance-2.6-flash'].includes(videoMeta.model ?? '')
+    const needsPermanentSource = ['magi-2', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan', 'seedance-2.6', 'seedance-2.6-flash'].includes(videoMeta.model ?? '')
     if (videoMeta.status === 'completed' && videoMeta.videoUrl && (!needsPermanentSource || isPermanentUrl(videoMeta.videoUrl))) {
       const isPermanent = isPermanentUrl(videoMeta.videoUrl)
       const isRemotionExport = videoMeta.taskId?.startsWith('remotion-export-') === true
@@ -321,6 +322,8 @@ export async function GET(
     } else if (isMinimax) {
       const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
       result = await getMinimaxVideoTask(videoMeta.taskId)
+    } else if (redberryTaskModel(videoMeta.taskId)) {
+      result = await (await import('@/lib/miorouter-redberry')).getRedberryTask(videoMeta.taskId)
     } else if (happyWanTaskProvider(videoMeta.taskId)) {
       result = { taskId: videoMeta.taskId, ...await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(videoMeta.taskId) }
     } else if (isFalH3Max) {
@@ -338,7 +341,7 @@ export async function GET(
       result = await getKlingTask(videoMeta.taskId)
     }
 
-    if (happyWanTaskProvider(videoMeta.taskId) && (result.status === 'completed' || result.status === 'failed')) {
+    if ((redberryTaskModel(videoMeta.taskId) || happyWanTaskProvider(videoMeta.taskId)) && (result.status === 'completed' || result.status === 'failed')) {
       await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, videoMeta.taskId, result.status)
     }
     if (result.status === 'completed' && result.videoUrl) {

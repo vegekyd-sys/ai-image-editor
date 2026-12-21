@@ -1,3 +1,4 @@
+import { isRedberry } from '../redberry-contract'
 import { VideoProviderRejection } from '../video-provider-error'
 import { GOOGLE_OMNI_MAX_CUMULATIVE_SECONDS, GOOGLE_OMNI_MAX_EXTEND_SECONDS, getVideoModelRetirementError, isSeedance25Native4k, RETIRED_KLING_MESSAGE } from '../video-model-capabilities';
 import { filterAndRemapImages, parseTotalDuration } from '../kling';
@@ -345,6 +346,8 @@ async function inferKling4ImageAspectRatio(provider: string, images: string[]): 
 export async function createVideo(input: CreateVideoInput): Promise<CreateVideoResult> {
   const retirementError = getVideoModelRetirementError(input.videoModel);
   if (retirementError || input.motionControl) return { success: false, retryable: false, message: retirementError || RETIRED_KLING_MESSAGE };
+  const redberry = normalizeVideoModelId(input.videoModel);
+  if (isRedberry(redberry)) return (await import('../miorouter-redberry')).createRedberryVideo(redberry, input);
   if (normalizeVideoModelId(input.videoModel) === 'happywan' && !input.retake) return (await import('../modelstudio-happywan')).createHappyWanVideo(input);
   if (!input.retake && (normalizeVideoModelId(input.videoModel) === 'seedance-2.6' || normalizeVideoModelId(input.videoModel) === 'seedance-2.6-flash')) return (await import('../evolink-seedance26')).submitSeedance26(input);
   if (normalizeVideoModelId(input.videoModel) === 'muse-video-2') return (await import('../fal-muse')).submitMuse(input);

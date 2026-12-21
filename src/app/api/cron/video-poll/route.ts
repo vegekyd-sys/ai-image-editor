@@ -1,3 +1,4 @@
+import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
@@ -98,7 +99,7 @@ export async function GET(req: NextRequest) {
       continue
     }
     const isHappyWan = happyWanTaskProvider(vm.taskId)
-    const needsPermanentSource = vm.taskId.startsWith('sd26-') || vm.taskId.startsWith('muse2-') || vm.model === 'magi-2' || isHappyWan
+    const needsPermanentSource = redberryTaskModel(vm.taskId) || vm.taskId.startsWith('sd26-') || vm.taskId.startsWith('muse2-') || vm.model === 'magi-2' || isHappyWan
     const createdAt = vm.createdAt || snap.created_at
     const createdAtMs = new Date(createdAt).getTime()
     const age = Number.isFinite(createdAtMs) ? Date.now() - createdAtMs : 0
@@ -142,6 +143,8 @@ export async function GET(req: NextRequest) {
       } else if (vm.taskId.startsWith('minimax-h3-')) {
         const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
         result = await getMinimaxVideoTask(vm.taskId)
+      } else if (redberryTaskModel(vm.taskId)) {
+        result = await (await import('@/lib/miorouter-redberry')).getRedberryTask(vm.taskId)
       } else if (isHappyWan) {
         result = await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(vm.taskId)
       } else if (vm.taskId.startsWith('fal-h3max-')) {
@@ -155,7 +158,7 @@ export async function GET(req: NextRequest) {
         result = await getKlingTask(vm.taskId)
       }
 
-      if (isHappyWan && ownerUserId && (result.status === 'completed' || result.status === 'failed')) {
+      if ((isHappyWan || redberryTaskModel(vm.taskId)) && ownerUserId && (result.status === 'completed' || result.status === 'failed')) {
         await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, vm.taskId, result.status)
       }
       if (result.status === 'failed') {

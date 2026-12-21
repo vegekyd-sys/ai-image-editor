@@ -1,3 +1,4 @@
+import { REDBERRY, REDBERRY_TURBO, REDBERRY_MODELS, REDBERRY_RATES, TURBO_INPUT, TURBO_OUTPUT, isRedberry } from './redberry-contract'
 import { MIO_WAN_MODELS } from './miorouter-models'
 import { HAPPYWAN_MODEL, HAPPYWAN_PROVIDER, HAPPYWAN_RATES } from './happywan-contract'
 import { selectAutoVideoModel } from '../../packages/makaron-cli/bin/video-duration.mjs'
@@ -57,7 +58,7 @@ export interface VideoModelCapability {
   }
 }
 
-export type VideoResolution = '360p' | '480p' | '720p' | '768p' | '1080p' | '2k' | '4k'
+export type VideoResolution = '4k-hdr' | '360p' | '480p' | '720p' | '768p' | '1080p' | '2k' | '4k'
 export type VideoResolutionInput = VideoResolution | 'auto' | null | undefined
 export type VideoGenerationOperation = 'generate' | 'edit' | 'extend'
 export type VideoImageWorkflow = 'reference-to-video' | 'image-to-video'
@@ -99,6 +100,21 @@ export interface VideoReferenceMeta {
 // best quality (avg rank 1.92 of 4) at ~64s median generation time.
 const DEFAULT_MODEL_ID = 'kling-4-flash'
 export const DEFAULT_VIDEO_REPLICATION_MODEL_ID = 'wan-3.0-prime'
+const redberryBase: VideoModelCapability = {
+  id: REDBERRY, label: 'Redberry 1.0', minOutputDuration: 2, maxOutputDuration: 15,
+  supportedDurations: Array.from({ length: 14 }, (_, i) => i + 2),
+  maxReferenceVideoDuration: 45, supportsVideoReference: true, supportsBaseVideoEdit: false,
+  maxImageReferences: 7, maxVideoReferences: 10, maxAudioReferences: 10, maxTotalReferences: 27,
+  maxPromptCharacters: 25_000, longVideoChunkSeconds: 15,
+  referenceVideoSize: { maxFileSizeMb: 200, description: 'MP4/MOV, 24–60 fps, 2–45 seconds, up to 200 MB per clip' },
+  defaultImageWorkflow: 'reference-to-video', supportsExplicitImageToVideo: true,
+  supportedResolutions: ['480p', '720p', '1080p'], defaultResolution: '720p',
+  supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+  estimatedCostPerSecondUsdByResolution: REDBERRY_RATES,
+  estimatedInputCostUsdPerVideoSecondByResolution: REDBERRY_RATES,
+  provider: 'miorouter', providerModel: REDBERRY_MODELS[REDBERRY],
+}
+
 export const DEFAULT_VIDEO_REPLICATION_RESOLUTION: VideoResolution = '720p'
 
 const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
@@ -141,6 +157,15 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
     supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
     estimatedCostPerSecondUsd: .08, estimatedInputCostUsdPerVideoSecond: .08,
     provider: 'fal-muse', providerModel: 'meta/muse-video-2/text-to-video',
+  },
+  [REDBERRY]: redberryBase,
+  [REDBERRY_TURBO]: {
+    ...redberryBase, id: REDBERRY_TURBO, label: 'Redberry 1.0 Turbo',
+    supportedResolutions: ['480p', '720p', '1080p', '4k', '4k-hdr'],
+    highCostResolutions: ['4k', '4k-hdr'],
+    estimatedCostPerSecondUsdByResolution: TURBO_OUTPUT,
+    estimatedInputCostUsdPerVideoSecondByResolution: TURBO_INPUT,
+    providerModel: REDBERRY_MODELS[REDBERRY_TURBO],
   },
   [HAPPYWAN_MODEL]: {
     id: HAPPYWAN_MODEL, label: 'HappyWan', minOutputDuration: 2, maxOutputDuration: 45,
@@ -734,6 +759,8 @@ export function normalizeVideoModelId(model?: string | null): string {
   if (['kling4-flash', 'kling-4.0-flash', 'kling 4.0 flash', 'kling 4 flash'].includes(normalized)) return 'kling-4-flash'
   if (['seedance25-flash', 'seedance-2-5-flash', 'seedance 2.5 flash'].includes(normalized)) return 'seedance-2.5-flash'
   if (normalized === 'seedance-2.5-native') return 'seedance-2.5'
+  if (['redberry', 'redberry1.0', 'redberry 1.0', 'mtree/redberry1.0'].includes(normalized)) return REDBERRY
+  if (['redberry-turbo', 'redberry1.0_turbo', 'redberry 1.0 turbo', 'mtree/redberry1.0_turbo'].includes(normalized)) return REDBERRY_TURBO
   if (['happywan', 'happy wan', 'happy-wan', 'happywan-1.0'].includes(normalized)) return HAPPYWAN_MODEL
   if (['fal-h3-max', 'fal h3 max'].includes(normalized)) return 'fal-h3-max'
   if (['fal h3 turbo'].includes(normalized)) return 'minimax-h3-max'
@@ -954,7 +981,7 @@ function getSeedanceProviderBase(model?: string | null): string | undefined {
 
 export function supportsNativeTextToVideo(model?: string | null): boolean {
   const id = normalizeVideoModelId(model)
-  return (id === 'seedance-2.6' || id === 'seedance-2.6-flash') || id === 'muse-video-2' || id === 'kling-4.5' || id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
+  return (id === 'seedance-2.6' || id === 'seedance-2.6-flash') || id === 'muse-video-2' || id === 'kling-4.5' || isRedberry(id) || id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
 }
 
 export function resolveVideoProviderModel(options: {
@@ -1025,7 +1052,7 @@ export function resolveVideoProviderModel(options: {
     return 'seedance-2.5-reference-to-video'
   }
 
-  if (route.model === 'wan-3.0' || route.model === 'wan-3.0-prime') {
+  if (isRedberry(route.model) || route.model === 'wan-3.0' || route.model === 'wan-3.0-prime') {
     return route.providerModel
   }
 
@@ -1150,6 +1177,10 @@ export function estimateVideoProviderCostUsd(options: {
     const source = options.referenceVideoDurationSec ?? 0
     return (options.durationSec + (options.operation === 'extend' ? Math.min(30, source) : source)) * perSecond
   }
+  if (isRedberry(normalizedModel)) {
+    const inputRate = getVideoModelCapability(normalizedModel).estimatedInputCostUsdPerVideoSecondByResolution?.[route.resolution]
+    return inputRate && options.durationSec * perSecond + (options.referenceVideoDurationSec ?? 0) * inputRate
+  }
   if (normalizedModel === HAPPYWAN_MODEL) {
     return (options.durationSec + (options.referenceVideoDurationSec ?? 0)) * perSecond
   }
@@ -1255,6 +1286,7 @@ export function resolveVideoOutputDuration(options: {
 }): number | undefined {
   const capability = getVideoModelCapability(options.model)
   const normalizedModel = normalizeVideoModelId(options.model)
+  if (isRedberry(normalizedModel)) return options.requestedDuration ?? 5
   if (normalizedModel === HAPPYWAN_MODEL) {
     return options.operation === 'edit' ? options.referenceVideoDuration : options.requestedDuration ?? 5
   }
@@ -1361,6 +1393,17 @@ export function validateVideoModelRequest(options: {
     if (options.operation && options.operation !== 'generate' || options.hasVideoReference || options.videoReferenceCount ||
       options.audioReferenceCount || options.voiceReferenceCount || options.imageWorkflow === 'reference-to-video' || (options.imageReferenceCount ?? 0) > 2)
       return 'Kling 4.5 accepts text or up to two boundary frames.'
+  }
+  if (isRedberry(normalizedModel)) {
+    const videos = options.videoReferenceCount ?? Number(Boolean(options.hasVideoReference))
+    const frames = options.imageReferenceCount ?? 0
+    if (options.operation && options.operation !== 'generate') return 'Redberry supports generation only.'
+    if (options.outputDuration != null && !capability.supportedDurations!.includes(options.outputDuration))
+      return 'Redberry requires 2–15 whole output seconds.'
+    if (options.imageWorkflow === 'image-to-video' && (frames < 1 || frames > 2 || videos || options.audioReferenceCount))
+      return 'Redberry keyframes require one or two images without other references.'
+    if (options.referenceVideoDuration != null && (options.referenceVideoDuration > 45 || options.referenceVideoDuration < videos * 2))
+      return 'Redberry needs at least 2 seconds per video and at most 45 seconds in total.'
   }
   if (normalizedModel === HAPPYWAN_MODEL) {
     if (options.imageWorkflow === 'image-to-video') {

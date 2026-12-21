@@ -1,3 +1,4 @@
+import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
@@ -103,6 +104,8 @@ export async function GET(
     } else if (isMinimax) {
       const { getMinimaxVideoTask } = await import('@/lib/minimax-video')
       result = await getMinimaxVideoTask(taskId)
+    } else if (redberryTaskModel(taskId)) {
+      result = await (await import('@/lib/miorouter-redberry')).getRedberryTask(taskId)
     } else if (happyWanTaskProvider(taskId)) {
       result = { taskId: taskId, ...await (await import('@/lib/modelstudio-happywan')).getHappyWanVideoTask(taskId) }
     } else if (isFalH3Max) {
