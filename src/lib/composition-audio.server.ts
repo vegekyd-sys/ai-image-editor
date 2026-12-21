@@ -93,6 +93,22 @@ function collectCodeAudioLiterals(code: string, isManaged: (value: unknown) => v
   return literals
 }
 
+/** A URL can identify a track only within this owner and project, and only once. */
+export function readProjectAudioIds(scope: ProjectAudioScope, values: readonly string[]) {
+  return uniqueAudioIds(scope, new Set(values.filter(createProjectAudioUrlChecker(scope))))
+}
+
+async function uniqueAudioIds(scope: ProjectAudioScope, urls: Set<string>) {
+  const rows = await readProjectAudioRows(scope, 'audio_url', [...urls])
+  const byUrl = new Map<string, string | null>()
+  for (const { id, audio_url } of rows) {
+    if (projectAudioIdPattern.test(id) && urls.has(audio_url)) {
+      byUrl.set(audio_url, byUrl.has(audio_url) ? null : id)
+    }
+  }
+  return byUrl
+}
+
 /** Upgrade only exact, unambiguous matches to completed managed audio in this project. */
 export async function bindCompositionAudioForSave<T extends Pick<DesignPayload, 'code' | 'props'>>(
   design: T, scope: ProjectAudioScope,
@@ -108,18 +124,15 @@ export async function bindCompositionAudioForSave<T extends Pick<DesignPayload, 
   const literals = collectCodeAudioLiterals(design.code, isManaged)
   literals.forEach(({ value }) => urls.add(value))
   if (!urls.size) return design
-  const rows = await readProjectAudioRows(scope, 'audio_url', [...urls])
-  const byUrl = new Map<string, string | null>()
-  for (const { id, audio_url } of rows) {
-    if (projectAudioIdPattern.test(id) && urls.has(audio_url)) {
-      byUrl.set(audio_url, byUrl.has(audio_url) ? null : projectAudioRef(id))
-    }
-  }
+  const byUrl = await uniqueAudioIds(scope, urls)
   if (![...byUrl.values()].some(Boolean)) return design
   let code = design.code
   for (const { start, end, value } of literals.sort((a, b) => b.start - a.start)) {
-    const ref = byUrl.get(value)
-    if (ref) code = code.slice(0, start) + ref + code.slice(end)
+    const id = byUrl.get(value)
+    if (id) code = code.slice(0, start) + projectAudioRef(id) + code.slice(end)
   }
-  return { ...design, code, props: mapCompositionAudioValues(design.props, text => byUrl.get(text) ?? text) }
+  return { ...design, code, props: mapCompositionAudioValues(design.props, text => {
+    const id = byUrl.get(text)
+    return id ? projectAudioRef(id) : text
+  }) }
 }
