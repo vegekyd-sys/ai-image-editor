@@ -13,6 +13,8 @@ it.each(['zh', 'zh-Hant', 'en', 'ja'])('offers both Redberry models and distinct
   fireEvent.click(screen.getByTestId('model-selector'))
   fireEvent.click(screen.getAllByRole('tab')[1])
   expect(screen.getByText('Redberry 1.0 Turbo')).toBeTruthy()
+  expect(screen.queryByText(/^480p$/i)).toBeNull()
+  expect(screen.getByRole('button', { name: /^1080p$/i })).toBeTruthy()
   fireEvent.click(screen.getByText('4K SDR'))
   expect(change).toHaveBeenCalledWith('4k')
   fireEvent.click(screen.getByText('4K HDR'))

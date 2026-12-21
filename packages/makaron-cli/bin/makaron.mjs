@@ -2265,7 +2265,7 @@ Recent model choices:
                  Native edit preserves source audio; default for video retake.
   kling-4-flash  Kling 4.0 Flash (default): faster Kling 4.0 with the same inputs and edit route;
                  3–20s, 720p only, video inputs <=20s total, script <=2500 characters.
-  redberry-1.0  MioRouter, 2–15 whole seconds, 480p/720p/1080p. Text, first/last frames
+  redberry-1.0  MioRouter, 2–15 whole seconds, 720p (default) or 1080p. Text, first/last frames
                 or up to 7 images, 10 videos and 10 audio clips (45s total per type).
   redberry-1.0-turbo  Also native 4k (SDR) and 4k-hdr. Quote first without --max-credits.
   happywan      Alibaba Model Studio Standard, 480p/720p/1080p, whole 2–45s, native audio,
@@ -3864,10 +3864,10 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
         images.length > 7 || videos.length > 10 || audios.length > 10 || referenceVoices.length ||
         (videoOperation && videoOperation !== 'generate') || extendDirection || keepOriginalSound || webSearch || outputFormat === 'mov' ||
         (duration != null && (!Number.isInteger(duration) || duration < 2 || duration > 15)) ||
-        (videoResolution && !redberry4k && !['auto', '480p', '720p', '1080p'].includes(videoResolution)) ||
+        (videoResolution && !redberry4k && !['auto', '720p', '1080p'].includes(videoResolution)) ||
         (imageWorkflow && !['reference-to-video', 'image-to-video'].includes(imageWorkflow)) ||
         (imageWorkflow === 'image-to-video' && (!images.length || images.length > 2 || videos.length || audios.length)))) {
-      console.error('Redberry requires 2–15 whole seconds, 480p/720p/1080p or Turbo 4k/4k-hdr. Use text, 1–2 keyframes alone or up to 7 images, 10 videos and 10 audio references.');
+      console.error('Redberry requires 2–15 whole seconds, 720p/1080p or Turbo 4k/4k-hdr. Use text, 1–2 keyframes alone or up to 7 images, 10 videos and 10 audio references.');
       process.exit(1);
     }
     const isSeedance25 = ['seedance-2.5', 'seedance-2.5-eco', 'seedance-2.5-native'].includes(selectedVideoModel);

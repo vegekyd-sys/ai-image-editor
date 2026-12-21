@@ -108,7 +108,7 @@ const redberryBase: VideoModelCapability = {
   maxPromptCharacters: 25_000, longVideoChunkSeconds: 15,
   referenceVideoSize: { maxFileSizeMb: 200, description: 'MP4/MOV, 24–60 fps, 2–45 seconds, up to 200 MB per clip' },
   defaultImageWorkflow: 'reference-to-video', supportsExplicitImageToVideo: true,
-  supportedResolutions: ['480p', '720p', '1080p'], defaultResolution: '720p',
+  supportedResolutions: ['720p', '1080p'], defaultResolution: '720p',
   supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
   estimatedCostPerSecondUsdByResolution: REDBERRY_RATES,
   estimatedInputCostUsdPerVideoSecondByResolution: REDBERRY_RATES,
@@ -161,7 +161,7 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
   [REDBERRY]: redberryBase,
   [REDBERRY_TURBO]: {
     ...redberryBase, id: REDBERRY_TURBO, label: 'Redberry 1.0 Turbo',
-    supportedResolutions: ['480p', '720p', '1080p', '4k', '4k-hdr'],
+    supportedResolutions: ['720p', '1080p', '4k', '4k-hdr'],
     highCostResolutions: ['4k', '4k-hdr'],
     estimatedCostPerSecondUsdByResolution: TURBO_OUTPUT,
     estimatedInputCostUsdPerVideoSecondByResolution: TURBO_INPUT,

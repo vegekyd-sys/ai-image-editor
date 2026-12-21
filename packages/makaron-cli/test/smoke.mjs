@@ -1525,6 +1525,10 @@ try {
     assert.equal(invalid.code, 1);
     assert.match(invalid.stderr, /3 to 30/);
     assert.equal(requests.length, afterValid);
+    for (const model of ['redberry-1.0', 'redberry-1.0-turbo']) {
+      await expectFailure(['video', 'create', '--video-model', model, '--video-resolution', '480p', '--script', 'Follow the river']);
+    }
+    assert.equal(requests.length, afterValid);
     const flash26 = ['video', 'create', '--video-model', 'seedance-2.6-flash', '--script', 'Follow the river'];
     await expectFailure([...flash26, '--resolution', '4k']);
     await expectFailure([...flash26, '--relaxed-content-filter']);

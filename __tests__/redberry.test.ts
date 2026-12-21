@@ -16,8 +16,8 @@ const script = 'A blue ceramic sailboat'
 const images = ['https://example.com/1.png', 'https://example.com/2.png']
 
 it.each([
-  [REDBERRY, '480p', .053, .053], [REDBERRY, '720p', .106, .106], [REDBERRY, '1080p', .212, .212],
-  [REDBERRY_TURBO, '480p', .072, .043], [REDBERRY_TURBO, '720p', .148, .089],
+  [REDBERRY, '720p', .106, .106], [REDBERRY, '1080p', .212, .212],
+  [REDBERRY_TURBO, '720p', .148, .089],
   [REDBERRY_TURBO, '1080p', .296, .178], [REDBERRY_TURBO, '4k', .54, .328], [REDBERRY_TURBO, '4k-hdr', .625, .328],
 ] as const)('submits and quotes %s %s with separate input seconds', async (model, resolution, output, input) => {
   vi.stubEnv('MIOROUTER_API_KEY', 'test')
@@ -45,6 +45,14 @@ it.each([
   } } })
   expect(await getVideoStatus({ taskId: result.taskId! })).toMatchObject({ status: 'completed', videoUrl: url })
   expect(fetcher.mock.calls[1][0]).toBe(endpoint + '/task_1')
+})
+
+it.each([REDBERRY, REDBERRY_TURBO] as const)('rejects 480p for %s before billing or submission', async model => {
+  vi.stubEnv('VERCEL_ENV', 'preview')
+  vi.stubEnv('REDBERRY_PREVIEW_PRICING', '1')
+  expect(prepareRedberry(model, { script, images: [] }).payload.resolution).toBe('720P')
+  expect(() => prepareRedberry(model, { script, images: [], videoResolution: '480p' })).toThrow(/does not support 480p/)
+  await expect(quoteVideo({ model, resolution: '480p', durationSec: 5 })).rejects.toThrow(/480p/)
 })
 
 it('keeps preview prices out of production', async () => {

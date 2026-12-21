@@ -11,9 +11,9 @@ export function isRedberry(id?: string | null): id is RedberryModel {
 }
 
 // Mio catalog USD/second. Only the Turbo input tariff differs from output.
-export const REDBERRY_RATES = { '480p': .053, '720p': .106, '1080p': .212 } as const
-export const TURBO_INPUT = { '480p': .043, '720p': .089, '1080p': .178, '4k': .328, '4k-hdr': .328 } as const
-export const TURBO_OUTPUT = { '480p': .072, '720p': .148, '1080p': .296, '4k': .54, '4k-hdr': .625 } as const
+export const REDBERRY_RATES = { '720p': .106, '1080p': .212 } as const
+export const TURBO_INPUT = { '720p': .089, '1080p': .178, '4k': .328, '4k-hdr': .328 } as const
+export const TURBO_OUTPUT = { '720p': .148, '1080p': .296, '4k': .54, '4k-hdr': .625 } as const
 
 export function isRedberry4k(model?: string | null, resolution?: string | null) {
   return model === REDBERRY_TURBO && (resolution === '4k' || resolution === '4k-hdr')
