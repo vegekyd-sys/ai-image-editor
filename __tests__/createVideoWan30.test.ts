@@ -111,7 +111,7 @@ describe('Wan 3.0 MioRouter integration', () => {
       prompt_extend: true,
     })
     expect(providerBody).not.toHaveProperty('content_filter')
-    expect(providerBody).not.toHaveProperty('disable_content_moderation')
+    expect(providerBody).toHaveProperty('disable_content_moderation', true)
     expect(providerBody).not.toHaveProperty('model')
   })
 
@@ -141,6 +141,7 @@ describe('Wan 3.0 MioRouter integration', () => {
     })
     expect(providerUrl).toBe('https://api.miorouter.com/vendors/mtree/Berry1.0_Turbo/v1/generation')
     expect(providerBody).toMatchObject({
+      disable_content_moderation: true,
       media: [{ type: 'reference_image', url: 'https://example.com/prime-reference.jpg' }],
       resolution: '480P',
     })
@@ -171,13 +172,15 @@ describe('Wan 3.0 MioRouter integration', () => {
       providerModel: 'mtree/Berry1.0_SD',
     })
     expect(providerUrl).toBe('https://api.miorouter.com/vendors/mtree/Berry1.0_SD/v1/generation')
-    expect(providerBody).toMatchObject({ resolution: '4K', duration: 3 })
+    expect(providerBody).toMatchObject({ resolution: '4K', duration: 3, disable_content_moderation: true })
   })
 
   it('submits Wan Prime 2K through Berry1.0_SD_Turbo based only on the resolution', async () => {
     let providerUrl = ''
-    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+    let providerBody: Record<string, unknown> | undefined
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       providerUrl = String(url)
+      providerBody = JSON.parse(String(init?.body || '{}')).input.payload
       return taskCreated('23232323-2323-4323-8323-232323232323')
     }))
 
@@ -196,6 +199,7 @@ describe('Wan 3.0 MioRouter integration', () => {
       providerModel: 'mtree/Berry1.0_SD_Turbo',
     })
     expect(providerUrl).toBe('https://api.miorouter.com/vendors/mtree/Berry1.0_SD_Turbo/v1/generation')
+    expect(providerBody).toMatchObject({ resolution: '2K', disable_content_moderation: true })
   })
 
   it('drops a generic enabled content-filter default before submitting Wan', async () => {
@@ -216,7 +220,7 @@ describe('Wan 3.0 MioRouter integration', () => {
 
     expect(result).toMatchObject({ success: true })
     expect(providerBody).not.toHaveProperty('content_filter')
-    expect(providerBody).not.toHaveProperty('disable_content_moderation')
+    expect(providerBody).toHaveProperty('disable_content_moderation', true)
   })
 
   it('drops a serialized false content-filter value before submitting Wan', async () => {
@@ -235,7 +239,7 @@ describe('Wan 3.0 MioRouter integration', () => {
     })
     expect(result).toMatchObject({ success: true })
     expect(providerBody).not.toHaveProperty('content_filter')
-    expect(providerBody).not.toHaveProperty('disable_content_moderation')
+    expect(providerBody).toHaveProperty('disable_content_moderation', true)
   })
 
   it('uses reference mode for one image and mixed media on Wan and Prime', async () => {

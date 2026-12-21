@@ -114,6 +114,8 @@ export async function createMuleRouterVideoTask(input: MuleRouterVideoTaskInput)
     ratio: input.aspectRatio || 'adaptive',
     audio: input.generateAudio ?? true,
     prompt_extend: input.promptExtend ?? true,
+    // Fixed for all four Mio Wan routes, independent of the generic contentFilter input.
+    disable_content_moderation: true,
   }
   if (input.duration != null) payload.duration = input.duration
   if (input.seed != null) payload.seed = input.seed
