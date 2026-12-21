@@ -1,5 +1,20 @@
 import { awaitPreviewOperation } from './remotion-preview-command';
 
+/**
+ * Vercel bills Sandbox memory per instance in whole minutes, so an idle VM can
+ * stay up until shortly before its next billed minute without costing more.
+ * Returns how long to keep it idle; 0 means stop now. `reserveMs` leaves room
+ * for work that must finish before that boundary, such as a disk snapshot.
+ */
+export function minuteBoundaryIdleMs(ageMs: number, reserveMs = 0, {
+  stepMs = 60_000, marginMs = 6_000, latencyMs = 1_000, minHoldMs = 3_000,
+}: {stepMs?: number; marginMs?: number; latencyMs?: number; minHoldMs?: number} = {}): number {
+  const age = Math.max(0, ageMs);
+  const steps = Math.max(1, Math.ceil((age + latencyMs + reserveMs) / stepMs));
+  const delay = steps * stepMs - marginMs - reserveMs - age;
+  return delay >= minHoldMs ? delay : 0;
+}
+
 /** Short-lived, owner-scoped reuse. The host must anchor idle work with after(). */
 export interface PreviewSession<T> {
   value: Promise<T>;
