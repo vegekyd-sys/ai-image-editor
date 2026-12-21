@@ -55,6 +55,13 @@ const musicFallbackSource = `function Composition(props) {
   return <Audio src={musicSrc} volume={vol} />;
 }`;
 
+const forwardedSource = `function Inner(p) {
+  return <><Audio src={p.music} volume={f => 1} /><div>{p.title}</div></>;
+}
+export default function Root() {
+  return <Inner music="<<<audio_2>>>" title="<<<audio_2>>>" />;
+}`;
+
 function makeTools(options: { audioAttachments?: AudioAttachmentContext[]; rows?: typeof managedRows } = {}) {
   const from = vi.fn((table: string) => {
     const filters = new Map<string, unknown>();
@@ -192,6 +199,70 @@ describe('composition audio props', () => {
     expect(saved.content).toContain('Composition ready');
     const { draft } = (await loadCompositionDraft(scope))!;
     expect(draft.code).toBe(source.replace('src="<<<audio_2>>>"', `src={"${bedUrl}"}`));
+  });
+
+  it('saves and renders a marker forwarded by a local JSX component without changing its title', async () => {
+    const tracks = [attachments[0], { audioUrl: managedBed, trackIndex: 3, compositionAudioId: bedId }];
+    const { run, scope } = makeTools({ audioAttachments: tracks });
+    const saved = await run({ runtime: 'composition', composition: { code: forwardedSource, width: 320, height: 180 } });
+    expect(saved.content).toContain('Composition ready');
+    const { draft } = (await loadCompositionDraft(scope))!;
+    const expected = forwardedSource.replace('music="<<<audio_2>>>"', `music={"${projectAudioRef(bedId)}"}`);
+    expect(draft.code).toContain(`<Inner music={"${projectAudioRef(bedId)}"} title="<<<audio_2>>>" />`);
+    expect(bindCompositionAudioMarkers(forwardedSource, tracks)).toBe(expected);
+    expect(bindCompositionAudioMarkers(expected, tracks)).toBe(expected);
+    const render = await resolveCompositionAudioForRender(draft, scope);
+    const Audio = vi.fn((_props: { src: string }) => null);
+    const Component = compileDynamicDesignComponent(render.code, { React, Audio })!;
+    expect(renderToStaticMarkup(React.createElement(Component))).toContain('&lt;&lt;&lt;audio_2&gt;&gt;&gt;');
+    expect(Audio.mock.calls.at(-1)?.[0].src).toBe(managedBed);
+  });
+
+  it('follows lexical props through multiple direct audio reads and only binds effective static inputs', () => {
+    const source = `const label = '<<<audio_1>>>';
+      const Root = props => <>
+        <Inner {...props} track={label} />
+        <Inner track={props.music} />
+        <Inner track={label} track="other.wav" />
+        {((Inner) => <Inner track={label} />)(props.Other)}
+        <div>{label}</div>
+      </>;
+      const Inner = p => <>
+        <Remotion.Html5Audio src={p['track']} />
+        <Audio {...p.options} src={p.track} />
+        {((p) => <span>{p.track}</span>)({ track: label })}
+      </>;`;
+    expect(bindCompositionAudioMarkers(source, [{ audioUrl: managedBed, compositionAudioId: bedId }]))
+      .toBe(source.replace('track={label}', `track={"${projectAudioRef(bedId)}"}`));
+  });
+
+  it.each([
+    ['a second display use', 'p.title', 'p.music'],
+    ['a dynamic read', 'p.title', 'p[key]'],
+    ['an escaped parameter', 'p.title', 'other(p)'],
+    ['an arguments alias', 'p.title', '(() => arguments[0].music)()'],
+    ['a write', 'p.title', 'p.music = other'],
+    ['an indirect source', 'src={p.music}', 'src={p.music || other}'],
+    ['an overridden source', 'src={p.music}', 'src={p.music} {...other}'],
+    ['an overridden input', 'title=', '{...other} title='],
+    ['a shadowed component', 'Root()', 'Root(Inner)'],
+    ['a shadowed Audio', 'return <>', 'const Audio = Other; return <>'],
+    ['a shadowed JSX factory in the caller', 'Root()', 'Root(React)'],
+    ['a shadowed JSX factory in the callee', 'return <>', 'const React = other; return <>'],
+    ['a reassigned component', 'export default', 'Inner = other; export default'],
+    ['a second forwarding layer', '<Audio ', '<Next ', 'function Next(q) { return <Audio src={q.src} />; }'],
+    ['an intrinsic JSX tag', '<Audio ', '<div ', 'import { Audio as div } from "remotion";'],
+    ['a dynamic value', 'music="<<<audio_2>>>"', 'music={choose("<<<audio_2>>>")}'],
+    ['dynamic scope', 'return <>', 'eval!(expression); return <>'],
+  ])('leaves JSX inputs untouched with %s', (_, from, to, prefix = '') => {
+    const source = prefix + forwardedSource.replace(from, to);
+    expect(bindCompositionAudioMarkers(source, [attachments[0], { audioUrl: managedBed, compositionAudioId: bedId }])).toBe(source);
+  });
+
+  it('skips inherited and untracked JSX audio inputs', () => {
+    const tracks = [attachments[0], { audioUrl: managedBed, compositionAudioId: bedId }];
+    expect(bindCompositionAudioMarkers(forwardedSource, tracks, 'const old = "<<<audio_2>>>";')).toBe(forwardedSource);
+    expect(bindCompositionAudioMarkers(forwardedSource, attachments)).toBe(forwardedSource);
   });
 
   it('binds section audio at the tool entry while keeping the same rows available to other readers', async () => {

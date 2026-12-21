@@ -1,6 +1,6 @@
 import { parse } from '@babel/parser'
 import traverse, { type Binding, type NodePath } from '@babel/traverse'
-import type { CallExpression, ConditionalExpression, MemberExpression, Node, StringLiteral } from '@babel/types'
+import type { CallExpression, ConditionalExpression, JSXOpeningElement, MemberExpression, Node, StringLiteral } from '@babel/types'
 import { compositionAudioMarkerPattern, resolveCompositionAudioMarker, type ResolvableAudioReference } from './audio-reference-resolver'
 
 const audioComponents = new Set(['Audio', 'Html5Audio'])
@@ -87,21 +87,50 @@ function isPropertyRead(path: NodePath<MemberExpression>): boolean {
     && !parent.isTSNonNullExpression() && !parent.isTSSatisfiesExpression() && !parent.isTSInstantiationExpression()
 }
 
-function isStaticPropertyRead(reference: NodePath): boolean {
+function staticPropertyRead(reference: NodePath) {
   const member = reference.parentPath
-  if (!member?.isMemberExpression() || reference.key !== 'object') return false
+  if (!member?.isMemberExpression() || reference.key !== 'object') return
   const name = memberName(member.node)
-  return name != null && name !== '__proto__' && name !== 'constructor' && isPropertyRead(member)
+  if (name != null && name !== '__proto__' && name !== 'constructor' && isPropertyRead(member)) return { name, node: member.node }
 }
 
 function isLocalObjectRead(reference: NodePath): boolean {
-  return isStaticPropertyRead(reference) || reference.parentPath?.isBinaryExpression({ operator: '===' }) === true
+  return !!staticPropertyRead(reference) || reference.parentPath?.isBinaryExpression({ operator: '===' }) === true
 }
 
 function hasShadowedJSXFactory(path: NodePath): boolean {
   // The dynamic compiler uses classic JSX and can see a local React binding.
   const react = path.isJSXOpeningElement() && path.scope.getBinding('React')
   return !!react && !isModuleNamespace(react, 'react')
+}
+
+function localComponentProps(path: NodePath<JSXOpeningElement>) {
+  const { name } = path.node
+  if (name.type !== 'JSXIdentifier' || !/^[A-Z]/.test(name.name) || hasShadowedJSXFactory(path)) return
+  const binding = path.scope.getBinding(name.name)
+  if (!binding?.constant) return
+  const fn = binding.kind === 'const' && binding.path.isVariableDeclarator() && binding.path.node.id.type === 'Identifier'
+    ? binding.path.get('init') : binding.path
+  if (!fn.isFunctionDeclaration() && !fn.isFunctionExpression() && !fn.isArrowFunctionExpression()) return
+  const [param] = fn.node.params
+  if (param?.type !== 'Identifier' || fn.node.params.length !== 1 || fn.node.generator || fn.node.async) return
+  const props = fn.scope.getOwnBinding(param.name)
+  if (props?.kind === 'param' && props.constant) return props
+}
+
+// Changing the caller's input affects every read of the same prop. Only follow
+// direct audio reads, never a second forwarding layer or an escaped props object.
+function directAudioProps(props: Binding, audioSourceReads: Set<Node>) {
+  const names = new Set<string>()
+  const excluded = new Set(['children', 'key', 'ref', '__self', '__source'])
+  for (const ref of props.referencePaths) {
+    const read = staticPropertyRead(ref)
+    if (!read) return
+    if (audioSourceReads.has(read.node)) names.add(read.name)
+    else excluded.add(read.name)
+  }
+  for (const name of excluded) names.delete(name)
+  return names
 }
 
 function mergedDefaults(node: CallExpression, path: NodePath) {
@@ -176,7 +205,7 @@ function sectionMapRows(binding: Binding): Binding[] | undefined {
     const [first, ...rest] = callback.node.params
     if (first?.type !== 'Identifier' || rest.length > 1 || rest.some(param => param.type !== 'Identifier')) return
     const row = callback.scope.getOwnBinding(first.name)
-    if (!row?.constant || !row.referencePaths.every(isStaticPropertyRead)) return
+    if (!row?.constant || !row.referencePaths.every(staticPropertyRead)) return
     rows.push(row)
   }
   return rows
@@ -222,6 +251,8 @@ function audioMarkerSites(code: string) {
   const sectionRows = new Map<Binding, Set<string>>()
   const logicalFallbacks = new Map<Binding, StringLiteral>()
   const audioSourceReads = new Set<Node>()
+  const componentCalls = new Map<Binding, NodePath<JSXOpeningElement>[]>()
+  const argumentsUsers = new Set<Node>()
   let hasDynamicScope = false
   let referencesEval = false
   function record(node: Node, path: NodePath, jsxLiteral = false) {
@@ -246,6 +277,7 @@ function audioMarkerSites(code: string) {
         sites.push({ start, end, sectionMarkers })
       } else {
         if (hasShadowedJSXFactory(path)) return
+        audioSourceReads.add(node)
         const fallback = defaultObjectMarker(node, path)
         if (fallback) sites.push({
           start, end, ...fallback,
@@ -270,9 +302,24 @@ function audioMarkerSites(code: string) {
     ReferencedIdentifier(path) {
       // TypeScript can wrap a direct eval call before emitting bare JavaScript.
       if (path.node.name === 'eval') referencesEval = true
+      // A regular function can also read or mutate props via arguments[0].
+      if (path.node.name === 'arguments') {
+        const owner = path.findParent(p => p.isFunction() && !p.isArrowFunctionExpression())
+        if (owner) argumentsUsers.add(owner.node)
+      }
     },
     JSXOpeningElement(path) {
-      if (!isAudio(path.node.name, path)) return
+      // Lowercase JSX tags are intrinsic, even when an import shares their name.
+      if (path.node.name.type === 'JSXIdentifier' && /^[a-z]/.test(path.node.name.name)) return
+      if (!isAudio(path.node.name, path)) {
+        const props = localComponentProps(path)
+        if (props) {
+          const calls = componentCalls.get(props) ?? []
+          calls.push(path)
+          componentCalls.set(props, calls)
+        }
+        return
+      }
       // A later spread or src can overwrite the source.
       const src = path.node.attributes.findLast(attr => attr.type === 'JSXSpreadAttribute' || nameOf(attr.name) === 'src')
       if (src?.type !== 'JSXAttribute' || !src.value) return
@@ -292,6 +339,29 @@ function audioMarkerSites(code: string) {
   })
   if (hasDynamicScope) return sites.filter(site => 'jsxLiteral' in site)
   if (referencesEval) return sites.filter(site => !('defaultMarker' in site))
+  for (const [props, calls] of componentCalls) {
+    if (argumentsUsers.has(props.scope.path.node)) continue
+    const names = directAudioProps(props, audioSourceReads)
+    if (!names?.size) continue
+    for (const call of calls) {
+      // Resolve only the final explicit value after any spread.
+      const seen = new Set<string>()
+      const attrs = call.node.attributes
+      for (let i = attrs.length - 1; i >= 0; i--) {
+        const attr = attrs[i]
+        if (attr.type === 'JSXSpreadAttribute') break
+        const name = nameOf(attr.name)
+        if (!name || !names.has(name) || seen.has(name)) continue
+        seen.add(name)
+        const value = attr.value?.type === 'JSXExpressionContainer' ? attr.value.expression : attr.value
+        if (value?.start == null || value.end == null) continue
+        const marker = staticString(value, call)
+        if (marker && compositionAudioMarkerPattern.test(marker)) {
+          sites.push({ start: value.start, end: value.end, marker, jsxLiteral: attr.value === value, projectOnly: true })
+        }
+      }
+    }
+  }
   for (const [binding, fallback] of logicalFallbacks) {
     // Changing the initializer is safe only when every lexical read supplies
     // an effective audio source. The original short circuit stays in place.
