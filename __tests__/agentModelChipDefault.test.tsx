@@ -56,3 +56,23 @@ describe('configured Auto model presentation', () => {
     expect(screen.getByTestId('create-agent-model-selector').title).toContain('Codex');
   });
 });
+
+it('shows a full Grok week and reset time without requiring a tier label', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      available: false,
+      grokAvailable: true,
+      grok: {
+        available: true,
+        planType: null,
+        usage: { usedPercent: 0, remainingPercent: 100, resetsAt: 1_798_453_555 },
+      },
+    }),
+  }));
+  render(<LocaleProvider><AgentModelChip value="auto" onChange={vi.fn()} /></LocaleProvider>);
+  fireEvent.click(screen.getByTestId('create-agent-model-selector'));
+  await waitFor(() => expect(screen.getByTestId('grok-subscription-usage').textContent).toContain('100%'));
+  const header = screen.getByTestId('grok-subscription-usage').closest('[data-agent-provider-group="grok"]');
+  expect(header?.querySelector('.mkr-agent-model-group-reset')?.textContent).toMatch(/Resets|重置/);
+});

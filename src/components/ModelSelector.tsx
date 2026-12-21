@@ -302,6 +302,7 @@ function ResolutionChips({
                 cursor: 'pointer',
               }}
             >
+              {/* i18n-ignore: 4K HDR and 4K SDR are technical display format names. */}
               {resolution === '4k-hdr' ? '4K HDR' : resolution === '4k' && options.includes('4k-hdr') ? '4K SDR' : resolution.toUpperCase()}
             </button>
           );
