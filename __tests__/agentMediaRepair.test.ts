@@ -139,7 +139,7 @@ describe('automatic background recovery', () => {
     await recordAgentAttemptUsage(db, { ...usage, mediaRepair: repair });
     insert.mockRejectedValueOnce(new Error('unavailable'));
     await recordAgentAttemptUsage(db, { ...usage, mediaRepair: { ...repair, kind: 'export' } });
-    expect(mocks.bill).toHaveBeenCalledOnce();
+    expect(mocks.bill).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ provider: 'openai', modelId: usage.modelId, userId: 'owner' }));
     expect(mocks.search).toHaveBeenCalledOnce();
     expect(insert).toHaveBeenCalledTimes(2);
     for (const [row] of insert.mock.calls) expect(row).toMatchObject({ run_id: 'run', credits_charged: 0, tool_name: 'agent_media_repair' });
