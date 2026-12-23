@@ -11,6 +11,15 @@ const lookup = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/remotion-export', () => ({ getRemotionExportJob: lookup, resolveRemotionExportDownloadUrl: async (value: RemotionExportJob) => value.storage_url }));
 
 describe('materialize export status replay', () => {
+  it('distinguishes a still bound as video from a missing source without echoing worker paths', () => {
+    const result = materializeStatus({ ...job, status: 'failed', storage_url: null,
+      error: 'Compositor error: No frame found at position 33 for source /tmp/private.png (original source = https://example.test/storage/404.png?token=secret)' });
+    expect(result.error).toContain('still image');
+    expect(result.error).not.toMatch(/private|secret|example|404/);
+    expect(materializeStatus({ ...job, status: 'failed', storage_url: null,
+      error: 'No frame found at position 33 for source /tmp/video.mp4' }).error).toContain('clip trims');
+  });
+
   it('observes render completion without rerunning or republishing the tool', async () => {
     lookup.mockResolvedValue(job);
     const execute = vi.fn();

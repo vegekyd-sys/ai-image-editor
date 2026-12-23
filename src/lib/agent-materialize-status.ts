@@ -29,6 +29,12 @@ export function exportFailureReason(raw?: string | null) {
       : 'Check actual streams with ffprobe, including audio bindings with video extensions.';
     return `Video metadata unavailable during media preparation. ${detail}${hint} If audio-only, remux the existing audio into a supported audio container (e.g. M4A or WAV), save to a new workspace path, and replace all stale references in code and props. Preserve timing and the full mix.`;
   }
+  if (/No frame found at position/i.test(error)) {
+    const image = /No frame found at position [^\n]{0,80}for source [^\n]{1,1024}\.(?:png|jpe?g|webp|avif)\b/i.test(error);
+    return image
+      ? 'Frame extraction failed on a still image. Check Video bindings and frozen frames. Use Img for a still image or restore the intended video reference, preserving timing.'
+      : 'Frame extraction failed. Check the bound video stream, clip trims and Freeze frame against the source duration.' + hint;
+  }
   if (/source unavailable|source HTTP|not found|404|403|failed to fetch|incomplete source download/i.test(error)) {
     return 'Source unavailable. Verify workspace files and repair missing, expired or incorrect media bindings.' + hint;
   }
