@@ -13,7 +13,10 @@ const exec = promisify(execFile);
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {vi.unstubAllEnvs(); await Promise.all(cleanups.splice(0).map(fn => fn()));});
 
-async function fixture(options: {hevc?: boolean; fullRange?: boolean; rotate4k?: boolean; fps?: number; undecodableAudio?: boolean; rejectRange?: boolean} = {}) {
+async function fixture(options: {
+  hevc?: boolean; fullRange?: boolean; rotate4k?: boolean; fps?: number; undecodableAudio?: boolean; rejectRange?: boolean;
+  audioOnly?: 'aac' | 'cover' | 'corrupt'; probeIssue?: 'remote-no-video' | 'missing-width' | 'unknown-audio' | 'no-streams';
+} = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'export-media-test-'));
   cleanups.push(() => rm(root, {recursive: true, force: true}));
   const ffmpeg = await findFfmpeg(), ffprobe = await findFfprobe();
@@ -31,7 +34,19 @@ async function fixture(options: {hevc?: boolean; fullRange?: boolean; rotate4k?:
   const modernRotation = options.rotate4k && (await exec(ffmpeg,['-h','full'],{maxBuffer:8*1024**2})).stdout.includes('-display_rotation');
   await exec(ffmpeg, ['-v','error',...(modernRotation?['-display_rotation','90']:[]),'-i',encoded,'-map','0','-c','copy',
     ...(options.rotate4k && !modernRotation?['-metadata:s:v:0','rotate=90']:[]),source]);
+  if (options.audioOnly) {
+    const cover = options.audioOnly === 'cover';
+    await exec(ffmpeg, ['-v','error','-y','-f','lavfi','-i','sine=frequency=440:duration=15',
+      ...(cover ? ['-i',encoded,'-map','0:a','-map','1:v','-c:v','mjpeg','-vf','select=not(n)','-disposition:v','attached_pic'] : []),
+      '-c:a','aac','-movflags','+faststart',source]);
+  }
   const bytes = await readFile(source);
+  if (options.audioOnly === 'corrupt') {
+    // Preserve the AAC stream description but destroy its packets.
+    const start = bytes.indexOf('mdat') + 4;
+    expect(start).toBeGreaterThan(4);
+    bytes.fill(0xff, start);
+  }
   let fullDownloads = 0;
   const server = createServer((req, res) => {
     const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
@@ -56,14 +71,19 @@ async function fixture(options: {hevc?: boolean; fullRange?: boolean; rotate4k?:
   // iPhone APAC spatial audio probes as codec_type=audio, codec_name=unknown and cannot be decoded. ffmpeg cannot
   // author such a track, so the source probe reports the second audio track the way ffprobe reports APAC.
   let probeBinary = ffprobe;
-  if (options.undecodableAudio) {
-    probeBinary = path.join(root,'ffprobe-apac.cjs');
+  if (options.undecodableAudio || options.probeIssue) {
+    probeBinary = path.join(root,'ffprobe-fixture.cjs');
     await writeFile(probeBinary,`#!${process.execPath}
 const {execFileSync} = require('node:child_process');
 const args = process.argv.slice(2);
 const json = JSON.parse(execFileSync(${JSON.stringify(ffprobe)}, args, {maxBuffer: 4 * 1024 ** 2}));
 const target = args[args.length - 1];
 if (/^https?:/.test(target) || target.endsWith('source.bin')) {
+  const issue = ${JSON.stringify(options.probeIssue)};
+  if (issue === 'remote-no-video' && /^https?:/.test(target)) json.streams = json.streams.filter(s => s.codec_type !== 'video');
+  if (issue === 'missing-width') json.streams.find(s => s.codec_type === 'video').width = 0;
+  if (issue === 'unknown-audio') json.streams.find(s => s.codec_type === 'audio').codec_name = 'unknown';
+  if (issue === 'no-streams') json.streams = [];
   const extra = (json.streams || []).filter(s => s.codec_type === 'audio')[1];
   if (extra) Object.assign(extra, {codec_name: 'unknown', codec_tag_string: 'apac'});
 }
@@ -74,10 +94,50 @@ process.stdout.write(JSON.stringify(json));
     await writeFile(path.join(work,'request.json'),JSON.stringify({action:'prepare',url,fps:30,timeoutMs:20000,...extra}));
     return exec(process.execPath,[script],{cwd:work,env:{...process.env,FFMPEG_PATH:ffmpeg,FFPROBE_PATH:probeBinary},timeout:25000});
   }
-  return {work, source, run, fullDownloads: () => fullDownloads, manifest:async()=>JSON.parse(await readFile(path.join(work,'result.json'),'utf8')) as ExportMediaManifest};
+  return {work, source, run, url, fullDownloads: () => fullDownloads, manifest:async()=>JSON.parse(await readFile(path.join(work,'result.json'),'utf8')) as ExportMediaManifest};
 }
 
 describe('export media preparation runtime', () => {
+  it.each(['aac', 'cover'] as const)('keeps audio-only MP4 (%s) after local verification and reuses its manifest', async audioOnly => {
+    const f = await fixture({audioOnly, rejectRange: audioOnly === 'cover'});
+    const {stdout} = await exec(await findFfprobe(), ['-v','error','-show_streams','-of','json',f.source]);
+    const streams = JSON.parse(stdout).streams;
+    expect(streams).toHaveLength(audioOnly === 'cover' ? 2 : 1);
+    if (audioOnly === 'cover') expect(streams.find((s: {codec_type:string}) => s.codec_type === 'video')).toMatchObject({disposition:{attached_pic:1}});
+    const {store} = backend();
+    const design = {width:320,height:180,code:`<Audio src="${f.url}" trimBefore={30}/>`,props:{music:f.url}};
+    const options = {userId:'owner',store,createRunner:async () => ({
+      async prepare(url: string) { await f.run({url}); return f.manifest(); },
+      async upload() { throw new Error('unexpected upload'); },
+      async stop() {},
+    })};
+    const first = await prepareRemotionExportMedia(design, options);
+    expect(first.design).toEqual(design);
+    expect(first.summary).toMatchObject({sources:1,prepared:0,cacheHits:0});
+    expect(await f.manifest()).toMatchObject({prepared:false,reason:'audio-only',original:{kind:'audio',codec:'aac',audioStreams:1,duration:expect.closeTo(15,1)}});
+    expect(await readdir(f.work)).not.toContain('source.bin');
+    expect(await readdir(f.work)).not.toContain('prepared.mp4');
+    const warm = await prepareRemotionExportMedia(design, options);
+    expect(warm.summary).toMatchObject({cacheHits:1,workersUsed:0});
+    expect(warm.design).toEqual(design);
+    expect(f.fullDownloads()).toBe(1);
+    expect(store.uploadUrl).not.toHaveBeenCalled();
+    expect(store.renderUrl).not.toHaveBeenCalled();
+  },30000);
+  it('prepares the video when only the remote probe misses its video track', async () => {
+    const f = await fixture({hevc:true,probeIssue:'remote-no-video'});
+    await f.run();
+    expect(await f.manifest()).toMatchObject({prepared:true,original:{codec:'hevc'},output:{codec:'h264',audioStreams:1}});
+    expect(f.fullDownloads()).toBe(1);
+  },30000);
+  it.each([
+    {probeIssue:'missing-width'}, {probeIssue:'no-streams'}, {audioOnly:'aac',probeIssue:'unknown-audio'}, {audioOnly:'corrupt'},
+  ] as const)('rejects damaged video or unusable media %o', async options => {
+    const f = await fixture(options);
+    await expect(f.run()).rejects.toThrow('audioOnly' in options && options.audioOnly === 'corrupt' ? 'ffmpeg' : 'Video metadata unavailable');
+    expect(await readdir(f.work)).not.toContain('result.json');
+    expect(await readdir(f.work)).not.toContain('source.bin');
+  },30000);
   it('normalizes HEVC/high fps while retaining source duration and audio', async () => {
     const f = await fixture({hevc:true}); await f.run(); const m = await f.manifest();
     expect(m.prepared).toBe(true); expect(m.original.codec).toBe('hevc');

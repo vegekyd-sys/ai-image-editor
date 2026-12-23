@@ -26,21 +26,30 @@ function binary(name, packageName) {
 }
 const ffmpeg = binary('ffmpeg', 'ffmpeg-static');
 const ffprobe = binary('ffprobe', 'ffprobe-static');
-async function probe(file, remote = false) {
-  const {stdout} = await exec(ffprobe, ['-v','error','-protocol_whitelist',remote ? 'http,https,tcp,tls,crypto' : 'file,pipe',
+async function probe(file, mode = 'video') {
+  const {stdout} = await exec(ffprobe, ['-v','error','-protocol_whitelist',mode === 'remote' ? 'http,https,tcp,tls,crypto' : 'file,pipe',
     '-show_format','-show_streams','-of','json',file], {signal,timeout:30000,maxBuffer:4*1024**2});
   const result = JSON.parse(stdout);
   const streams = result.streams || [];
   const v = streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
+  // Ignore unknown audio codecs such as iPhone APAC spatial audio.
+  const audio = streams.filter(s => s.codec_type === 'audio' && s.codec_name && s.codec_name !== 'unknown' && s.codec_name !== 'none');
+  // A Range probe can miss video tracks. Only classify a fully downloaded source as
+  // audio-only, never a video with missing dimensions or a prepared output.
+  if (!v && mode === 'source' && audio.length) {
+    const track = audio.find(s => s.disposition?.default) || audio[0];
+    const duration = Number(track.duration || result.format?.duration);
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error('Audio duration unavailable');
+    return {kind:'audio',codec:track.codec_name,duration,audioStreams:audio.length,audioIndex:track.index};
+  }
   if (!v || !v.width || !v.height) throw new Error('Video metadata unavailable');
   const rate = String(v.avg_frame_rate || v.r_frame_rate || '0/1').split('/').map(Number);
   const rotation = Number((v.side_data_list || []).find(s => s.rotation !== undefined)?.rotation || v.tags?.rotate || 0);
   const rotated = Math.abs(rotation % 180) === 90;
   return {codec:v.codec_name,pixelFormat:v.pix_fmt,colorRange:v.color_range,width:rotated?v.height:v.width,height:rotated?v.width:v.height,
     fps:rate[1] ? rate[0]/rate[1] : rate[0],duration:Number(result.format?.duration || v.duration),
-    // iPhone files carry undecodable tracks (APAC spatial audio, mebx metadata); map only decodable audio by index.
-    videoIndex:v.index,audioIndexes:streams.filter(s=>s.codec_type==='audio' && s.codec_name && s.codec_name!=='unknown' && s.codec_name!=='none').map(s=>s.index),
-    bitrate:Number(v.bit_rate || result.format?.bit_rate || 0),audioStreams:streams.filter(s=>s.codec_type==='audio' && s.codec_name && s.codec_name!=='unknown' && s.codec_name!=='none').length,
+    videoIndex:v.index,audioIndexes:audio.map(s=>s.index),
+    bitrate:Number(v.bit_rate || result.format?.bit_rate || 0),audioStreams:audio.length,
     hdr:['smpte2084','arib-std-b67'].includes(v.color_transfer),
     alpha:/^(yuva|gbrap|rgba|bgra|argb|abgr)/.test(v.pix_fmt || '') || v.tags?.alpha_mode === '1'
       || streams.filter(s=>s.codec_type==='video' && !s.disposition?.attached_pic).length > 1};
@@ -72,12 +81,20 @@ try {
     await fs.rm(input,{force:true}); await fs.rm(output,{force:true}); await fs.rm(manifestFile,{force:true});
     // A remote metadata read uses Range; ordinary H.264 sources need no full download/transcode.
     let stagedSource = false;
-    const original = await probe(config.url,true).catch(async () => {
+    const original = await probe(config.url,'remote').catch(async () => {
       signal.throwIfAborted();
       await download(config.url);
       stagedSource = true;
-      return probe(input);
+      return probe(input,'source');
     });
+    if (original.kind === 'audio') {
+      // A declared audio track can still be empty or corrupt. Validate before
+      // caching the decision to keep the authored URL for Remotion's Audio.
+      await exec(ffmpeg,['-v','error','-xerror','-abort_on','empty_output','-nostdin','-protocol_whitelist','file,pipe',
+        '-i',input,'-map','0:'+original.audioIndex,'-f','null','-'], {signal,timeout:config.timeoutMs||240000,maxBuffer:1024**2});
+      await fs.writeFile(manifestFile,JSON.stringify({prepared:false,original,reason:'audio-only'}));
+      return;
+    }
     const targetFps = Math.min(original.fps || config.fps, config.fps);
     const highResolution = original.width * original.height >= 3840 * 2160;
     const needsPreparation = !original.alpha && (original.codec !== 'h264' || original.pixelFormat !== 'yuv420p'
