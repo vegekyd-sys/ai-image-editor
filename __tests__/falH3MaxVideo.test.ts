@@ -126,6 +126,20 @@ describe('fal MiniMax H3 Max Turbo adapter', () => {
     expect(result.error).not.toContain('secret')
   })
 
+  it('reads historical extension status and result from the original queue without submitting', async () => {
+    const read = vi.fn().mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
+      .mockResolvedValueOnce(Response.json({ detail: [{ loc: ['body'], type: 'downstream_service_unavailable' }] }, { status: 504 }))
+    vi.stubGlobal('fetch', read)
+    const { getFalH3MaxVideoTask } = await import('@/lib/fal-h3-max-video')
+    const result = await getFalH3MaxVideoTask('fal-h3max-extend-original')
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('downstream service unavailable')
+    const endpoint = 'https://queue.fal.run/minimax/h3-max/requests/original'
+    expect(read.mock.calls.map(([url, opts]) => [url, opts.method ?? 'GET'])).toEqual([
+      [endpoint + '/status', 'GET'], [endpoint, 'GET'],
+    ])
+  })
+
   it('settles a persisted typed downstream failure without leaking echoed inputs', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({status:'COMPLETED'}))
       .mockResolvedValueOnce(Response.json({detail:[{loc:['body'],type:'downstream_service_unavailable',input:{prompt:'secret'}}]},{status:504})));

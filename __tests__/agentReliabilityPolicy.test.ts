@@ -98,7 +98,7 @@ describe('agent reliability policy', () => {
 
   it('stops repeated MP4 export attempts for an unchanged composition', () => {
     const agent = read('src/lib/agent.ts');
-    expect(agent).toContain('materializeAttempts?: Map<string, number>');
+    expect(agent).toContain('failures: Map<string, number>');
     expect(agent).toContain('attemptCount >= 2');
     expect(agent).toContain('Do not call materialize_media again');
     expect(agent).toContain(".select('design_path')");
@@ -119,12 +119,12 @@ describe('agent reliability policy', () => {
     expect(agent).toContain('design_path: shouldPreferLatestDraft ? latestDraftPath : design_path');
   });
 
-  it('returns a pending video snapshot while the durable worker finishes Studio delivery', () => {
+  it('persists a placeholder and emits only a verified finished Studio delivery', () => {
     const agent = read('src/lib/agent.ts');
     const exporter = read('src/lib/remotion-export.ts');
-    expect(agent).toContain("status: job.status === 'completed' && job.storage_url ? 'completed' : 'processing'");
+    expect(agent).toContain("publishSnapshotId && result.success");
     expect(agent).toContain("taskId: `remotion-export-pending-${job.id}`");
-    expect(agent).toContain('studioRunPending: Boolean(studioCheckpoint.studioRunId)');
+    expect(agent).toContain('studioRunPending: Boolean(input.studioRunId)');
     expect(exporter).toContain('completeStudioRunForExport(updated as RemotionExportJob)');
   });
 });

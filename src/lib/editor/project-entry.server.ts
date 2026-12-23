@@ -52,6 +52,16 @@ export async function readProjectEntry(projectId: string, signal: AbortSignal): 
   ])
 
   if (!project.data) return null
+  // Only query recovery metadata for cards already visible through viewer RLS.
+  const failed = (snapshots.data ?? []).filter(row => row.video_meta?.status === 'failed')
+  if (failed.length) {
+    const { pendingMediaRepairs } = await import('@/lib/agent-media-poll')
+    const { getSupabaseAdmin } = await import('@/lib/supabase/service')
+    const pending = await pendingMediaRepairs(getSupabaseAdmin(), projectId, failed.map(row => row.id))
+    for (const row of failed) {
+      if (pending.has(row.id)) row.video_meta = { ...row.video_meta, status: 'processing', error: undefined }
+    }
+  }
   const animations = (project.data.timeline_version ?? 1) < 2
     ? await db.from('project_animations').select('id, video_url, prompt, snapshot_urls, status, piapi_task_id, created_at')
         .eq('project_id', projectId).in('status', ['completed', 'processing'])

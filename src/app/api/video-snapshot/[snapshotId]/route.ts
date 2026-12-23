@@ -1,3 +1,4 @@
+import { pendingMediaRepairs } from '@/lib/agent-media-poll'
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server'
@@ -151,6 +152,15 @@ export async function GET(
     if (!ownerUserId) return NextResponse.json({ error: 'Project owner not found' }, { status: 404 })
 
     const videoMeta = snap.video_meta as VideoMeta
+    const failedOrRepairing = async (failed: VideoMeta) => {
+      const pending = await pendingMediaRepairs(admin, snap.project_id, [snapshotId])
+      return pending.has(snapshotId)
+        ? NextResponse.json({ status: 'processing', snapshotId, recovering: true })
+        : NextResponse.json({
+          status: 'failed', snapshotId, imageUrl: snap.image_url || undefined,
+          error: failed.error, completionActions: buildVideoFailureActions(failed, locale),
+        })
+    }
 
     // If already completed with permanent URL, return immediately (no provider call)
     const needsPermanentSource = ['magi-2', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan', 'seedance-2.6', 'seedance-2.6-flash'].includes(videoMeta.model ?? '')
@@ -181,15 +191,7 @@ export async function GET(
       // persistence continues in after(), matching the provider-first App contract.
       return NextResponse.json({ status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId, imageUrl: snap.image_url || undefined, stage: videoMeta.pipelineStage, baseVideoUrl: videoMeta.baseVideoUrl, enhancementStatus: videoMeta.enhancementStatus, actualResolution: videoMeta.resolution, requestedResolution: videoMeta.requestedResolution })
     }
-    if (videoMeta.status === 'failed') {
-      return NextResponse.json({
-        status: 'failed',
-        snapshotId,
-        imageUrl: snap.image_url || undefined,
-        error: videoMeta.error,
-        completionActions: buildVideoFailureActions(videoMeta, locale),
-      })
-    }
+    if (videoMeta.status === 'failed') return failedOrRepairing(videoMeta)
 
     if (!videoMeta.taskId) {
       return NextResponse.json({ error: 'No task ID' }, { status: 400 })
@@ -233,13 +235,8 @@ export async function GET(
           error: job.error || 'Remotion export failed',
         }
         await admin.from('snapshots').update({ video_meta: updatedMeta }).eq('id', snapshotId)
-        return NextResponse.json({
-          status: 'failed',
-          snapshotId,
-          imageUrl: snap.image_url || undefined,
-          error: updatedMeta.error,
-          completionActions: buildVideoFailureActions(updatedMeta, locale),
-        })
+          .eq('video_meta->>taskId', videoMeta.taskId).eq('video_meta->>status', 'processing')
+        return failedOrRepairing(updatedMeta)
       }
       runRemotionExportAfterResponse(job.id)
       return NextResponse.json({ status: 'processing', snapshotId, imageUrl: snap.image_url || undefined })
@@ -307,13 +304,7 @@ export async function GET(
             status: 'failed',
             error: GOOGLE_OMNI_TIMEOUT_ERROR,
           }
-          return NextResponse.json({
-            status: 'failed',
-            snapshotId,
-            imageUrl: snap.image_url || undefined,
-            error: GOOGLE_OMNI_TIMEOUT_ERROR,
-            completionActions: buildVideoFailureActions(failedMeta, locale),
-          })
+          return failedOrRepairing(failedMeta)
         }
         return NextResponse.json({ status: 'processing', snapshotId, imageUrl: snap.image_url || undefined })
       }
@@ -371,13 +362,7 @@ export async function GET(
     if (result.status === 'failed') {
       const { handleVideoFailure } = await import('@/lib/video-lifecycle')
       await handleVideoFailure(snapshotId, result.error)
-      return NextResponse.json({
-        status: 'failed',
-        snapshotId,
-        imageUrl: snap.image_url || undefined,
-        error: result.error,
-        completionActions: buildVideoFailureActions({ ...videoMeta, status: 'failed', error: result.error }, locale),
-      })
+      return failedOrRepairing({ ...videoMeta, status: 'failed', error: result.error })
     }
 
     return NextResponse.json({ ...result, snapshotId, imageUrl: snap.image_url || undefined })

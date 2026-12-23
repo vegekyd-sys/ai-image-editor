@@ -18,7 +18,10 @@ describe('personal subscription Usage coverage', () => {
     expect(streamingRoute).toContain('provider: usageEvent.provider || resolvedAgentModel.provider');
     expect(backgroundRoute).toContain('recordAgentTokenUsage({');
     expect(backgroundRoute).toContain('provider: agentProvider');
-    expect(durableRunner).toContain('recordAgentTokenUsage({');
+    const attemptUsage = source('src/lib/agent-attempt-usage.ts');
+    expect(durableRunner).toContain('recordAgentAttemptUsage(admin, {');
+    expect(attemptUsage).toContain('recordAgentTokenUsage(tokens)');
+    expect(attemptUsage).toContain("tool_name: 'agent_media_repair', model_used: modelId, credits_charged: 0");
     expect(durableRunner).toContain('provider: billingProvider');
   });
 

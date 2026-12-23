@@ -22,7 +22,15 @@ export async function GET(req: NextRequest) {
     .limit(2);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const runIds = (runs || []).map(run => run.id as string);
+  // A render may settle before the original chat commits its final reply.
+  // Dispatch only verified failures; existing lease recovery handles a crash
+  // between the atomic wake and this request's after() callback.
+  const wakes = await admin.rpc('wake_failed_agent_media', { p_origin: origin });
+  if (wakes.error) console.warn('[cron/agent-executions] media wake unavailable', wakes.error.code);
+  const runIds = [...new Set<string>([
+    ...(runs || []).map(run => run.id as string),
+    ...(wakes.data || []).map((row: {run_id: string}) => row.run_id),
+  ])];
   for (const runId of runIds) {
     after(async () => {
       try {

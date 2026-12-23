@@ -1,3 +1,4 @@
+import { pendingMediaRepairs } from '@/lib/agent-media-poll';
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server';
@@ -602,6 +603,10 @@ export async function GET(
                 });
               }
             } else if (videoMeta.status === 'failed') {
+              if ((await pendingMediaRepairs(admin, snap.project_id, [snap.id])).has(snap.id)) {
+                v.status = 'rendering';
+                return;
+              }
               v.status = 'failed';
               v.error = videoMeta.error;
               v.completion_actions = buildVideoFailureActions(videoMeta, locale);
@@ -611,6 +616,10 @@ export async function GET(
                 if (videoMeta.createdAt) {
                   v.elapsed_seconds = Math.round((Date.now() - new Date(videoMeta.createdAt).getTime()) / 1000);
                 }
+                return;
+              }
+              if (typeof videoMeta.taskId === 'string' && videoMeta.taskId.startsWith('remotion-export-')) {
+                v.status = 'rendering';
                 return;
               }
               // Actively poll provider API
@@ -672,6 +681,10 @@ export async function GET(
                 } else if (pollResult.status === 'failed') {
                   const { handleVideoFailure } = await import('@/lib/video-lifecycle');
                   await handleVideoFailure(v.snapshot_id, pollResult.error);
+                  if ((await pendingMediaRepairs(admin, snap.project_id, [snap.id])).has(snap.id)) {
+                    v.status = 'rendering';
+                    return;
+                  }
                   v.status = 'failed';
                   v.error = pollResult.error;
                   v.completion_actions = buildVideoFailureActions({ ...videoMeta, status: 'failed', error: pollResult.error }, locale);

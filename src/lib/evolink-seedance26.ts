@@ -91,7 +91,8 @@ export async function submitSeedance26(input: CreateVideoInput): Promise<CreateV
   }
 }
 
-export async function pollSeedance26(taskId: string, owner?: string): Promise<GetVideoStatusResult> {
+/** Read the original provider job without creating work or settling a reservation. */
+export async function readSeedance26Status(taskId: string, owner?: string): Promise<GetVideoStatusResult> {
   const flash = taskId.startsWith('sd26-f-')
   const model = flash ? 'seedance-2.6-flash' : 'seedance-2.6'
   const prefix = flash ? 'sd26-f-' : 'sd26-'
@@ -103,6 +104,11 @@ export async function pollSeedance26(taskId: string, owner?: string): Promise<Ge
   const family = new RegExp('^' + model.replace('.', '\\.') + '-(text-to-video|reference-to-video|image-to-video|video-edit|video-extend)$')
   const { status, videoUrl, error: reason } = await getEvolinkTask(id, model + '-', family)
   if (status === 'completed' && !videoUrl?.startsWith('https://')) throw new Error('Missing Seedance video. Retry original status.')
-  await (await import('./billing/mcp-video')).settleMcpVideoStatus(owner, taskId, status)
   return { status, videoUrl, error: reason, success: status !== 'failed', message: reason || model + ' ' + status }
+}
+
+export async function pollSeedance26(taskId: string, owner?: string): Promise<GetVideoStatusResult> {
+  const result = await readSeedance26Status(taskId, owner)
+  if (owner) await (await import('./billing/mcp-video')).settleMcpVideoStatus(owner, taskId, result.status)
+  return result
 }

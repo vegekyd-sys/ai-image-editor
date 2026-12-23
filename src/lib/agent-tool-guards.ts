@@ -1,8 +1,9 @@
+import { getSupabaseAdmin } from './supabase/service';
+import { hasNewerAgentTurn } from './agent-media-repair';
 import { stableOperationKey } from './agent-execution';
 import type { AgentContext } from './agent-tools';
 import { normalizeImageModelId } from './image-model-capabilities';
 import { NANO_BANANA_3_ID } from './nano-banana-3-options';
-import { refreshMaterializeStatus } from './agent-materialize-status';
 import { hasLiveVideoStatus, isSettledVideoStatus, locateSnapshotMediaIndex, refreshAsyncVideoStatus, withCurrentMediaIndex } from './agent-async-video-status';
 
 export const DURABLE_IDEMPOTENT_TOOLS = new Set([
@@ -11,7 +12,6 @@ export const DURABLE_IDEMPOTENT_TOOLS = new Set([
   'generate_animation',
   'retake_video',
   'upscale_video',
-  'materialize_media',
   'rotate_camera',
   'generate_audio',
   'prepare_visual_asset',
@@ -19,6 +19,8 @@ export const DURABLE_IDEMPOTENT_TOOLS = new Set([
 
 export const DURABLE_INPUT_GUARDED_TOOLS = new Set([
   ...DURABLE_IDEMPOTENT_TOOLS,
+  // The export tool claims its own operation after resolving the actual revision.
+  'materialize_media',
   'studio_run',
   'publish_draft',
   'separate_svg_layer',
@@ -31,15 +33,32 @@ export const DURABLE_INPUT_GUARDED_TOOLS = new Set([
   'execution_checkpoint',
 ]);
 
+export function blockedDuringExportRepair(name: string) {
+  return DURABLE_IDEMPOTENT_TOOLS.has(name) || ['decompose_image', 'separate_svg_layer', 'web_search'].includes(name);
+}
+
+export function allowedInMediaRepair(tool: string, kind: 'video' | 'export') {
+  if (kind === 'video') return false;
+  return ['read_file', 'list_files', 'write_code_file', 'run_code', 'preview_frame', 'publish_draft', 'materialize_media'].includes(tool);
+}
+
 export function wrapDurableInputAwareTools(
   tools: Record<string, any>,
   ctx: AgentContext,
 ): Record<string, any> {
-  if (!ctx.execution || !ctx.supabase || !ctx.userId) return tools;
   for (const [toolName, definition] of Object.entries(tools)) {
-    if (!DURABLE_INPUT_GUARDED_TOOLS.has(toolName) || typeof definition?.execute !== 'function') continue;
+    if ((!ctx.mediaRepair && !DURABLE_INPUT_GUARDED_TOOLS.has(toolName) && !blockedDuringExportRepair(toolName)) || typeof definition?.execute !== 'function') continue;
     const execute = definition.execute.bind(definition);
     definition.execute = async (input: unknown, executionOptions?: unknown) => {
+      if (ctx.exportState?.blocked) return ctx.exportState.blocked;
+      if (ctx.mediaRepair && (!allowedInMediaRepair(toolName, ctx.mediaRepair.kind)
+        || ctx.abortSignal?.aborted || await hasNewerAgentTurn(ctx.supabase, ctx.projectId, ctx.userId!, ctx.mediaRepair))) {
+        return { success: false, blocked: true, error: 'Automatic recovery cannot perform this action. Preserve the current project and do not start a paid task.' };
+      }
+      if (ctx.exportState?.repairing && blockedDuringExportRepair(toolName)) {
+        return { success: false, blocked: true, error: 'Reuse existing assets during export repair. Do not start another paid generation.' };
+      }
+      if (!ctx.execution || !ctx.supabase || !ctx.userId || !DURABLE_INPUT_GUARDED_TOOLS.has(toolName)) return execute(input, executionOptions);
       const { data: runState, error } = await ctx.supabase
         .from('agent_runs')
         .select('status, input_version, lease_token')
@@ -133,20 +152,16 @@ export function wrapDurableIdempotentTools(
       });
       if (error) {
         console.warn(`[agent-execution] operation ledger unavailable for ${toolName}: ${error.message}`);
+        if (toolName === 'generate_animation') {
+          return { success: false, terminal: true, blocked: true, error: 'Video submission cannot be verified. Do not retry or start a second generation.' };
+        }
         return nanoSvg ? submissionUnverified : execute(input, executionOptions);
       }
       const claim = Array.isArray(data) ? data[0] : data;
       if (!claim?.claimed) {
         if (claim?.operation_status === 'completed' && claim?.operation_result != null) {
           let result = typeof claim.operation_result === 'object' ? claim.operation_result : { result: claim.operation_result };
-          if (toolName === 'materialize_media') {
-            const { getRemotionExportJob, resolveRemotionExportDownloadUrl } = await import('./remotion-export');
-            result = await refreshMaterializeStatus(result, { userId: ctx.userId!, projectId: ctx.projectId }, async (id) => {
-              const job = await getRemotionExportJob(id);
-              if (!job || job.user_id !== ctx.userId || job.project_id !== ctx.projectId) return null;
-              return { ...job, storage_url: await resolveRemotionExportDownloadUrl(job) };
-            });
-          } else if (hasLiveVideoStatus(result)) {
+          if (hasLiveVideoStatus(result)) {
             const { getVideoStatus } = await import('./skills/get-video-status');
             result = await refreshAsyncVideoStatus(result, taskId => getVideoStatus({ taskId, userId: ctx.userId! }));
             // Persist the final state so later replays neither re-advance nor
@@ -186,13 +201,28 @@ export function wrapDurableIdempotentTools(
           ? result as Record<string, unknown>
           : { value: result };
         const failed = record.success === false || record.status === 'failed' || Boolean(record.error);
-        await ctx.supabase.from('agent_operations').update({
+        const watchVideo = !failed && toolName === 'generate_animation' && record.taskId && record.snapshotId;
+        const receipt = {
           status: failed ? 'failed' : 'completed',
-          result: record,
+          result: watchVideo ? { ...record, asyncEpoch: inputEpoch } : record,
           external_task_id: record.taskId || record.jobId || record.snapshotId || null,
           completed_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
-        }).eq('id', operationId);
+        };
+        if (watchVideo) {
+          // Repeat only the idempotent receipt write. A transport failure
+          // must never turn the provider submission into a retryable claim.
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const saved = await getSupabaseAdmin().from('agent_operations').update(receipt)
+                .eq('id', operationId).eq('run_id', runId).eq('user_id', ctx.userId);
+              if (!saved?.error) break;
+            } catch { /* leave the original claim in place */ }
+            if (attempt) console.warn('[agent] Video receipt unavailable', operationId);
+          }
+        } else {
+          await ctx.supabase.from('agent_operations').update(receipt).eq('id', operationId);
+        }
         return { ...record, operationKey };
       } catch (error) {
         await ctx.supabase.from('agent_operations').update({

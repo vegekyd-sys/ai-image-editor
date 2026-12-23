@@ -70,9 +70,8 @@ import { isPermanentUrl, toPublicStorageUrl, uploadVideo } from '@/lib/supabase/
 import { formatAspectRatio } from './media-aspect';
 import { filterWorkspaceFilesForAgentScope } from './agent-workspace-scope';
 import { normalizeCompositionAnimation } from './composition-duration';
-import { createRemotionExportJob } from '@/lib/remotion-export';
-import { materializeStatus } from './agent-materialize-status';
-import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations';
+import { prepareRemotionExportJob } from '@/lib/remotion-export';
+import { materializeAgentExport, type AgentExportState } from './agent-export';
 import {
   rebuildAgentSnapshotUrls,
   type AgentSnapshotIndexRow,
@@ -126,21 +125,6 @@ import legacyVideoTool from './prompts/legacy/video-tool.md';
 import legacyCodingTool from './prompts/legacy/coding-tool.md';
 
 const MAX_VIDEO_DIMENSION_PROBE_BYTES = 220 * 1024 * 1024;
-
-function runRemotionExportAfterResponse(jobId: string) {
-  after(async () => {
-    try {
-      const {
-        drainRemotionExportQueue,
-        shouldRunRemotionExportInline,
-      } = await import('@/lib/remotion-export');
-      if (!shouldRunRemotionExportInline()) return;
-      await drainRemotionExportQueue({ source: `agent:${jobId}` });
-    } catch (error) {
-      console.error(`[agent] Remotion export queue drain failed after ${jobId}:`, error);
-    }
-  });
-}
 
 function runGoogleOmniVideoSnapshotAfterResponse(options: {
   userId: string;
@@ -295,8 +279,8 @@ export interface AgentContext {
   /** Published or autosaved composition used as the source for this turn. */
   currentDesignPath?: string;
   selectedElement?: SelectedElement;
-  /** Export attempts for an unchanged composition during this agent turn. */
-  materializeAttempts?: Map<string, number>;
+  exportState?: AgentExportState;
+  mediaRepair?: import('./agent-media-repair').MediaRepair;
   /** Seedance image URLs rejected during this turn; unchanged resubmission is blocked. */
   invalidVideoImageUrls?: Set<string>;
   execution?: DurableExecutionRef;
@@ -2682,6 +2666,7 @@ function createGenerateAnimationTool(
           const receipt = {
             success: true as const,
             taskId,
+            snapshotId,
             message: `Video generation task created with ${actualVideoRoute.label} ${actualVideoRoute.resolution.toUpperCase()}. ${renderTimeMessage} The result will appear here when done.`,
           };
           if (protectedSubmission) protectedVideoReceipts.set(protectedVideoRequestKey, receipt);
@@ -4171,8 +4156,8 @@ function createMaterializeMediaTool(
   return tool({
       description: `Export an editable Remotion composition into a real MP4 video.
 Use this when the user asks to save/export/materialize/turn a composition into MP4. It accepts a timeline media_index, snapshot_id, design_path, or the current unsaved composition from run_code.
-The tool always queues a durable async export like video generation and returns immediately, so the user can keep chatting while polling/cron finishes the MP4. Export at the composition's source dimensions so a requested 1080p canvas delivers a 1080p MP4. Default publish=true so a processing video appears immediately and is replaced by the finished MP4. A repeated call for the same unchanged composition reuses the fingerprint-matched queued/completed job and does not render twice. If the same unchanged composition fails twice in one turn, stop retrying and report export as blocked.
-For Studio Run, first preview and patch the Remotion source until it is satisfactory, call publish_draft once with the exact final design_path, then call materialize_media once with that same path when MP4 Delivery is requested. The runtime selects locked source resolution from typed Studio Run state. The queued export automatically completes Review and Delivery after the real MP4 is ready. After a successful queue submission, do not author Review/Delivery artifacts or continue reviewing. materialize_media publishes the MP4, not the editable draft.`,
+Normally this submits a durable background export at source resolution. On queued or rendering, acknowledge submission and finish immediately. Do not poll or claim delivery. A failed job can resume this task automatically. During automatic recovery, the tool waits for the repaired MP4 URL. Default publish=true. For Studio Run, preview and publish_draft the reviewed design_path first. Successful export completes Review and Delivery automatically. Never author those artifacts manually.
+Only a completed result with a URL delivers this revision. If blocked by infrastructure or the repair limit, stop and explain the blocker. Otherwise inspect failures, repair the saved composition and existing media in this task, recheck it, publish the corrected draft if requested, then call materialize_media on the corrected revision even when the path is unchanged. Never repeat paid generation, drop requested content, or substitute an earlier export. After two failures of identical content change the source or report the blocker.`,
       inputSchema: z.object({
         media_index: z.number().optional().describe('1-based media index, e.g. 3 for <<<media_3>>>. Must point to an editable Remotion composition.'),
         snapshot_id: z.string().optional().describe('Snapshot ID of an editable Remotion composition.'),
@@ -4198,26 +4183,11 @@ For Studio Run, first preview and patch the Remotion source until it is satisfac
         });
         if (source.error) return { success: false, error: source.error };
 
-        const sourceKey = source.designPath
-          || source.snapshotId
-          || (source.design ? JSON.stringify([source.design.code, source.design.props, source.design.animation]) : 'current-composition');
-        const attempts = ctx.materializeAttempts || new Map<string, number>();
-        ctx.materializeAttempts = attempts;
-        const attemptCount = attempts.get(sourceKey) || 0;
-        if (attemptCount >= 2) {
-          return {
-            success: false,
-            blocked: true,
-            error: 'MP4 export already failed twice for this unchanged composition in this turn. Do not call materialize_media again. Keep the editable composition and contact sheet, then report export as blocked.',
-          };
-        }
-        attempts.set(sourceKey, attemptCount + 1);
-
         try {
-          const shouldPublish = publish !== false;
+          const shouldPublish = ctx.mediaRepair?.fingerprint ? Boolean(ctx.exportState?.repairSnapshotId) : publish !== false;
           const renderProfile = 'source';
-          const publishSnapshotId = shouldPublish ? crypto.randomUUID() : undefined;
-          const job = await createRemotionExportJob({
+          const publishSnapshotId = shouldPublish ? ctx.exportState?.repairSnapshotId ?? crypto.randomUUID() : undefined;
+          const prepared = await prepareRemotionExportJob({
             userId: ctx.userId,
             projectId: ctx.projectId,
             snapshotId: source.snapshotId,
@@ -4229,66 +4199,10 @@ For Studio Run, first preview and patch the Remotion source until it is satisfac
             publishSnapshotId,
             name: name || 'materialized-composition',
             studioRunId: studioCheckpoint.studioRunId,
-          });
-
-          const taskId = `remotion-export-${job.id}`;
-          const videoMeta: VideoMeta = {
-            taskId,
-            videoUrl: job.storage_url || '',
-            providerUrl: job.storage_url || '',
-            videoPath: job.workspace_path || '',
-            prompt: name || 'Materialized Remotion composition',
-            sourceSnapshotIds: source.snapshotId ? [source.snapshotId] : [],
-            sourceUrls: [],
-            status: job.status === 'completed' && job.storage_url ? 'completed' : 'processing',
-            duration: job.duration_seconds || null,
-            model: 'upload',
-            createdAt: new Date().toISOString(),
-            width: job.width || undefined,
-            height: job.height || undefined,
-          };
-          if (publishSnapshotId) {
-            const pendingVideoMeta: VideoMeta = {
-              ...videoMeta,
-              taskId: `remotion-export-pending-${job.id}`,
-              videoUrl: job.storage_url || '',
-              providerUrl: job.storage_url || '',
-            };
-            if (job.status !== 'completed') {
-              const { data: sortData } = await ctx.supabase.rpc('next_sort_order', { p_project_id: ctx.projectId });
-              const { error: pendingInsertError } = await ctx.supabase.from('snapshots').upsert({
-                id: publishSnapshotId,
-                project_id: ctx.projectId,
-                image_url: VIDEO_PLACEHOLDER_IMAGE,
-                tips: [],
-                message_id: '',
-                sort_order: sortData ?? 0,
-                type: 'video',
-                video_meta: pendingVideoMeta,
-                description: name || 'Materialized Remotion composition',
-              }, { onConflict: 'id' });
-              if (pendingInsertError) {
-                throw new Error(`Pending export snapshot insert failed: ${pendingInsertError.message}`);
-              }
-            }
-            ctx.pendingVideoSnapshot = {
-              snapshotId: publishSnapshotId,
-              taskId,
-              videoMeta: pendingVideoMeta,
-            };
-          }
-          if (job.status === 'queued') {
-            runRemotionExportAfterResponse(job.id);
-          }
-          return {
-            ...materializeStatus(job),
-            taskId,
-            publishSnapshotId,
-            renderProfile,
-            studioRunPending: Boolean(studioCheckpoint.studioRunId) && job.status !== 'completed' && job.status !== 'failed',
-          };
-        } catch (err) {
-          return { success: false, error: err instanceof Error ? err.message : String(err) };
+          }, { pinDesign: true });
+          return materializeAgentExport(ctx, { ...prepared, publishSnapshotId, name, studioRunId: studioCheckpoint.studioRunId });
+        } catch {
+          return { success: false, error: 'Could not load this composition for export. Verify the project design path and JSON before retrying. Reuse existing media.' };
         }
       },
     });

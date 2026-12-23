@@ -17,7 +17,9 @@ vi.mock('@/lib/remotion-export', () => ({ drainRemotionExportQueue: vi.fn(), get
 beforeEach(() => {
   vi.stubEnv('FAL_KEY', 'test');
   state.meta = { taskId: 'fal-h3max-turbo-small', model: 'minimax-h3-max', status: 'processing', creditsCharged: 80 };
-  state.rpc.mockReset().mockImplementation(async (_name, params) => {
+  state.rpc.mockReset().mockImplementation(async (name, params) => {
+    if (name === 'pending_agent_media_repairs') return { data: [] };
+    if (name !== 'fail_video_snapshot_and_refund') throw new Error('Unexpected RPC');
     if (state.meta.status !== 'processing') return { data: [{ processed: false, refunded_credits: 0 }] };
     state.meta = { ...state.meta, status: 'failed', error: params.p_error, refunded: true };
     return { data: [{ processed: true, refunded_credits: 80 }] };
@@ -37,7 +39,9 @@ it('returns failed, invokes the atomic refund, and stops provider/refund polling
   expect(await (await poll()).json()).toMatchObject({ status: 'failed', error: expect.stringContaining('256px') });
   expect(state.rpc).toHaveBeenCalledWith('fail_video_snapshot_and_refund', { p_snapshot_id: 'snapshot', p_error: expect.stringContaining('256px') });
   expect(await (await poll()).json()).toMatchObject({ status: 'failed' });
-  expect(state.rpc).toHaveBeenCalledTimes(1);
+  expect(state.rpc.mock.calls.map(([name]) => name)).toEqual([
+    'fail_video_snapshot_and_refund', 'pending_agent_media_repairs', 'pending_agent_media_repairs',
+  ]);
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
@@ -56,5 +60,21 @@ it('does not publish a terminal state when the refund transaction fails', async 
   expect((await poll()).status).toBe(500);
   expect(state.meta.status).toBe('processing');
   expect(await (await poll()).json()).toMatchObject({ status: 'failed' });
-  expect(state.rpc).toHaveBeenCalledTimes(2);
+  expect(state.rpc.mock.calls.map(([name]) => name)).toEqual([
+    'fail_video_snapshot_and_refund', 'fail_video_snapshot_and_refund', 'pending_agent_media_repairs',
+  ]);
+});
+
+it('keeps a refunded card observable while recovery runs without another settlement', async () => {
+  state.meta = { ...state.meta, status: 'failed', refunded: true };
+  state.rpc.mockResolvedValueOnce({ data: [{ snapshot_id: 'snapshot' }] });
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  expect(await (await poll()).json()).toMatchObject({ status: 'processing', recovering: true });
+  expect(await (await poll()).json()).toMatchObject({ status: 'failed' });
+  expect(state.rpc.mock.calls.map(([name]) => name)).toEqual([
+    'pending_agent_media_repairs', 'pending_agent_media_repairs',
+  ]);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(state.meta).toMatchObject({ status: 'failed', refunded: true });
 });

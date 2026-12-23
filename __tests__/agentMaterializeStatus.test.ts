@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { materializeStatus, refreshMaterializeStatus } from '@/lib/agent-materialize-status';
-import { wrapDurableIdempotentTools } from '@/lib/agent-tool-guards';
+import { materializeAgentExport } from '@/lib/agent-export';
 import type { RemotionExportJob } from '@/lib/remotion-export';
 
-const job: RemotionExportJob = { id: 'export-1', project_id: 'p1', user_id: 'u1', output_type: 'video', publish: true, status: 'completed', storage_url: 'https://cdn.example/finished.mp4', completed_at: '2026-10-17T13:30:00Z' };
+const job: RemotionExportJob = { id: 'export-1', project_id: 'p1', user_id: 'u1', output_type: 'video', publish: true, metadata: { fingerprint: 'revision' }, status: 'completed', storage_url: 'https://cdn.example/finished.mp4', completed_at: '2026-10-17T13:30:00Z' };
 const cached = { success: true, jobId: job.id, status: 'queued', queued: true, publishSnapshotId: 'original-snapshot', studioRunPending: true };
 const staleCompleted = { ...cached, status: 'completed', url: job.storage_url, workspacePath: 'p1/old.mp4', completedAt: job.completed_at, statusVerified: true };
 const owner = { userId: 'u1', projectId: 'p1' };
@@ -11,15 +11,26 @@ const lookup = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/remotion-export', () => ({ getRemotionExportJob: lookup, resolveRemotionExportDownloadUrl: async (value: RemotionExportJob) => value.storage_url }));
 
 describe('materialize export status replay', () => {
+  it('distinguishes a still bound as video from a missing source without echoing worker paths', () => {
+    const result = materializeStatus({ ...job, status: 'failed', storage_url: null,
+      error: 'Compositor error: No frame found at position 33 for source /tmp/private.png (original source = https://example.test/storage/404.png?token=secret)' });
+    expect(result.error).toContain('still image');
+    expect(result.error).not.toMatch(/private|secret|example|404/);
+    expect(materializeStatus({ ...job, status: 'failed', storage_url: null,
+      error: 'No frame found at position 33 for source /tmp/video.mp4' }).error).toContain('clip trims');
+  });
+
   it('observes render completion without rerunning or republishing the tool', async () => {
     lookup.mockResolvedValue(job);
     const execute = vi.fn();
-    const tools = wrapDurableIdempotentTools({ materialize_media: { execute } }, {
+    const run = { status: 'running', input_version: 1 };
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: run }), single: async () => ({ data: { id: 'op' } }), update: () => query };
+    const ctx = {
       ...owner,
       execution: { runId: 'r1', attemptId: 'a1', inputEpoch: 1 },
-      supabase: { rpc: vi.fn(async () => ({ data: [{ claimed: false, operation_status: 'completed', operation_result: cached }] })) },
-    } as never);
-    expect(await tools.materialize_media.execute({ design_path: 'p1/draft.json' })).toMatchObject({
+      supabase: { from: () => query, rpc: vi.fn(async () => ({ data: [{ claimed: false, operation_id: 'op', operation_status: 'completed', operation_result: { ...cached, fingerprint: 'revision' } }] })) },
+    } as never;
+    expect(await materializeAgentExport(ctx, { fingerprint: 'revision', publishSnapshotId: 'new', enqueue: execute })).toMatchObject({
       success: true, reused: true, queued: false, status: 'completed', url: job.storage_url, publishSnapshotId: 'original-snapshot', statusVerified: true, studioRunPending: false,
     });
     expect(execute).not.toHaveBeenCalled();
@@ -33,7 +44,7 @@ describe('materialize export status replay', () => {
   });
 
   it('surfaces an export failure after an initially successful queue submission', async () => {
-    expect(await refreshMaterializeStatus(cached, owner, async () => ({ ...job, status: 'failed', storage_url: null, error: 'Source unavailable' }))).toMatchObject({ success: false, status: 'failed', queued: false, error: 'Source unavailable' });
+    expect(await refreshMaterializeStatus(cached, owner, async () => ({ ...job, status: 'failed', storage_url: null, error: 'Source unavailable' }))).toMatchObject({ success: false, status: 'failed', queued: false, error: expect.stringContaining('Source unavailable') });
   });
 
   it.each([null, { ...job, user_id: 'other' }, { ...job, project_id: 'other' }])('does not expose an unverified job', async (value) => {

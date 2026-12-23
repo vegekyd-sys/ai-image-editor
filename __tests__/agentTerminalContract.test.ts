@@ -105,7 +105,7 @@ describe('agent terminal contract wiring', () => {
     expect(agentContextSource).not.toContain('tailModelHistoryAtomically(rebuiltHistory, 16)');
     expect(agentSource.indexOf('if (assessment.ok) break;')).toBeLessThan(agentSource.indexOf("yield { type: 'done' }"));
     expect(executionRunnerSource).toContain('runAgentExecutionAttempt');
-    expect(executionRunnerSource).toContain("const workUnit = 'agent'");
+    expect(executionRunnerSource).toContain("const workUnit = mediaRepair ? 'media_repair' : 'agent'");
     expect(executionRunnerSource).toContain('studioWorkflowStage: activeStudioWorkflowStage');
     expect(executionRunnerSource).not.toContain('return `studio:${studioRun.currentStage}`');
     expect(executionRunnerSource).toContain('inputEpoch: inputVersionAtAttemptStart');

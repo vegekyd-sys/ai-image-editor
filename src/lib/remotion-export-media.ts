@@ -169,11 +169,13 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
   let failed = false;
   async function work() {
     let runner: ExportMediaRunner | undefined;
+    let sourceIndex = -1;
     try {
       while (!failed) {
         const next = queue.next();
         if (next.done) break;
         const source = next.value;
+        sourceIndex = sources.indexOf(source);
         const startedAt = Date.now();
         const key = exportMediaCacheKey(options.userId, source.url, fps);
         let manifest = await store.read(key);
@@ -204,6 +206,10 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
       }
     } catch (error) {
       failed = true;
+      // An ordinal identifies the asset without disclosing a signed URL or an untrusted filename.
+      if (sourceIndex >= 0 && error instanceof Error) {
+        throw new Error(error.message + ' [video source #' + (sourceIndex + 1) + ']');
+      }
       throw error;
     } finally {
       await runner?.stop().catch(() => undefined);

@@ -297,7 +297,8 @@ export function useProject(projectId: string, userId: string) {
         const { data: existing } = await supabase.from('snapshots').select('message_id, video_meta').eq('id', snapshot.id).maybeSingle()
         const messageId = existing?.message_id || snapshot.messageId
         const existingVideoMeta = existing?.video_meta as VideoMeta | null | undefined
-        const videoMeta = existingVideoMeta?.status === 'completed' && snapshot.videoMeta?.status === 'processing'
+        const videoMeta = (existingVideoMeta?.status === 'completed' || existingVideoMeta?.status === 'failed')
+          && snapshot.videoMeta?.status === 'processing'
           ? existingVideoMeta
           : snapshot.videoMeta
 

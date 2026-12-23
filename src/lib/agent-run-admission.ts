@@ -47,6 +47,7 @@ export async function findActiveAgentRun(
     .eq('project_id', projectId)
     .eq('user_id', userId)
     .eq('status', 'running')
+    .or('current_work_unit.is.null,current_work_unit.neq.media_repair')
     .order('started_at', { ascending: false })
     .limit(1)
     .maybeSingle();
