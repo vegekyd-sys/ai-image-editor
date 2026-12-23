@@ -182,7 +182,7 @@ describe('Remotion export worker contract', () => {
     expect(materializeRoute).toContain('@/app/api/remotion/export/route')
     expect(agent).toContain('materialize_media')
     expect(agent).toContain('prepareRemotionExportJob')
-    expect(agent).toContain('const shouldPublish = publish !== false')
+    expect(agent).toContain('const shouldPublish = ctx.mediaRepair?.fingerprint ? Boolean(ctx.exportState?.repairSnapshotId) : publish !== false')
     expect(agent).not.toContain('runRemotionExportJobAndWait')
     expect(agent).not.toContain("profile: z.enum(['fast_720p', 'source'])")
     expect(agent).not.toContain('wait: z.boolean()')

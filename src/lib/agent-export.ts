@@ -1,11 +1,13 @@
+import { getSupabaseAdmin } from './supabase/service';
 import { after } from 'next/server';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentContext } from './agent-tools';
 import { exportBlockedMessage, refreshMaterializeStatus } from './agent-materialize-status';
 import {
-  getRemotionExportJob, resolveRemotionExportDownloadUrl, runRemotionExportJob,
+  getRemotionExportJob, prepareRemotionExportJob, resolveRemotionExportDownloadUrl, runRemotionExportJob,
   shouldRunRemotionExportInline, type RemotionExportJob,
 } from './remotion-export';
+import { hasNewerAgentTurn } from './agent-media-repair';
 import { VIDEO_PLACEHOLDER_IMAGE } from './editor/timeline-derivations';
 
 // Two failures on one revision, at most four across all revisions of the
@@ -21,6 +23,7 @@ type Receipt = {
   status: string;
   infrastructureBlocked?: boolean;
   requiresRevision?: boolean;
+  asyncEpoch?: number;
 };
 type Result = Record<string, unknown>;
 type Submission = {
@@ -37,6 +40,7 @@ export interface AgentExportState {
   streamWaitMs?: number;
   handoff?: boolean;
   repairing?: boolean;
+  repairSnapshotId?: string;
   blocked?: Result;
   requiresRevision?: Set<string>;
   failures: Map<string, number>;
@@ -84,6 +88,7 @@ function defer(ctx: AgentContext, jobId?: string, ambiguous = false) {
 async function stillCurrent(ctx: AgentContext) {
   if (ctx.abortSignal?.aborted) return false;
   if (!ctx.execution) return true;
+  if (ctx.mediaRepair && await hasNewerAgentTurn(ctx.supabase!, ctx.projectId, ctx.userId!, ctx.mediaRepair)) return false;
   const { runId, leaseToken, inputEpoch } = ctx.execution;
   const { data, error } = await ctx.supabase!.from('agent_runs').select('status,input_version,lease_token')
     .eq('id', runId).eq('user_id', ctx.userId!).maybeSingle();
@@ -96,7 +101,8 @@ async function stillCurrent(ctx: AgentContext) {
 async function saveReceipt(ctx: AgentContext, operationId: string | undefined, receipt: Receipt) {
   if (!operationId) return;
   const now = new Date().toISOString();
-  const { data, error } = await ctx.supabase!.from('agent_operations').update({
+  const ledger = receipt.asyncEpoch === undefined ? ctx.supabase! : getSupabaseAdmin();
+  const { data, error } = await ledger.from('agent_operations').update({
     status: 'completed', external_task_id: `remotion-export-${receipt.jobId}`,
     completed_at: now, updated_at: now, result: receipt,
   }).eq('id', operationId).eq('run_id', ctx.execution!.runId).eq('user_id', ctx.userId!).select('id').single();
@@ -132,6 +138,29 @@ async function observe(ctx: AgentContext, receipt: Receipt, operationId?: string
     if (result.status === 'unknown' || !job) {
       if (++failures >= 3) return defer(ctx, jobId, !initial);
     } else if (result.queued) {
+      if (!ctx.mediaRepair) {
+        // Keep the chat fast path independent of render duration. The receipt
+        // commits before after() starts work, even for a very fast failure.
+        if (initial && publishSnapshotId) {
+          (ctx.pendingVideoSnapshots ??= []).push({
+            snapshotId: publishSnapshotId, taskId: `remotion-export-${jobId}`,
+            videoMeta: {
+              taskId: `remotion-export-pending-${jobId}`, status: 'processing', model: 'upload',
+              videoUrl: '', providerUrl: '', videoPath: '', sourceUrls: [], sourceSnapshotIds: job.snapshot_id ? [job.snapshot_id] : [],
+              duration: job.duration_seconds || null,
+              prompt: typeof job.metadata?.name === 'string' ? job.metadata.name : 'Materialized Remotion composition',
+              createdAt: job.created_at || new Date().toISOString(),
+            },
+          });
+        }
+        if (job.status === 'queued' && shouldRunRemotionExportInline()) {
+          after(async () => {
+            // Capacity and claim races are reconciled by the durable queue.
+            await runRemotionExportJob(jobId).catch(() => undefined);
+          });
+        }
+        return { ...result, taskId: `remotion-export-${jobId}`, renderProfile: 'source', reused: !initial };
+      }
       failures = 0;
       if (job.status === 'queued' && Date.now() >= nextKick) {
         startWorker(jobId);
@@ -206,6 +235,7 @@ async function submit(ctx: AgentContext, input: Submission): Promise<Result> {
   const job = await input.enqueue(operationId);
   const receipt = {
     jobId: job.id, fingerprint, designPath, publishSnapshotId, status: job.status,
+    ...(!ctx.mediaRepair && ctx.execution && ['queued','rendering'].includes(job.status) ? { asyncEpoch: ctx.execution.inputEpoch } : {}),
     studioRunPending: Boolean(input.studioRunId) && job.status !== 'completed' && job.status !== 'failed',
   };
   await saveReceipt(ctx, operationId, receipt);
@@ -234,6 +264,9 @@ export async function materializeAgentExport(ctx: AgentContext, input: Submissio
   const active = inFlight.get(key);
   if (active) return active;
   if (current.blocked) return current.blocked;
+  if (ctx.mediaRepair && inFlight.size) {
+    return { success: false, blocked: true, error: 'A corrected revision is already being exported.' };
+  }
   if (current.repairing && countFailures(current) + inFlight.size >= MAX_EXPORT_FAILURES) {
     return { success: false, blocked: true, error: 'Other exports are pending. Wait for their results before another repair.' };
   }
@@ -255,7 +288,30 @@ export async function resumeAgentExport(ctx: AgentContext): Promise<Result | und
       .eq('work_unit_key', workUnit(ctx)).eq('tool_name', 'materialize_media')
       .order('started_at', { ascending: true });
     if (error) return defer(ctx);
-    if (!data?.length) return;
+    if (!data?.length) return ctx.mediaRepair ? defer(ctx, undefined, true) : undefined;
+    if (ctx.mediaRepair) {
+      const target = data.findIndex((row: {id: string}) => row.id === ctx.mediaRepair!.operationId);
+      if (target < 0 || `remotion-export-${data[target].result?.jobId}` !== ctx.mediaRepair.taskId) {
+        return defer(ctx, undefined, true);
+      }
+      // Earlier work cannot fulfill this repair. Keep its failure counts only.
+      for (const row of data.slice(0, target)) {
+        if (row.result?.status === 'failed') rememberFailure(state(ctx), row.result.fingerprint, Boolean(row.result.infrastructureBlocked));
+      }
+      const watched = data[target].result as Receipt;
+      if (ctx.mediaRepair.fingerprint && (ctx.mediaRepair.fingerprint !== watched.fingerprint
+        || ctx.mediaRepair.snapshotId !== watched.publishSnapshotId)) return defer(ctx, watched.jobId, true);
+      // A GUI save can change a path without starting another Agent run.
+      // Only compare before the first repair. A handoff may have written a
+      // corrected draft already, so subsequent attempts use the job ledger.
+      if (ctx.mediaRepair.fingerprint && watched.status !== 'failed' && watched.designPath) {
+        const saved = await prepareRemotionExportJob({ userId: ctx.userId, projectId: ctx.projectId,
+          designPath: watched.designPath, outputType: 'video', renderProfile: 'source' }, { pinDesign: true });
+        if (saved.fingerprint !== watched.fingerprint) return defer(ctx, watched.jobId, true);
+      }
+      state(ctx).repairSnapshotId = watched.publishSnapshotId;
+      data.splice(0, target);
+    }
     const current = state(ctx);
     let latest: Result | undefined;
     for (const row of data) {
@@ -272,6 +328,7 @@ export async function resumeAgentExport(ctx: AgentContext): Promise<Result | und
         }
         receipt = {
           fingerprint, jobId: job.id, status: 'queued', designPath: job.design_path ?? undefined,
+          ...(!ctx.mediaRepair ? { asyncEpoch: ctx.execution.inputEpoch } : {}),
           studioRunPending: Boolean(job.metadata?.studioRunId),
           publishSnapshotId: typeof job.metadata?.publishSnapshotId === 'string' ? job.metadata.publishSnapshotId : undefined,
         };

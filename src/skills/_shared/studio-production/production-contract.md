@@ -167,7 +167,9 @@ work the same across video types.
 - After one clean gate, call `publish_draft` with that exact `design_path` once,
   then materialize it once when MP4 Delivery is requested. Do not export a
   timeline `media_index` that may point to an older
-  snapshot. Materialization waits for the locked source-resolution MP4.
+  snapshot. Materialization queues the locked source-resolution MP4.
+  On queued or rendering, acknowledge submission and finish the chat immediately.
+  Only automatic recovery waits for the corrected MP4 URL.
   The durable worker automatically completes Review and Delivery when the MP4 is ready.
   Do not author Delivery JSON. For a repairable failure, fix the Composition
   and media, recheck affected parts, and export the corrected revision.

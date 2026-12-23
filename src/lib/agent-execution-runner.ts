@@ -1,4 +1,5 @@
 import { refreshOpenAIDirectBudget } from './openai-direct';
+import { recoverLateVideo, loadMediaRepair, hasNewerAgentTurn } from './agent-media-repair';
 import { canRunAgentExecution, resolveAgentExecutionWorkerOrigin } from './agent-execution-origin';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { prefetchAgentPrompt, runMakaronAgent, type AgentStreamEvent } from './agent';
@@ -8,7 +9,7 @@ import { buildAgentRecoveryContext, buildPromptContext } from './agent-context';
 import { loadInterruptedAgentCheckpoint } from './agent-interruption-checkpoint';
 import { isStudioResumeRequest } from './studio-run/resume';
 import { getSupabaseAdmin } from './supabase/service';
-import { recordAgentTokenUsage, deductWebSearchCalls } from './billing/credits';
+import { recordAgentAttemptUsage } from './agent-attempt-usage';
 import { billingAttributionFromRunMetadata, enterBillingAttribution } from './billing/attribution';
 import {
   ASTRA_CODEX_PLAN_PREFERENCE,
@@ -88,6 +89,8 @@ interface ExecutionPolicy {
 }
 
 interface AgentRunRecord {
+  current_work_unit?: string;
+  started_at?: string;
   id: string;
   project_id: string;
   user_id: string;
@@ -355,6 +358,23 @@ export async function runAgentExecutionAttempt(
     return { claimed: false, runId };
   }
   const inputVersionAtAttemptStart = run.input_version || 0;
+  const mediaRepair = run.current_work_unit === 'media_repair' ? await loadMediaRepair(admin, run) : undefined;
+  if (run.current_work_unit === 'media_repair' && (!mediaRepair || await hasNewerAgentTurn(admin, run.project_id, run.user_id, mediaRepair))) {
+    // A foreground question can overlap a wake. Let the next cron tick
+    // reassess it once we know whether that turn actually edited the project.
+    if (mediaRepair) {
+      const { data: active, error } = await admin.from('agent_runs').select('id')
+        .eq('user_id', run.user_id).eq('project_id', run.project_id).eq('status', 'running')
+        .gt('started_at', mediaRepair.startedAt).limit(1);
+      if (error || active?.length) return { claimed: false, runId };
+    }
+    await admin.from('agent_runs').update({ status: 'completed', current_work_unit: 'completed',
+      next_attempt_at: null, ended_at: new Date().toISOString(), lease_token: null, lease_owner: null, lease_expires_at: null })
+      .eq('id', runId).eq('status', 'running').eq('current_work_unit', 'media_repair')
+      .eq('metadata->>mediaWakeId', run.metadata?.mediaWakeId).eq('input_version', inputVersionAtAttemptStart)
+      .or(`lease_token.is.null,lease_expires_at.lt.${new Date().toISOString()}`);
+    return { claimed: false, runId };
+  }
 
   const policy = normalizeExecutionPolicy(run.execution_policy);
   if ((run.total_input_tokens || 0) >= policy.maxTotalInputTokens) {
@@ -403,6 +423,15 @@ export async function runAgentExecutionAttempt(
     claim = (Array.isArray(claimData) ? claimData[0] : claimData) as ClaimedExecution | undefined;
   }
   if (!claim) return { claimed: false, runId };
+  // Between the read and the lease claim a foreground turn can finish,
+  // or another failed video on this run can become the next wake. Never
+  // execute or bill a stale attempt using a different wake's lease.
+  if (claim.metadata?.mediaWakeId !== run.metadata?.mediaWakeId) {
+    await admin.from('agent_runs').update({ lease_token: null, lease_owner: null,
+      lease_expires_at: null, next_attempt_at: new Date().toISOString() })
+      .eq('id', runId).eq('status', 'running').eq('lease_token', claim.lease_token);
+    return { claimed: false, runId };
+  }
 
   let persistAttemptHeartbeat: () => Promise<unknown> = async () => undefined;
   const modelAbortController = new AbortController();
@@ -448,7 +477,13 @@ export async function runAgentExecutionAttempt(
       perf.mark('interrupt_prior_attempts_skipped', { reason: 'first_attempt' });
     }
 
-    const workUnit = 'agent';
+    if (mediaRepair?.kind === 'video' && mediaRepair.reconcile) {
+      mediaRepair.recoveredUrl = await recoverLateVideo(admin, {
+        runId, userId: run.user_id, projectId: run.project_id, leaseToken: claim.lease_token,
+        inputEpoch: inputVersionAtAttemptStart, repair: mediaRepair,
+      }).catch(() => undefined);
+    }
+    const workUnit = mediaRepair ? 'media_repair' : 'agent';
     const endAttemptSetup = perf.span('attempt_setup', { attemptNo: claim.attempt_no });
     let activeStudioWorkflowStage: string | undefined;
     let pendingInputs: Awaited<ReturnType<typeof loadPendingAgentInputs>> = [];
@@ -573,7 +608,7 @@ export async function runAgentExecutionAttempt(
       return { claimed: true, runId, attemptId, attemptNo: claim.attempt_no, status: 'failed', terminalCode: terminal.code };
     }
     modelAbortController.signal.throwIfAborted();
-    if (activeStudioWorkflowStage === 'composition') {
+    if (!mediaRepair && activeStudioWorkflowStage === 'composition') {
       try {
         const { ensureStudioCompositionScaffold } = await import('./studio-composition-scaffold');
         scaffoldResult = await ensureStudioCompositionScaffold({
@@ -671,7 +706,9 @@ export async function runAgentExecutionAttempt(
     const resolvedModel = providerFailover
       ? resolveAgentModelSpec(requestedModel.id, undefined, failoverProvider)
       : requestedModel;
-    const baseAttemptPrompt = continuation
+    const baseAttemptPrompt = mediaRepair
+      ? `[Background media failure] Recover only the failed ${mediaRepair.kind} from this original request: ${run.objective || run.prompt || ''}`
+      : continuation
       ? `[System durable continuation] Resume execution ${runId}, attempt ${claim.attempt_no}. ${previousSnapshot?.nextAction || 'Continue the unfinished objective from durable artifacts.'}`
       : (run.objective || claim.objective || run.prompt || 'Continue the requested task.');
     const preflightInstruction = buildRecoverablePreflightInstruction(scaffoldWarning);
@@ -883,6 +920,7 @@ export async function runAgentExecutionAttempt(
         attemptImage,
         run.project_id,
         {
+          mediaRepair,
           deliverySurface: billingAttributionFromRunMetadata(run.metadata, { runId: run.id }).source === 'app' ? 'app' : 'external',
           locale: request.locale,
           preferredModel: request.preferredModel as any,
@@ -1024,22 +1062,12 @@ export async function runAgentExecutionAttempt(
       await writer.flush();
     }
 
-    if (inputTokens || outputTokens || cacheReadTokens || cacheWriteTokens) {
-      await recordAgentTokenUsage({
-        userId: run.user_id,
-        provider: billingProvider,
-        modelId: billingModel,
-        inputTokens,
-        outputTokens,
-        cacheReadTokens,
-        cacheWriteTokens,
-        providerCostUsd,
-      }).catch(error => console.error('[agent-execution] usage logging failed:', error));
-    }
-    if (webSearchCalls > 0) {
-      await deductWebSearchCalls(run.user_id, webSearchCalls, billingModel, billingProvider)
-        .catch(error => console.error('[agent-execution] web search billing failed:', error));
-    }
+    await recordAgentAttemptUsage(admin, {
+      runId, userId: run.user_id, projectId: run.project_id, mediaRepair,
+      source: billingAttributionFromRunMetadata(run.metadata, { runId }).source,
+      provider: billingProvider, modelId: billingModel, inputTokens, outputTokens,
+      cacheReadTokens, cacheWriteTokens, providerCostUsd, webSearchCalls,
+    });
     const totalInputTokens = (run.total_input_tokens || 0) + inputTokens + cacheReadTokens + cacheWriteTokens;
     await admin.from('agent_runs').update({
       total_input_tokens: totalInputTokens,
@@ -1199,7 +1227,7 @@ export async function runAgentExecutionAttempt(
           },
         });
         await admin.from('agent_runs').update({
-          current_work_unit: 'agent',
+          current_work_unit: mediaRepair ? 'media_repair' : 'agent',
           next_attempt_at: new Date().toISOString(),
           lease_token: null,
           lease_owner: null,

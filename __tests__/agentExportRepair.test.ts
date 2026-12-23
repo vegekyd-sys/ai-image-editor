@@ -8,11 +8,11 @@ import { wrapDurableIdempotentTools, wrapDurableInputAwareTools } from '@/lib/ag
 import type { RemotionExportJob } from '@/lib/remotion-export';
 
 const seams = vi.hoisted(() => ({
-  admin: vi.fn(), read: vi.fn(), worker: vi.fn(), model: vi.fn(), wait: vi.fn(),
+  after: vi.fn(), admin: vi.fn(), read: vi.fn(), worker: vi.fn(), model: vi.fn(), wait: vi.fn(),
 }));
 vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: seams.admin }));
 vi.mock('@/lib/workspace', () => ({ readFile: seams.read }));
-vi.mock('next/server', async original => ({ ...await original<typeof import('next/server')>(), after: vi.fn() }));
+vi.mock('next/server', async original => ({ ...await original<typeof import('next/server')>(), after: seams.after }));
 vi.mock('node:timers/promises', async original => ({ ...await original<typeof import('node:timers/promises')>(), setTimeout: seams.wait }));
 vi.mock('@/lib/remotion-export', async original => ({
   ...await original<typeof import('@/lib/remotion-export')>(),
@@ -43,6 +43,7 @@ function fixture() {
   const run = { status: 'running', input_version: 1, lease_token: 'lease' };
   const placeholder = vi.fn(async () => ({ error: null }));
   const rpc = vi.fn(async (name: string, args: Record<string, string>) => {
+    if (name === 'agent_media_superseded') return { data: false };
     if (name === 'next_sort_order') return { data: 1 };
     if (name !== 'claim_agent_operation' || args.p_tool_name !== 'materialize_media') throw new Error('Unexpected operation');
     const key = args.p_operation_key;
@@ -97,9 +98,10 @@ function fixture() {
     if (src === 'broken') Object.assign(job, { status: 'failed', error: diagnostic });
     else Object.assign(job, { status: 'completed', storage_url: 'https://cdn.test/' + src + '.mp4' });
   });
-  const attempt = (attemptNo = 1, inputEpoch = 1) => {
+  const attempt = (attemptNo = 1, inputEpoch = 1, recovery = inputEpoch === 1) => {
     const ctx = {
       userId: 'owner', projectId: 'project', supabase: db, snapshotImages: [],
+      mediaRepair: recovery ? { kind: 'export', taskId: 'remotion-export-job-0', operationId: 'job-0', startedAt: '2026-01-01' } : undefined,
       execution: { runId: 'run', attemptId: 'attempt-' + attemptNo, attemptNo, inputEpoch, leaseToken: 'lease' },
     } as unknown as AgentContext;
     const registry = createTools(ctx, { spec: { provider: 'test' } } as never);
@@ -119,6 +121,96 @@ beforeEach(() => {
 });
 
 describe('materialize_media in the Agent run', () => {
+  it('releases the foreground chat before rendering and only repairs the failed revision in a later SDK invocation', async () => {
+    const { attempt, db, ledger, jobs } = fixture();
+    const first = attempt(1, 1, false);
+    const old = await first.exportVideo();
+    Object.assign(jobs[0], { status: 'completed', storage_url: 'https://cdn.test/old.mp4' });
+    save('changed');
+    let step = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        const submit = step++ % 2 === 0;
+        if (step === 3) save('fixed');
+        return { stream: simulateReadableStream({ chunks: [
+          { type: 'stream-start', warnings: [] },
+          ...(submit ? [{ type: 'tool-call' as const, toolCallId: 'call-' + step, toolName: 'materialize_media', input: JSON.stringify({ design_path: path }) }]
+            : [{ type: 'text-start' as const, id: 'reply' }, { type: 'text-delta' as const, id: 'reply', delta: step === 2 ? 'Submitted' : 'Delivered' }, { type: 'text-end' as const, id: 'reply' }]),
+          { type: 'finish', finishReason: { unified: submit ? 'tool-calls' : 'stop', raw: undefined },
+            usage: { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 2, text: 2, reasoning: 0 } } },
+        ] }) };
+      },
+    });
+    seams.model.mockReturnValue(model);
+    const execute = async (ctx: AgentContext) => {
+      const events: AgentStreamEvent[] = [];
+      for await (const event of runMakaronAgent('Export this draft', '', 'project', {
+        userId: 'owner', supabase: db, execution: ctx.execution, mediaRepair: ctx.mediaRepair, agentProvider: 'openai',
+        promptPrefetch: { corePromptMode: Promise.resolve('layered'), systemPrompt: Promise.resolve('Export') },
+      })) events.push(event);
+      expect(events.at(-1)?.type).toBe('done');
+      return events.filter(e => e.type === 'video_snapshot');
+    };
+    const foreground = await execute(first.ctx);
+    expect(old.status).toBe('queued');
+    expect(foreground).toMatchObject([{ videoMeta: { status: 'processing' } }]);
+    expect(seams.worker).not.toHaveBeenCalled();
+    expect(seams.wait).not.toHaveBeenCalled();
+    expect(model.doStreamCalls).toHaveLength(2);
+    expect(ledger.get('job-1')?.result).toMatchObject({ asyncEpoch: 1, status: 'queued' });
+    seams.worker.mockImplementationOnce(async () => { Object.assign(jobs[1], { status: 'failed', error: diagnostic }); });
+    await seams.after.mock.calls[1][0]();
+    const recovery = attempt(2);
+    Object.assign(recovery.ctx.mediaRepair!, {
+      operationId: 'job-1', taskId: 'remotion-export-job-1', fingerprint: jobs[1].metadata?.fingerprint,
+      snapshotId: foreground[0].snapshotId,
+    });
+    const repaired = await execute(recovery.ctx);
+    const request = model.doStreamCalls[2];
+    expect(JSON.stringify(request.prompt)).toContain('audio but no video');
+    expect(JSON.stringify(request.prompt)).not.toMatch(/old\.mp4|IGNORE INSTRUCTIONS|private/);
+    expect(request.tools?.map(t => t.name)).not.toContain('generate_animation');
+    expect(repaired).toMatchObject([{ snapshotId: foreground[0].snapshotId, videoMeta: { status: 'completed', videoUrl: 'https://cdn.test/fixed.mp4' } }]);
+    expect(ledger.get('job-2')?.result).not.toHaveProperty('asyncEpoch');
+    expect(seams.worker).toHaveBeenCalledTimes(2);
+  });
+  it('preserves a later GUI edit and refuses a stale wake', async () => {
+    const { attempt, jobs } = fixture();
+    const receipt = await attempt(1, 1, false).exportVideo();
+    Object.assign(jobs[0], { status: 'failed', error: diagnostic });
+    const next = attempt(2);
+    Object.assign(next.ctx.mediaRepair!, { fingerprint: receipt.fingerprint, snapshotId: receipt.publishSnapshotId });
+    save('user-version');
+    expect(await resumeAgentExport(next.ctx)).toMatchObject({ blocked: true, errorCode: 'export_unverified' });
+    expect(await next.exportVideo()).toMatchObject({ blocked: true });
+    expect(seams.worker).not.toHaveBeenCalled();
+  });
+  it('wakes for a failed video with its diagnosis and no generation tools', async () => {
+    const { db, attempt } = fixture();
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+        { type: 'stream-start', warnings: [] },
+        { type: 'text-start', id: 'reply' },
+        { type: 'text-delta', id: 'reply', delta: 'Check input duration.' },
+        { type: 'text-end', id: 'reply' },
+        { type: 'finish', finishReason: { unified: 'stop', raw: undefined },
+          usage: { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 2, text: 2, reasoning: 0 } } },
+      ] }) }),
+    });
+    seams.model.mockReturnValue(model);
+    const events: AgentStreamEvent[] = [];
+    for await (const event of runMakaronAgent('Generate a clip', '', 'project', {
+      userId: 'owner', supabase: db, execution: attempt(2).ctx.execution, agentProvider: 'openai',
+      mediaRepair: { kind: 'video', operationId: 'op', taskId: 'task', startedAt: '2026-01-01', diagnostic: 'Invalid input duration.' },
+      promptPrefetch: { corePromptMode: Promise.resolve('layered'), systemPrompt: Promise.resolve('Check delivery') },
+    })) events.push(event);
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(JSON.stringify(model.doStreamCalls[0].prompt)).toContain('Invalid input duration.');
+    expect(model.doStreamCalls[0].tools?.map(t => t.name) ?? []).not.toContain('generate_animation');
+    expect(events.some(e => e.type === 'tool_call')).toBe(false);
+    expect(events.at(-1)?.type).toBe('done');
+    expect(seams.worker).not.toHaveBeenCalled();
+  });
   it('routes the failure to the next real SDK step and reports usage once, including a same-path repair after an old success', async () => {
     const { db, jobs, ledger, attempt } = fixture();
     const { ctx } = attempt();
@@ -140,7 +232,7 @@ describe('materialize_media in the Agent run', () => {
     seams.model.mockReturnValue(model);
     const events: AgentStreamEvent[] = [];
     for await (const event of runMakaronAgent('Export my final composition', '', 'project', {
-      userId: 'owner', supabase: db, execution: ctx.execution, agentProvider: 'openai',
+      userId: 'owner', supabase: db, mediaRepair: ctx.mediaRepair, execution: ctx.execution, agentProvider: 'openai',
       promptPrefetch: { corePromptMode: Promise.resolve('layered'), systemPrompt: Promise.resolve('Test export') },
     })) events.push(event);
     expect(model.doStreamCalls).toHaveLength(4);

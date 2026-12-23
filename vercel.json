@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "codex/async-media-failure-wakeup": false,
       "codex/async-export-agent-repair": false,
       "codex/sandbox-output-drain": false,
       "codex/remotion-bind-audio-index": false,

@@ -37,6 +37,7 @@ export async function GET(req: NextRequest) {
     .select('id, started_at')
     .eq('project_id', projectId)
     .eq('status', 'running')
+    .or('current_work_unit.is.null,current_work_unit.neq.media_repair')
     .order('started_at', { ascending: false })
     .limit(1)
     .maybeSingle()

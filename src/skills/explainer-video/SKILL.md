@@ -223,7 +223,9 @@ wrong or expensive.
    older timeline snapshot or use its `media_index` as the export source.
 18. Materialize the exact gated `design_path` once with
    `materialize_media({ design_path })`. Studio Run selects the locked source
-   resolution automatically and waits for the completed MP4 URL. The
+   resolution automatically. On queued or rendering, acknowledge submission
+   and finish the chat immediately. Only automatic recovery waits for the
+   completed MP4 URL. The
    worker projects both Review and Delivery. Do not persist those stages manually.
    A failed Studio Run artifact write blocks delivery until resolved.
    For a repairable failure, fix the existing composition and media,

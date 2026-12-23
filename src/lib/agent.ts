@@ -71,10 +71,12 @@ import {
   type StreamedCodeCheckpoint,
 } from './agent-tools';
 import {
+  allowedInMediaRepair,
   blockedDuringExportRepair,
   wrapDurableIdempotentTools,
   wrapDurableInputAwareTools,
 } from './agent-tool-guards';
+import { mediaRepairInstruction, type MediaRepair } from './agent-media-repair';
 import { resumeAgentExport } from './agent-export';
 export type { AgentStreamEvent } from './agent-tools';
 
@@ -314,6 +316,7 @@ export interface RunMakaronAgentOptions {
   perf?: AgentPerf;
   abortSignal?: AbortSignal;
   execution?: DurableExecutionRef;
+  mediaRepair?: MediaRepair;
   /** Workflow context for model guidance only. It never controls Agent termination or retries. */
   studioWorkflowStage?: string;
   studioResumeAuthorized?: boolean;
@@ -377,6 +380,7 @@ export async function* runMakaronAgent(
     currentDesignPath: options?.currentDesignPath,
     selectedElement: options?.selectedElement,
     execution: options?.execution,
+    mediaRepair: options?.mediaRepair,
     agentRunId: options?.agentRunId || options?.execution?.runId,
   };
   if (options?.currentDesign) {
@@ -404,7 +408,13 @@ export async function* runMakaronAgent(
     : 1_500_000;
   const invocationDeadline = agentStartTime + invocationBudgetMs;
   ctx.exportState = { deadline: invocationDeadline, failures: new Map(), inFlight: new Map() };
-  if (durableContinuation) {
+  if (ctx.mediaRepair) {
+    prompt += '\n\n' + mediaRepairInstruction(ctx.mediaRepair);
+    for (const name of Object.keys(allTools)) {
+      if (!allowedInMediaRepair(name, ctx.mediaRepair.kind)) delete (allTools as Record<string, unknown>)[name];
+    }
+  }
+  if (durableContinuation && ctx.mediaRepair?.kind !== 'video') {
     const latest = await resumeAgentExport(ctx);
     if (ctx.abortSignal?.aborted) return;
     if (ctx.exportState.handoff) {
@@ -510,7 +520,7 @@ export async function* runMakaronAgent(
   const baseSystemPrompt = (analysisOnly || tipReactionOnly)
     ? buildLightweightSystemPrompt(analysisOnly ? 'analysis' : 'tipReaction', options?.locale)
     : (prefetchedSystemPrompt ?? await buildSystemPrompt(options?.supabase, options?.userId, projectId, corePromptMode));
-  const continuationExecution = durableContinuation ? options?.execution : undefined;
+  const continuationExecution = durableContinuation && !ctx.mediaRepair ? options?.execution : undefined;
   const durableExecutionDirective = continuationExecution
     ? `\n\n## Durable execution contract\nThis is attempt ${continuationExecution.attemptNo} of Agent Run ${continuationExecution.runId}. A later attempt may continue in a fresh model context only after a technical interruption, provider failure, context handoff, or newer user input. Preserve decisions and durable artifact pointers with execution_checkpoint after meaningful progress and before a long, risky generation step. Do not repeat expensive side effects whose tool result is already present. A Studio Run is only a persisted workflow that you follow with studio_run; its stage never decides whether this Agent Run ends or retries. Finish normally when you have completed the current user-facing turn, even if the workflow remains at Review or another stage. If this attempt advances the workflow into Composition, switch to numbered composition parts immediately and never begin a monolithic run_code payload. A newer queued user instruction has precedence over an older delivery target.`
     : '';
@@ -850,7 +860,7 @@ export async function* runMakaronAgent(
         modelRequestStartedAt = new Date();
         const activeTools = sendHistory && tools && !compactor.hasHandoff
           ? (recoveryActiveTools ?? Object.keys(tools)).filter(name => name !== 'read_compacted_history') : undefined;
-        if (ctx.exportState?.blocked) return { messages: runtime.normalizeMessages(prepared), toolChoice: 'none' };
+        if (ctx.mediaRepair?.kind === 'video' || ctx.exportState?.blocked) return { messages: runtime.normalizeMessages(prepared), toolChoice: 'none' };
         const allowed = ctx.exportState?.repairing && tools
           ? (activeTools ?? Object.keys(tools)).filter(name => !blockedDuringExportRepair(name))
           : activeTools;

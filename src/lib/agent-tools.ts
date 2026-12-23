@@ -280,6 +280,7 @@ export interface AgentContext {
   currentDesignPath?: string;
   selectedElement?: SelectedElement;
   exportState?: AgentExportState;
+  mediaRepair?: import('./agent-media-repair').MediaRepair;
   /** Seedance image URLs rejected during this turn; unchanged resubmission is blocked. */
   invalidVideoImageUrls?: Set<string>;
   execution?: DurableExecutionRef;
@@ -2665,6 +2666,7 @@ function createGenerateAnimationTool(
           const receipt = {
             success: true as const,
             taskId,
+            snapshotId,
             message: `Video generation task created with ${actualVideoRoute.label} ${actualVideoRoute.resolution.toUpperCase()}. ${renderTimeMessage} The result will appear here when done.`,
           };
           if (protectedSubmission) protectedVideoReceipts.set(protectedVideoRequestKey, receipt);
@@ -4154,7 +4156,7 @@ function createMaterializeMediaTool(
   return tool({
       description: `Export an editable Remotion composition into a real MP4 video.
 Use this when the user asks to save/export/materialize/turn a composition into MP4. It accepts a timeline media_index, snapshot_id, design_path, or the current unsaved composition from run_code.
-This queues a durable export at source resolution and waits for its verified MP4 URL. Default publish=true. For Studio Run, preview and publish_draft the reviewed design_path first. Successful export completes Review and Delivery automatically. Never author those artifacts manually.
+Normally this submits a durable background export at source resolution. On queued or rendering, acknowledge submission and finish immediately. Do not poll or claim delivery. A failed job can resume this task automatically. During automatic recovery, the tool waits for the repaired MP4 URL. Default publish=true. For Studio Run, preview and publish_draft the reviewed design_path first. Successful export completes Review and Delivery automatically. Never author those artifacts manually.
 Only a completed result with a URL delivers this revision. If blocked by infrastructure or the repair limit, stop and explain the blocker. Otherwise inspect failures, repair the saved composition and existing media in this task, recheck it, publish the corrected draft if requested, then call materialize_media on the corrected revision even when the path is unchanged. Never repeat paid generation, drop requested content, or substitute an earlier export. After two failures of identical content change the source or report the blocker.`,
       inputSchema: z.object({
         media_index: z.number().optional().describe('1-based media index, e.g. 3 for <<<media_3>>>. Must point to an editable Remotion composition.'),
@@ -4182,9 +4184,9 @@ Only a completed result with a URL delivers this revision. If blocked by infrast
         if (source.error) return { success: false, error: source.error };
 
         try {
-          const shouldPublish = publish !== false;
+          const shouldPublish = ctx.mediaRepair?.fingerprint ? Boolean(ctx.exportState?.repairSnapshotId) : publish !== false;
           const renderProfile = 'source';
-          const publishSnapshotId = shouldPublish ? crypto.randomUUID() : undefined;
+          const publishSnapshotId = shouldPublish ? ctx.exportState?.repairSnapshotId ?? crypto.randomUUID() : undefined;
           const prepared = await prepareRemotionExportJob({
             userId: ctx.userId,
             projectId: ctx.projectId,

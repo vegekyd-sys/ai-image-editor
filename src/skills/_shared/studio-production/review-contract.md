@@ -57,10 +57,12 @@ or materializing an MP4.
 
 - Publish the exact reviewed `design_path` once with `publish_draft`.
 - Call `materialize_media` once per reviewed revision. It queues the real MP4
-  at the locked source resolution and waits for the result.
+  at the locked source resolution. On queued or rendering, acknowledge
+  submission and finish the chat immediately. Do not poll or claim delivery.
+  Automatic recovery waits for the corrected MP4 URL.
 - The durable worker automatically completes the Review and Delivery UI stages
   when the MP4 is ready, and records the MP4 plus editable source paths.
-- Do not author Review or Delivery JSON. Finish when the current revision has
+- Do not author Review or Delivery JSON. Only claim delivery when the current revision has
   a completed MP4 URL. An older successful export cannot fulfill a later edit.
 - If export is blocked by the runtime or retry limit, stop and report the
   blocker. Otherwise use the diagnostic to repair the saved Composition and
