@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "codex/async-export-agent-repair": false,
       "codex/sandbox-output-drain": false,
       "codex/remotion-bind-audio-index": false,
       "codex/remotion-export-probe-fallback": false,

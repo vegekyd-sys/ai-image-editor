@@ -56,14 +56,17 @@ or materializing an MP4.
 ## Materialization Boundary
 
 - Publish the exact reviewed `design_path` once with `publish_draft`.
-- Call `materialize_media` once. It queues the real MP4 at the locked source
-  resolution and returns immediately.
+- Call `materialize_media` once per reviewed revision. It queues the real MP4
+  at the locked source resolution and waits for the result.
 - The durable worker automatically completes the Review and Delivery UI stages
   when the MP4 is ready, and records the MP4 plus editable source paths.
-- Do not author Review or Delivery JSON, and do not start another review,
-  preview, publish, or render loop after queue submission succeeds.
-- If export fails, keep the editable Composition and report the export failure.
-  If the source itself needs revision, patch Composition before retrying.
+- Do not author Review or Delivery JSON. Finish when the current revision has
+  a completed MP4 URL. An older successful export cannot fulfill a later edit.
+- If export is blocked by the runtime or retry limit, stop and report the
+  blocker. Otherwise use the diagnostic to repair the saved Composition and
+  existing media in this task. Preserve the requested content and timing,
+  recheck affected parts, publish the corrected draft and materialize it again.
+  Never regenerate paid assets. If blocked, retain the draft and explain why.
 
 ## Delivery Risk Checks
 

@@ -73,7 +73,6 @@ describe('Agent tool registry contract', () => {
       'generate_animation',
       'retake_video',
       'upscale_video',
-      'materialize_media',
       'rotate_camera',
       'generate_audio',
       'prepare_visual_asset',
@@ -82,6 +81,7 @@ describe('Agent tool registry contract', () => {
     const guardedSource = source.slice(source.indexOf('const DURABLE_INPUT_GUARDED_TOOLS'));
     expect(guardedSource).toContain('...DURABLE_IDEMPOTENT_TOOLS');
     expect(extractSet(source, 'DURABLE_INPUT_GUARDED_TOOLS')).toEqual([
+      'materialize_media',
       'studio_run',
       'publish_draft',
       'separate_svg_layer',

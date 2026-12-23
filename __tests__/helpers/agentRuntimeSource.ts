@@ -5,6 +5,7 @@ const AGENT_RUNTIME_FILES = [
   'src/lib/agent.ts',
   'src/lib/agent-tools.ts',
   'src/lib/agent-tool-guards.ts',
+  'src/lib/agent-export.ts',
 ] as const;
 
 export function readAgentRuntimeSource(root = process.cwd()): string {

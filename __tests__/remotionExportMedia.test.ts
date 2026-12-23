@@ -13,7 +13,7 @@ const exec = promisify(execFile);
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {vi.unstubAllEnvs(); await Promise.all(cleanups.splice(0).map(fn => fn()));});
 
-async function fixture(options: {hevc?: boolean; fullRange?: boolean; rotate4k?: boolean; fps?: number; undecodableAudio?: boolean; rejectRange?: boolean} = {}) {
+async function fixture(options: {audioOnly?: boolean; hevc?: boolean; fullRange?: boolean; rotate4k?: boolean; fps?: number; undecodableAudio?: boolean; rejectRange?: boolean} = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'export-media-test-'));
   cleanups.push(() => rm(root, {recursive: true, force: true}));
   const ffmpeg = await findFfmpeg(), ffprobe = await findFfprobe();
@@ -29,7 +29,7 @@ async function fixture(options: {hevc?: boolean; fullRange?: boolean; rotate4k?:
     '-threads','2','-pix_fmt',options.fullRange?'yuv422p10le':'yuv420p',
     ...(options.fullRange?['-vf','scale=out_range=full','-color_range','pc','-color_primaries','bt709','-colorspace','bt709']:[]),'-c:a','aac','-movflags','+faststart',encoded]);
   const modernRotation = options.rotate4k && (await exec(ffmpeg,['-h','full'],{maxBuffer:8*1024**2})).stdout.includes('-display_rotation');
-  await exec(ffmpeg, ['-v','error',...(modernRotation?['-display_rotation','90']:[]),'-i',encoded,'-map','0','-c','copy',
+  await exec(ffmpeg, ['-v','error',...(modernRotation?['-display_rotation','90']:[]),'-i',encoded,'-map',options.audioOnly?'0:a':'0','-c','copy',
     ...(options.rotate4k && !modernRotation?['-metadata:s:v:0','rotate=90']:[]),source]);
   const bytes = await readFile(source);
   let fullDownloads = 0;
@@ -108,6 +108,13 @@ describe('export media preparation runtime', () => {
     expect(m.output).toMatchObject({codec:'h264',pixelFormat:'yuv420p',audioStreams:1});
     const {stdout} = await exec(await findFfprobe(),['-v','error','-show_entries','stream=codec_type','-of','csv=p=0',path.join(f.work,'prepared.mp4')]);
     expect(stdout.trim().split('\n').filter(t=>t==='audio')).toHaveLength(1);
+  },30000);
+  it('identifies an audio-only container without disclosing the source URL', async () => {
+    const f = await fixture({audioOnly:true});
+    const error = await f.run().catch(e=>e);
+    expect(error.stderr).toContain('Video metadata unavailable: audio stream only');
+    expect(error.stderr).not.toContain('private-source-token');
+    expect(await readdir(f.work)).not.toContain('result.json');
   },30000);
   it('keeps compatible originals and avoids a full download/transcode', async () => {
     const f = await fixture({fps:30}); await f.run();

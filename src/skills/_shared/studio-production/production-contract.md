@@ -167,10 +167,11 @@ work the same across video types.
 - After one clean gate, call `publish_draft` with that exact `design_path` once,
   then materialize it once when MP4 Delivery is requested. Do not export a
   timeline `media_index` that may point to an older
-  snapshot. Studio Run materialization queues the locked source-resolution MP4
-  and returns immediately; the durable worker automatically completes Review
-  and Delivery when the real MP4 is ready. Do not author Delivery JSON or
-  perform more tool calls after successful queue submission.
+  snapshot. Materialization waits for the locked source-resolution MP4.
+  The durable worker automatically completes Review and Delivery when the MP4 is ready.
+  Do not author Delivery JSON. For a repairable failure, fix the Composition
+  and media, recheck affected parts, and export the corrected revision.
+  Never repeat paid generation or deliver an earlier version.
 - Probe source media once. Reuse that result throughout Composition review.
 - Do not compute SHA unless the user explicitly requests an integrity checksum.
 

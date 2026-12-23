@@ -462,6 +462,7 @@ async function loadDesignFromSnapshot(
   userId: string,
   projectId: string,
   snapshotId: string,
+  fresh = false,
 ): Promise<{ design: DesignPayload; designPath: string }> {
   const { data: snapshot, error } = await supabase
     .from('snapshots')
@@ -473,7 +474,7 @@ async function loadDesignFromSnapshot(
   if (!snapshot) throw new Error('Snapshot not found')
   if (!snapshot.design_path) throw new Error('Snapshot has no Remotion composition design_path')
 
-  const file = await workspace.readFile(snapshot.design_path, supabase, userId)
+  const file = await workspace.readFile(snapshot.design_path, supabase, userId, { fresh })
   if (!file?.content) throw new Error(`Design file not found: ${snapshot.design_path}`)
   return { design: parseDesignPayload(file.content), designPath: snapshot.design_path }
 }
@@ -482,13 +483,19 @@ async function loadDesignFromPath(
   supabase: SupabaseClient,
   userId: string,
   designPath: string,
+  fresh = false,
 ): Promise<DesignPayload> {
-  const file = await workspace.readFile(designPath, supabase, userId)
+  const file = await workspace.readFile(designPath, supabase, userId, { fresh })
   if (!file?.content) throw new Error(`Design file not found: ${designPath}`)
   return parseDesignPayload(file.content)
 }
 
 export async function createRemotionExportJob(input: CreateRemotionExportJobInput): Promise<RemotionExportJob> {
+  return (await prepareRemotionExportJob(input)).enqueue()
+}
+
+/** Agent operations must claim and render the very same revision, even when a draft path is overwritten. */
+export async function prepareRemotionExportJob(input: CreateRemotionExportJobInput, { pinDesign = false } = {}) {
   const admin = getSupabaseAdmin()
   await assertProjectOwner(admin, input.userId, input.projectId)
 
@@ -498,18 +505,37 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
 
   const outputType = input.outputType || 'video'
   const renderProfile = input.renderProfile || DEFAULT_REMOTION_RENDER_PROFILE
-  let fingerprintSource = input.design
+  let fingerprintSource = pinDesign && input.design ? parseDesignPayload(JSON.stringify(input.design)) : input.design
   let resolvedDesignPath = input.designPath
   if (!fingerprintSource && input.snapshotId) {
-    const loaded = await loadDesignFromSnapshot(admin, input.userId, input.projectId, input.snapshotId)
+    const loaded = await loadDesignFromSnapshot(admin, input.userId, input.projectId, input.snapshotId, pinDesign)
     fingerprintSource = loaded.design
     resolvedDesignPath = resolvedDesignPath || loaded.designPath
   } else if (!fingerprintSource && input.designPath) {
-    fingerprintSource = await loadDesignFromPath(admin, input.userId, input.designPath)
+    fingerprintSource = await loadDesignFromPath(admin, input.userId, input.designPath, pinDesign)
   }
   if (!fingerprintSource) throw new Error('Could not load Remotion composition for export')
   const fingerprint = fingerprintDesign(fingerprintSource, outputType, renderProfile)
 
+  const design = fingerprintSource
+  return {
+    fingerprint,
+    designPath: resolvedDesignPath,
+    enqueue: (operationId?: string) => enqueueRemotionExportJob(admin, {
+      ...input, outputType, renderProfile, designPath: resolvedDesignPath,
+      design: pinDesign ? design : input.design,
+    }, design, fingerprint, operationId),
+  }
+}
+
+async function enqueueRemotionExportJob(
+  admin: SupabaseClient,
+  input: CreateRemotionExportJobInput & { outputType: RemotionExportOutputType; renderProfile: RemotionRenderProfile },
+  fingerprintSource: DesignPayload,
+  fingerprint: string,
+  operationId?: string,
+): Promise<RemotionExportJob> {
+  const { outputType, renderProfile, designPath: resolvedDesignPath } = input
   const { data: reusableRows, error: reusableError } = await admin
     .from('remotion_export_jobs')
     .select('*')
@@ -580,6 +606,9 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
   Object.assign(metadata, estimateRemotionExportLambdaSlots(fingerprintSource, outputType))
 
   const { data, error } = await admin.from('remotion_export_jobs').insert({
+    // If execution dies before saving the receipt, the next owner can find
+    // this exact insertion by its durable operation UUID without resubmitting.
+    ...(operationId ? { id: operationId } : {}),
     project_id: input.projectId,
     user_id: input.userId,
     snapshot_id: input.snapshotId || null,

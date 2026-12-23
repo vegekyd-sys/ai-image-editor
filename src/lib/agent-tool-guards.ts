@@ -2,7 +2,6 @@ import { stableOperationKey } from './agent-execution';
 import type { AgentContext } from './agent-tools';
 import { normalizeImageModelId } from './image-model-capabilities';
 import { NANO_BANANA_3_ID } from './nano-banana-3-options';
-import { refreshMaterializeStatus } from './agent-materialize-status';
 import { hasLiveVideoStatus, isSettledVideoStatus, locateSnapshotMediaIndex, refreshAsyncVideoStatus, withCurrentMediaIndex } from './agent-async-video-status';
 
 export const DURABLE_IDEMPOTENT_TOOLS = new Set([
@@ -11,7 +10,6 @@ export const DURABLE_IDEMPOTENT_TOOLS = new Set([
   'generate_animation',
   'retake_video',
   'upscale_video',
-  'materialize_media',
   'rotate_camera',
   'generate_audio',
   'prepare_visual_asset',
@@ -19,6 +17,8 @@ export const DURABLE_IDEMPOTENT_TOOLS = new Set([
 
 export const DURABLE_INPUT_GUARDED_TOOLS = new Set([
   ...DURABLE_IDEMPOTENT_TOOLS,
+  // The export tool claims its own operation after resolving the actual revision.
+  'materialize_media',
   'studio_run',
   'publish_draft',
   'separate_svg_layer',
@@ -31,15 +31,23 @@ export const DURABLE_INPUT_GUARDED_TOOLS = new Set([
   'execution_checkpoint',
 ]);
 
+export function blockedDuringExportRepair(name: string) {
+  return DURABLE_IDEMPOTENT_TOOLS.has(name) || ['decompose_image', 'separate_svg_layer', 'web_search'].includes(name);
+}
+
 export function wrapDurableInputAwareTools(
   tools: Record<string, any>,
   ctx: AgentContext,
 ): Record<string, any> {
-  if (!ctx.execution || !ctx.supabase || !ctx.userId) return tools;
   for (const [toolName, definition] of Object.entries(tools)) {
-    if (!DURABLE_INPUT_GUARDED_TOOLS.has(toolName) || typeof definition?.execute !== 'function') continue;
+    if ((!DURABLE_INPUT_GUARDED_TOOLS.has(toolName) && !blockedDuringExportRepair(toolName)) || typeof definition?.execute !== 'function') continue;
     const execute = definition.execute.bind(definition);
     definition.execute = async (input: unknown, executionOptions?: unknown) => {
+      if (ctx.exportState?.blocked) return ctx.exportState.blocked;
+      if (ctx.exportState?.repairing && blockedDuringExportRepair(toolName)) {
+        return { success: false, blocked: true, error: 'Reuse existing assets during export repair. Do not start another paid generation.' };
+      }
+      if (!ctx.execution || !ctx.supabase || !ctx.userId || !DURABLE_INPUT_GUARDED_TOOLS.has(toolName)) return execute(input, executionOptions);
       const { data: runState, error } = await ctx.supabase
         .from('agent_runs')
         .select('status, input_version, lease_token')
@@ -139,14 +147,7 @@ export function wrapDurableIdempotentTools(
       if (!claim?.claimed) {
         if (claim?.operation_status === 'completed' && claim?.operation_result != null) {
           let result = typeof claim.operation_result === 'object' ? claim.operation_result : { result: claim.operation_result };
-          if (toolName === 'materialize_media') {
-            const { getRemotionExportJob, resolveRemotionExportDownloadUrl } = await import('./remotion-export');
-            result = await refreshMaterializeStatus(result, { userId: ctx.userId!, projectId: ctx.projectId }, async (id) => {
-              const job = await getRemotionExportJob(id);
-              if (!job || job.user_id !== ctx.userId || job.project_id !== ctx.projectId) return null;
-              return { ...job, storage_url: await resolveRemotionExportDownloadUrl(job) };
-            });
-          } else if (hasLiveVideoStatus(result)) {
+          if (hasLiveVideoStatus(result)) {
             const { getVideoStatus } = await import('./skills/get-video-status');
             result = await refreshAsyncVideoStatus(result, taskId => getVideoStatus({ taskId, userId: ctx.userId! }));
             // Persist the final state so later replays neither re-advance nor

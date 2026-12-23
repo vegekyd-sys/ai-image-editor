@@ -223,12 +223,13 @@ wrong or expensive.
    older timeline snapshot or use its `media_index` as the export source.
 18. Materialize the exact gated `design_path` once with
    `materialize_media({ design_path })`. Studio Run selects the locked source
-   resolution automatically and returns after durable queue submission. When
-   the final MP4 is ready, the worker projects both Review and Delivery UI
-   states. Do not call `studio_run` to persist Review or Delivery, and do not
-   start another preview/review loop after materialization is queued.
-   A failed Studio Run artifact write or materialization is a blocker, not a
-   warning.
+   resolution automatically and waits for the completed MP4 URL. The
+   worker projects both Review and Delivery. Do not persist those stages manually.
+   A failed Studio Run artifact write blocks delivery until resolved.
+   For a repairable failure, fix the existing composition and media,
+   then recheck, publish and export the corrected revision in this task.
+   Preserve the narration and mix. Never repeat paid generation.
+   If blocked, retain the editable draft and explain the failure.
 
 ## Audio And Sound Design Contract
 

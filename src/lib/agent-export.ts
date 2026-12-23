@@ -1,0 +1,282 @@
+import { after } from 'next/server';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { AgentContext } from './agent-tools';
+import { exportBlockedMessage, refreshMaterializeStatus } from './agent-materialize-status';
+import {
+  getRemotionExportJob, resolveRemotionExportDownloadUrl, runRemotionExportJob,
+  shouldRunRemotionExportInline, type RemotionExportJob,
+} from './remotion-export';
+import { VIDEO_PLACEHOLDER_IMAGE } from './editor/timeline-derivations';
+
+// Two failures on one revision, at most four across all revisions of the
+// same user instruction. A new input epoch has a separate operation ledger.
+const MAX_EXPORT_FAILURES = 4;
+
+type Receipt = {
+  fingerprint: string;
+  jobId: string;
+  designPath?: string;
+  publishSnapshotId?: string;
+  studioRunPending: boolean;
+  status: string;
+  infrastructureBlocked?: boolean;
+};
+type Result = Record<string, unknown>;
+type Submission = {
+  fingerprint: string;
+  designPath?: string;
+  publishSnapshotId?: string;
+  studioRunId?: string;
+  name?: string;
+  enqueue: (operationId?: string) => Promise<RemotionExportJob>;
+};
+
+export interface AgentExportState {
+  deadline?: number;
+  streamWaitMs?: number;
+  handoff?: boolean;
+  repairing?: boolean;
+  blocked?: Result;
+  failures: Map<string, number>;
+  inFlight: Map<string, Promise<Result>>;
+}
+
+function state(ctx: AgentContext): AgentExportState {
+  return ctx.exportState ??= { failures: new Map(), inFlight: new Map() };
+}
+
+function countFailures(current: AgentExportState) {
+  return [...current.failures.values()].reduce((sum, count) => sum + count, 0);
+}
+
+function rememberFailure(current: AgentExportState, fingerprint: string, infrastructure: boolean) {
+  current.failures.set(fingerprint, (current.failures.get(fingerprint) || 0) + 1);
+  if (infrastructure || countFailures(current) >= MAX_EXPORT_FAILURES) {
+    current.blocked = {
+      success: false, blocked: true,
+      message: infrastructure ? exportBlockedMessage : `Reached the limit of ${MAX_EXPORT_FAILURES} failed exports across revisions. ${exportBlockedMessage}`,
+      errorCode: infrastructure ? 'export_infrastructure' : 'export_repair_limit',
+      error: infrastructure ? 'Export service configuration requires operator intervention.'
+        : 'Export repair limit reached across revisions of this instruction.',
+    };
+  }
+}
+
+function workUnit(ctx: AgentContext) {
+  return `materialize_media:${ctx.execution!.inputEpoch}`;
+}
+
+function defer(ctx: AgentContext, jobId?: string, ambiguous = false) {
+  const current = state(ctx);
+  current.repairing = true;
+  if (ambiguous) {
+    current.blocked = { success: false, status: 'unknown', blocked: true, errorCode: 'export_unverified',
+      error: 'Could not verify the existing export submission.', message: exportBlockedMessage };
+    return current.blocked;
+  }
+  if (ctx.execution) current.handoff = true;
+  return { success: false, status: 'unknown', jobId,
+    error: 'Export is not verified. Do not re-submit, regenerate assets, or claim delivery. Reconcile the existing operation.' };
+}
+
+async function stillCurrent(ctx: AgentContext) {
+  if (ctx.abortSignal?.aborted) return false;
+  if (!ctx.execution) return true;
+  const { runId, leaseToken, inputEpoch } = ctx.execution;
+  const { data, error } = await ctx.supabase!.from('agent_runs').select('status,input_version,lease_token')
+    .eq('id', runId).eq('user_id', ctx.userId!).maybeSingle();
+  return !error && data?.status === 'running' && Number(data.input_version || 0) === inputEpoch
+    && (leaseToken === undefined || data.lease_token === leaseToken) && !ctx.abortSignal?.aborted;
+}
+
+// Complete the enqueue operation immediately. Its immutable job ID survives a lost
+// model stream. Failed renders are receipts too: the RPC reclaims 'failed' rows.
+async function saveReceipt(ctx: AgentContext, operationId: string | undefined, receipt: Receipt) {
+  if (!operationId) return;
+  const now = new Date().toISOString();
+  const { data, error } = await ctx.supabase!.from('agent_operations').update({
+    status: 'completed', external_task_id: `remotion-export-${receipt.jobId}`,
+    completed_at: now, updated_at: now, result: receipt,
+  }).eq('id', operationId).eq('run_id', ctx.execution!.runId).eq('user_id', ctx.userId!).select('id').single();
+  if (error || !data) throw new Error('Could not persist export receipt');
+}
+
+// Start now, not in the after() callback: the model is waiting for this job.
+// The worker's atomic capacity claim arbitrates with cron and other consumers.
+function startWorker(jobId: string) {
+  if (!shouldRunRemotionExportInline()) return;
+  const running = runRemotionExportJob(jobId).then(() => undefined, () => undefined);
+  after(() => running);
+}
+
+async function observe(ctx: AgentContext, receipt: Receipt, operationId?: string, initial?: RemotionExportJob): Promise<Result> {
+  const { jobId, fingerprint, publishSnapshotId } = receipt;
+  const current = state(ctx);
+  const streamDeadline = Date.now() + (current.streamWaitMs ?? 1_500_000);
+  const remaining = () => Math.min(current.deadline ?? Infinity, streamDeadline) - Date.now();
+  let failures = 0;
+  let job = initial;
+  let nextKick = 0;
+  while (remaining() > 0 && !ctx.abortSignal?.aborted) {
+    const verified = await stillCurrent(ctx);
+    if (!verified) break;
+    const result = await refreshMaterializeStatus(receipt, { userId: ctx.userId!, projectId: ctx.projectId }, async id => {
+      job ??= await getRemotionExportJob(id) ?? undefined;
+      if (!job || job.user_id !== ctx.userId || job.project_id !== ctx.projectId
+        || job.id !== id || job.output_type !== 'video' || job.metadata?.fingerprint !== fingerprint) return null;
+      return job.status === 'completed' ? { ...job, storage_url: await resolveRemotionExportDownloadUrl(job) } : job;
+    }) as Result;
+    if (ctx.abortSignal?.aborted) break;
+    if (result.status === 'unknown' || !job) {
+      if (++failures >= 3) return defer(ctx, jobId, !initial);
+    } else if (result.queued) {
+      failures = 0;
+      if (job.status === 'queued' && Date.now() >= nextKick) {
+        startWorker(jobId);
+        nextKick = Date.now() + 15_000;
+      }
+    } else {
+      const taskId = `remotion-export-${jobId}`;
+      const infrastructureBlocked = result.errorCode === 'export_infrastructure';
+      if (receipt.status !== job.status) {
+        await saveReceipt(ctx, operationId, { ...receipt, status: job.status, studioRunPending: false, infrastructureBlocked });
+      }
+      current.repairing = !result.success;
+      if (job.status === 'failed') {
+        if (receipt.status !== 'failed' || initial) rememberFailure(current, fingerprint, infrastructureBlocked);
+        if (current.blocked) {
+          return { ...result, ...current.blocked, error: result.error, taskId, reused: !initial };
+        }
+      }
+      if (publishSnapshotId && result.success && typeof result.url === 'string' && (initial || receipt.status !== 'completed')) {
+        (ctx.pendingVideoSnapshots ??= []).push({
+          snapshotId: publishSnapshotId, taskId,
+          videoMeta: {
+            taskId, videoUrl: result.url, providerUrl: result.url, videoPath: job.workspace_path || '',
+            prompt: typeof job.metadata?.name === 'string' ? job.metadata.name : 'Materialized Remotion composition',
+            status: 'completed', model: 'upload', createdAt: job.completed_at || new Date().toISOString(),
+            sourceSnapshotIds: job.snapshot_id ? [job.snapshot_id] : [], sourceUrls: [],
+            duration: job.duration_seconds || null, width: job.width || undefined, height: job.height || undefined,
+          },
+        });
+      }
+      return { ...result, taskId, renderProfile: 'source', reused: !initial };
+    }
+    job = undefined;
+    await delay(Math.min(2000, Math.max(0, remaining())), undefined, { signal: ctx.abortSignal }).catch(() => undefined);
+  }
+  return defer(ctx, jobId);
+}
+
+async function submit(ctx: AgentContext, input: Submission): Promise<Result> {
+  const { fingerprint, publishSnapshotId, designPath } = input;
+  const failures = state(ctx).failures;
+  const attemptCount = failures.get(fingerprint) || 0;
+  if (attemptCount >= 2) {
+    return { success: false, blocked: true, error: 'MP4 export failed twice for this unchanged composition. Do not call materialize_media again on this revision. Repair the source first or report the blocker.' };
+  }
+  let operationId: string | undefined;
+  if (ctx.execution) {
+    const { runId, attemptId } = ctx.execution;
+    const operationKey = [workUnit(ctx), fingerprint, publishSnapshotId ? 'publish' : 'file', attemptCount].join(':');
+    const { data, error } = await ctx.supabase!.rpc('claim_agent_operation', {
+      p_run_id: runId, p_attempt_id: attemptId, p_user_id: ctx.userId!,
+      p_work_unit_key: workUnit(ctx), p_operation_key: operationKey, p_tool_name: 'materialize_media',
+    });
+    const claim = Array.isArray(data) ? data[0] : data;
+    if (error || !claim?.operation_id) return defer(ctx);
+    operationId = claim.operation_id;
+    if (!claim.claimed) {
+      const receipt = claim.operation_result as Receipt | null;
+      if (!receipt?.jobId || receipt.fingerprint !== fingerprint) return defer(ctx);
+      return observe(ctx, receipt, operationId);
+    }
+  }
+  if (!await stillCurrent(ctx)) return defer(ctx);
+  const job = await input.enqueue(operationId);
+  const receipt = {
+    jobId: job.id, fingerprint, designPath, publishSnapshotId, status: job.status,
+    studioRunPending: Boolean(input.studioRunId) && job.status !== 'completed' && job.status !== 'failed',
+  };
+  await saveReceipt(ctx, operationId, receipt);
+  if (publishSnapshotId && (job.status === 'queued' || job.status === 'rendering')) {
+    // A concurrent worker may already have published. Never regress that row.
+    const { data: sortData } = await ctx.supabase!.rpc('next_sort_order', { p_project_id: ctx.projectId });
+    const { error } = await ctx.supabase!.from('snapshots').upsert({
+      id: publishSnapshotId, project_id: ctx.projectId, image_url: VIDEO_PLACEHOLDER_IMAGE,
+      tips: [], message_id: '', sort_order: sortData ?? 0, type: 'video',
+      video_meta: {
+        taskId: `remotion-export-pending-${job.id}`, status: 'processing', model: 'upload',
+        videoUrl: '', providerUrl: '', videoPath: '', sourceUrls: [], sourceSnapshotIds: job.snapshot_id ? [job.snapshot_id] : [],
+        prompt: input.name || 'Materialized Remotion composition', createdAt: new Date().toISOString(),
+      },
+      description: input.name || 'Materialized Remotion composition',
+    }, { onConflict: 'id', ignoreDuplicates: true });
+    if (error) console.warn('[agent] Pending export snapshot insert failed', job.id);
+  }
+  return observe(ctx, receipt, operationId, job);
+}
+
+export async function materializeAgentExport(ctx: AgentContext, input: Submission): Promise<Result> {
+  const current = state(ctx);
+  const { inFlight } = current;
+  const key = input.fingerprint + (input.publishSnapshotId ? ':publish' : ':file');
+  const active = inFlight.get(key);
+  if (active) return active;
+  if (current.blocked) return current.blocked;
+  if (current.repairing && countFailures(current) + inFlight.size >= MAX_EXPORT_FAILURES) {
+    return { success: false, blocked: true, error: 'Other exports are pending. Wait for their results before another repair.' };
+  }
+  const task = submit(ctx, input).catch(() => {
+    console.warn('[agent] Could not verify MP4 export operation', ctx.execution?.runId);
+    return defer(ctx);
+  }).finally(() => inFlight.delete(key));
+  inFlight.set(key, task);
+  return task;
+}
+
+/** Restore this instruction's receipts before invoking another model. Never
+ * search for a project-level success or fall back to an older revision. */
+export async function resumeAgentExport(ctx: AgentContext): Promise<Result | undefined> {
+  if (!ctx.execution || ctx.execution.attemptNo <= 1 || !ctx.supabase || !ctx.userId) return;
+  try {
+    const { data, error } = await ctx.supabase.from('agent_operations').select('id,result,operation_key')
+      .eq('run_id', ctx.execution.runId).eq('user_id', ctx.userId)
+      .eq('work_unit_key', workUnit(ctx)).eq('tool_name', 'materialize_media')
+      .order('started_at', { ascending: true });
+    if (error) return defer(ctx);
+    if (!data?.length) return;
+    const current = state(ctx);
+    let latest: Result | undefined;
+    for (const row of data) {
+      let receipt = row.result as Receipt | null;
+      if (!receipt?.jobId || !receipt.fingerprint) {
+        // A crash between insertion and receipt persistence leaves a running
+        // claim. Recover only its exact insert, never search by path or recency.
+        const job = await getRemotionExportJob(row.id);
+        const fingerprint = job?.metadata?.fingerprint;
+        if (!job || job.id !== row.id || job.user_id !== ctx.userId || job.project_id !== ctx.projectId
+          || job.output_type !== 'video' || typeof fingerprint !== 'string'
+          || !row.operation_key.startsWith(workUnit(ctx) + ':' + fingerprint + ':')) {
+          return defer(ctx, undefined, true);
+        }
+        receipt = {
+          fingerprint, jobId: job.id, status: 'queued', designPath: job.design_path ?? undefined,
+          studioRunPending: Boolean(job.metadata?.studioRunId),
+          publishSnapshotId: typeof job.metadata?.publishSnapshotId === 'string' ? job.metadata.publishSnapshotId : undefined,
+        };
+        await saveReceipt(ctx, row.id, receipt);
+      }
+      if (receipt.status === 'failed') {
+        rememberFailure(current, receipt.fingerprint, Boolean(receipt.infrastructureBlocked));
+      }
+      if (row === data.at(-1) || receipt.status === 'queued' || receipt.status === 'rendering') {
+        latest = await observe(ctx, receipt, row.id);
+        if (current.handoff) break;
+      }
+    }
+    return latest;
+  } catch {
+    return defer(ctx);
+  }
+}

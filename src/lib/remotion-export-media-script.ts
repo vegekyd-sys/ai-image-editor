@@ -32,6 +32,7 @@ async function probe(file, remote = false) {
   const result = JSON.parse(stdout);
   const streams = result.streams || [];
   const v = streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
+  if (!v && streams.some(s => s.codec_type === 'audio')) throw new Error('Video metadata unavailable: audio stream only');
   if (!v || !v.width || !v.height) throw new Error('Video metadata unavailable');
   const rate = String(v.avg_frame_rate || v.r_frame_rate || '0/1').split('/').map(Number);
   const rotation = Number((v.side_data_list || []).find(s => s.rotation !== undefined)?.rotation || v.tags?.rotate || 0);

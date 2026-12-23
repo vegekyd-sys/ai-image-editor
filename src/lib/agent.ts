@@ -71,9 +71,11 @@ import {
   type StreamedCodeCheckpoint,
 } from './agent-tools';
 import {
+  blockedDuringExportRepair,
   wrapDurableIdempotentTools,
   wrapDurableInputAwareTools,
 } from './agent-tool-guards';
+import { resumeAgentExport } from './agent-export';
 export type { AgentStreamEvent } from './agent-tools';
 
 // ---------------------------------------------------------------------------
@@ -397,6 +399,25 @@ export async function* runMakaronAgent(
   let toolCallName = '';
   let activeToolCallId: string | undefined;
   const agentStartTime = Date.now();
+  const invocationBudgetMs = typeof options?.attemptBudgetMs === 'number' && Number.isFinite(options.attemptBudgetMs)
+    ? Math.max(60_000, Math.min(options.attemptBudgetMs, 1_500_000))
+    : 1_500_000;
+  const invocationDeadline = agentStartTime + invocationBudgetMs;
+  ctx.exportState = { deadline: invocationDeadline, failures: new Map(), inFlight: new Map() };
+  if (durableContinuation) {
+    const latest = await resumeAgentExport(ctx);
+    if (ctx.abortSignal?.aborted) return;
+    if (ctx.exportState.handoff) {
+      yield { type: 'error', code: 'attempt_budget_handoff', recoverable: true,
+        message: translate(normalizeLocale(options?.locale, 'en'), 'agent.error.recoverable') };
+      return;
+    }
+    if (latest) {
+      prompt += '\n\n[Latest verified materialize_media result for this instruction. This supersedes earlier export receipts.]\n' + JSON.stringify(latest);
+      for (const pending of ctx.pendingVideoSnapshots || []) yield { type: 'video_snapshot', ...pending };
+      ctx.pendingVideoSnapshots = undefined;
+    }
+  }
 
   const analysisOnly = options?.analysisOnly ?? false;
   const isVideoAnalysis = options?.isVideoAnalysis ?? false;
@@ -583,6 +604,9 @@ export async function* runMakaronAgent(
     const streamIdleTimeoutMs = Number.isFinite(configuredIdleTimeout)
       ? Math.max(30_000, Math.min(configuredIdleTimeout, 600_000))
       : 300_000;
+    // The SDK chunk timer also runs during tools. Checkpoint a slow export
+    // before it fires; the next attempt observes the job before opening a stream.
+    if (options?.execution) ctx.exportState.streamWaitMs = streamIdleTimeoutMs - 10_000;
     const attemptResults: any[] = [];
     let billedNoCacheTokens = 0;
     const deepSeekRate = runtime.spec.id === 'deepseek-flash'
@@ -754,10 +778,6 @@ export async function* runMakaronAgent(
       let lastTool = '';
 
       const endStreamInit = perf?.span('model_stream_init', { projectId, recoveryAttempt });
-      const invocationBudgetMs = typeof options?.attemptBudgetMs === 'number' && Number.isFinite(options.attemptBudgetMs)
-        ? Math.max(60_000, Math.min(options.attemptBudgetMs, 1_500_000))
-        : 1_500_000;
-      const invocationDeadline = agentStartTime + invocationBudgetMs;
       let attemptBudgetReached = false;
       let stepBudgetReached = false;
       const recoveryActiveTools = tools && recoveryBlockedTools.size > 0
@@ -794,7 +814,7 @@ export async function* runMakaronAgent(
         // evaluates stop conditions only after a complete model/tool step, so
         // active tool arguments and tool results stay paired and recoverable.
         () => {
-          if (!options?.execution || Date.now() < invocationDeadline) return false;
+          if (!options?.execution || (!ctx.exportState?.handoff && Date.now() < invocationDeadline)) return false;
           attemptBudgetReached = true;
           return true;
         },
@@ -830,7 +850,11 @@ export async function* runMakaronAgent(
         modelRequestStartedAt = new Date();
         const activeTools = sendHistory && tools && !compactor.hasHandoff
           ? (recoveryActiveTools ?? Object.keys(tools)).filter(name => name !== 'read_compacted_history') : undefined;
-        return { messages: runtime.normalizeMessages(prepared), ...(activeTools ? { activeTools } : {}) };
+        if (ctx.exportState?.blocked) return { messages: runtime.normalizeMessages(prepared), toolChoice: 'none' };
+        const allowed = ctx.exportState?.repairing && tools
+          ? (activeTools ?? Object.keys(tools)).filter(name => !blockedDuringExportRepair(name))
+          : activeTools;
+        return { messages: runtime.normalizeMessages(prepared), ...(allowed ? { activeTools: allowed } : {}) };
       },
       onStepFinish: () => { stepCount++; },
       // Durable execution owns retry, failover, and checkpoint semantics. Letting
@@ -1700,7 +1724,7 @@ export async function* runMakaronAgent(
         && Date.now() - agentStartTime < 600_000;
       if (canRecover) {
         const studioCheckpoint = await getStudioRunCheckpoint(ctx);
-        const textOnlyRecovery = attemptDeliveredArtifact;
+        const textOnlyRecovery = attemptDeliveredArtifact && !ctx.exportState?.repairing;
         recoveryAttempt++;
         recoveryTextOnly = textOnlyRecovery;
         for (const toolName of attemptCommittedTools) recoveryBlockedTools.add(toolName);
