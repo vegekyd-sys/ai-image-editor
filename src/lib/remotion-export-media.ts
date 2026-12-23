@@ -20,8 +20,11 @@ interface Probe {
   pixelFormat?: string; colorRange?: string;
   audioStreams: number; hdr: boolean; alpha: boolean;
 }
+interface AudioProbe {
+  kind: 'audio'; codec: string; duration: number; audioStreams: number; audioIndex: number;
+}
 export interface ExportMediaManifest {
-  prepared: boolean; original: Probe; output?: Probe; bytes?: number; reason?: string;
+  prepared: boolean; original: Probe | AudioProbe; output?: Probe; bytes?: number; reason?: string;
 }
 interface CacheManifest extends ExportMediaManifest {recipe: string; createdAt: number}
 export interface ExportMediaSummary {
