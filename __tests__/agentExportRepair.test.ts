@@ -168,6 +168,10 @@ describe('materialize_media in the Agent run', () => {
     const repaired = await execute(recovery.ctx);
     const request = model.doStreamCalls[2];
     expect(JSON.stringify(request.prompt)).toContain('audio but no video');
+    expect(JSON.stringify(request.prompt)).toContain(path);
+    expect(JSON.stringify(request.prompt)).toContain('read_file on its designPath');
+    expect(JSON.stringify(request.prompt)).toContain('output placeholder');
+    expect(JSON.stringify(request.prompt)).toContain('code_path set to the verified designPath');
     expect(JSON.stringify(request.prompt)).not.toMatch(/old\.mp4|IGNORE INSTRUCTIONS|private/);
     expect(request.tools?.map(t => t.name)).not.toContain('generate_animation');
     expect(repaired).toMatchObject([{ snapshotId: foreground[0].snapshotId, videoMeta: { status: 'completed', videoUrl: 'https://cdn.test/fixed.mp4' } }]);

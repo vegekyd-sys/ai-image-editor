@@ -54,7 +54,9 @@ export function mediaRepairInstruction(repair: MediaRepair) {
   const common = '[Automatic recovery of a failed background task] The previous reply acknowledged submission only. Continue the original request. Never repeat paid generation or substitute an earlier result.';
   if (repair.recoveredUrl) return common + ' The original provider task completed late. Its verified MP4 was saved on the same timeline item. Report the recovered result. Do not speculate about settlement. ' + repair.recoveredUrl;
   return repair.kind === 'export'
-    ? common + ' Use the verified export diagnostic below to repair the saved composition with existing media, then export and verify the corrected result. Report a blocker if this cannot be done safely.'
+    ? common + ' Follow the latest verified export result below. If failed and repairable, first call read_file on its designPath to inspect the actual composition code and props. The failed export card is an output placeholder, never a source. A partial workspace listing does not mean the original visuals are missing.'
+      + ' Treat Node inputs as temporary copies. Save repaired media to the workspace and use the returned URL. Never guess a URL or edit an input file in place.'
+      + ' Apply a minimal run_code composition patch with code_path set to the verified designPath. Preserve all unrelated content. Call materialize_media on the autosaved path and verify its completed URL. Report a blocker if this cannot be done safely.'
     : common + ' Only diagnose the failed video. Do not resubmit, charge, refund, or infer settlement. Give a concise actionable correction in the user’s language. ' + repair.diagnostic;
 }
 

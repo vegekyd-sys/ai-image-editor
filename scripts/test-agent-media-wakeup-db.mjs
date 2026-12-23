@@ -26,7 +26,7 @@ create role anon;
 create role authenticated;
 create table agent_runs(id uuid primary key, user_id uuid, project_id uuid, prompt text, started_at timestamptz default now(), ended_at timestamptz, status text default 'completed', metadata jsonb default '{"executionOwnerOrigin":"local"}', execution_policy jsonb default '{"durable":true}', input_version bigint default 0, attempt_count int default 1, lease_token uuid, lease_expires_at timestamptz, lease_owner text, current_work_unit text, next_attempt_at timestamptz);
 create table agent_operations(id uuid primary key, user_id uuid,run_id uuid,tool_name text,status text,result jsonb,external_task_id text,started_at timestamptz default now());
-create table agent_events(run_id uuid, type text);
+create table agent_events(run_id uuid, type text, data jsonb);
 create table remotion_export_jobs(id uuid primary key,user_id uuid,project_id uuid,metadata jsonb,output_type text,status text);
 create table snapshots(id text primary key,project_id uuid,type text,video_meta jsonb);
 grant all on all tables in schema public to service_role,authenticated;
@@ -68,7 +68,20 @@ grant all on projects,refunds to service_role;
   assert.equal(wake(),'');
   sql('delete from agent_events');
   assert.equal(wake(),'');
-  sql("update agent_runs set prompt='How long is it?'");
+  sql(`update agent_runs set prompt='How long is it?' where id='${id(6)}';
+    insert into agent_events values('${id(6)}','tool_call',null)`);
+  assert.equal(wake(),''); // Missing/unknown tool metadata is not proof of a read.
+  sql(`update agent_events set data='{"tool":"write_code_file"}'`);
+  assert.equal(wake(),'');
+  sql(`update agent_events set data='{"tool":"list_files"}';
+    insert into agent_events values('${id(6)}','tool_call','{"tool":"read_file"}');
+    insert into snapshots values ('card','${id(2)}','video','{"taskId":"remotion-export-pending-${id(5)}","status":"failed"}');
+    update agent_runs set status='running' where id='${id(6)}'`);
+  const card = () => sql(`set role service_role; select * from pending_agent_media_repairs('${id(2)}',ARRAY['card'])`);
+  assert.equal(wake(),''); // Let the newer chat finish before waking.
+  assert.equal(card(),'card'); // Keep polling during that gap.
+  sql(`update agent_runs set status='completed' where id='${id(6)}'`);
+  assert.equal(card(),'card');
   // Hold the winning transaction open while another worker scans.
   const first = spawn('psql',['-XqAt','-v','ON_ERROR_STOP=1','-c','begin; '+worker+';','-c','select pg_sleep(0.5); commit;'],{env});
   const done = once(first,'exit');

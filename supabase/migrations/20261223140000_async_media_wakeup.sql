@@ -44,17 +44,23 @@ CREATE TRIGGER watch_agent_media AFTER UPDATE OF result ON public.agent_operatio
 
 -- A completed conversational follow-up is harmless. Foreground work wins
 -- while active, and a subsequent edit, generation or stop supersedes the task.
-CREATE FUNCTION public.agent_media_superseded(p_project uuid, p_user uuid, p_started timestamptz)
+CREATE FUNCTION public.agent_media_superseded(p_project uuid, p_user uuid, p_started timestamptz,
+  p_poll_only boolean DEFAULT false)
 RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = public AS $$
   SELECT EXISTS (
     SELECT 1 FROM agent_runs n WHERE n.project_id=p_project AND n.user_id=p_user AND n.started_at > p_started
-      AND (n.status <> 'completed' OR n.prompt ~* '(取消|停止|别再|不要再|不用了|中止|キャンセル|\m(cancel|stop|abort)\M)'
+      -- Keep the card observable while a newer chat is still answering.
+      -- Dispatch and all mutation guards must wait until that run completes.
+      AND ((n.status <> 'completed' AND NOT (p_poll_only AND n.status='running'))
+        OR n.prompt ~* '(取消|停止|别再|不要再|不用了|中止|キャンセル|\m(cancel|stop|abort)\M)'
         OR EXISTS (SELECT 1 FROM agent_operations o WHERE o.run_id=n.id)
-        OR EXISTS (SELECT 1 FROM agent_events e WHERE e.run_id=n.id AND e.type IN ('tool_call','render','image','video_snapshot')))
+        OR EXISTS (SELECT 1 FROM agent_events e WHERE e.run_id=n.id
+          AND (e.type IN ('render','image','video_snapshot')
+            OR (e.type='tool_call' AND COALESCE(e.data->>'tool','') NOT IN ('read_file','list_files')))))
   )
 $$;
-REVOKE ALL ON FUNCTION public.agent_media_superseded(uuid,uuid,timestamptz) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agent_media_superseded(uuid,uuid,timestamptz) TO service_role;
+REVOKE ALL ON FUNCTION public.agent_media_superseded(uuid,uuid,timestamptz,boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agent_media_superseded(uuid,uuid,timestamptz,boolean) TO service_role;
 
 CREATE FUNCTION public.wake_failed_agent_media(p_origin text)
 RETURNS TABLE(run_id uuid) LANGUAGE plpgsql SECURITY INVOKER SET search_path = public AS $$
@@ -116,7 +122,7 @@ RETURNS TABLE(snapshot_id text) LANGUAGE sql STABLE SECURITY INVOKER SET search_
     AND ((w.woken_at IS NOT NULL AND r.status='running' AND r.current_work_unit='media_repair'
         AND r.metadata->>'mediaWakeId'=w.operation_id::text)
       OR (w.woken_at IS NULL AND r.status IN ('running','completed') AND r.attempt_count < 40
-        AND NOT agent_media_superseded(r.project_id,r.user_id,r.started_at)
+        AND NOT agent_media_superseded(r.project_id,r.user_id,r.started_at,true)
         AND NOT EXISTS (SELECT 1 FROM agent_operations n JOIN agent_operations o ON o.id=w.operation_id
           WHERE w.kind='export' AND n.run_id=w.run_id AND n.tool_name=o.tool_name AND n.started_at>o.started_at)))
 $$;

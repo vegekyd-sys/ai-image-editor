@@ -18,3 +18,7 @@
 ## 验证
 
 将 PostgreSQL 16 的 bin 目录加入 PATH，运行 `node scripts/test-agent-media-wakeup-db.mjs`。测试创建隔离实例，覆盖普通聊天、失败、并发领取、权限、暂停、退款和卡片状态。运行 `pnpm exec vitest run __tests__/agentExportRepair.test.ts __tests__/agentMediaRepair.test.ts` 验证 Agent、导出和计费边界。
+
+复查真实导出故障时，在隔离环境中保留同一请求的旧成功版本，再对新版本提交异步导出。用户追问时只调用 `list_files` 或 `read_file`，卡片应继续轮询，修复等追问结束后再领取。新请求改稿或要求停止时，旧任务应退出。
+
+由调度器从失败回执恢复原任务。避免手工注入恢复上下文或把通用工具替换成预设修复步骤。让 Agent 读取 `designPath`、检查绑定并使用已保存的素材地址修改稿件。Node 输入应是临时副本，重新读取持久化稿件后才验证导出。核对新成片、原卡片标识、重复调度次数和恢复用量记录。
