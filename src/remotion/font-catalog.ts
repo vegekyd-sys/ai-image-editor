@@ -294,6 +294,14 @@ function defaultFamilyForGeneric(generic: string): string {
   return REMOTION_DEFAULT_SANS;
 }
 
+export class UnsupportedRemotionFontError extends Error {
+  constructor(family: string) {
+    // A literal may contain arbitrary composition text or a private URL.
+    const label = FONT_STACK_FAMILY_NAME.test(family) ? ` "${family}"` : '';
+    super(`Unsupported Remotion font${label}. Choose a catalog font or persist an explicit fontSubstitutions entry.`);
+  }
+}
+
 function resolveRequestedFamily(input: {
   stack: string;
   manifest: RemotionFontFamilyManifest;
@@ -311,10 +319,7 @@ function resolveRequestedFamily(input: {
     const substituted = substitutions.get(rawFamily.toLowerCase()) || rawFamily;
     const canonical = available.get(substituted.toLowerCase());
     if (canonical) return { family: canonical, generic };
-    throw new Error(
-      `Unsupported Remotion font "${rawFamily}". `
-      + `Choose a catalog font or persist an explicit fontSubstitutions entry.`,
-    );
+    throw new UnsupportedRemotionFontError(rawFamily);
   }
 
   const fallback = defaultFamilyForGeneric(generic);

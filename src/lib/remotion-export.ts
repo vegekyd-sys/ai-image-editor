@@ -7,6 +7,7 @@ import { toPublicStorageUrl } from '@/lib/supabase/storage'
 import * as workspace from '@/lib/workspace'
 import { resolveRemotionLambdaEncodingSettings } from '@/lib/remotion-encoding'
 import { REMOTION_EDITABLE_RUNTIME_VERSION } from '@/lib/editor/editable-react-runtime'
+import { checkRemotionFonts } from '@/lib/remotion-font-diagnostics'
 import { REMOTION_FONT_CATALOG_VERSION, REMOTION_FONT_RUNTIME_VERSION } from '@/remotion/font-catalog'
 import {
   prepareRemotionCodeForSandbox,
@@ -96,6 +97,12 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
+function parseFontSubstitutions(value: unknown): Record<string, string> | undefined {
+  return isObject(value)
+    ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+    : undefined
+}
+
 function parseDesignPayload(content: string): DesignPayload {
   const parsed = JSON.parse(content) as unknown
   if (!isObject(parsed) || typeof parsed.code !== 'string') {
@@ -116,9 +123,7 @@ function parseDesignPayload(content: string): DesignPayload {
     props: isObject(parsed.props) ? parsed.props : undefined,
     animation,
     editables: Array.isArray(parsed.editables) ? parsed.editables as DesignPayload['editables'] : undefined,
-    fontSubstitutions: isObject(parsed.fontSubstitutions)
-      ? Object.fromEntries(Object.entries(parsed.fontSubstitutions).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-      : undefined,
+    fontSubstitutions: parseFontSubstitutions(parsed.fontSubstitutions),
   }
 }
 
@@ -566,6 +571,15 @@ export async function createRemotionExportJob(input: CreateRemotionExportJobInpu
     await completeStudioRunForExport(job)
     return job
   }
+
+  // Only new renders need font admission. Unresolved expressions remain
+  // advisory, while a rejected literal would fail after Lambda submission.
+  const { unsupportedFont } = checkRemotionFonts({
+    code: prepareRemotionCodeForSandbox(fingerprintSource.code),
+    props: fingerprintSource.props,
+    fontSubstitutions: parseFontSubstitutions(fingerprintSource.fontSubstitutions),
+  })
+  if (unsupportedFont) throw unsupportedFont
 
   const metadata: Record<string, unknown> = {}
   if (input.name) metadata.name = input.name
