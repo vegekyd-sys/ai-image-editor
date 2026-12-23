@@ -20,6 +20,7 @@ type Receipt = {
   studioRunPending: boolean;
   status: string;
   infrastructureBlocked?: boolean;
+  requiresRevision?: boolean;
 };
 type Result = Record<string, unknown>;
 type Submission = {
@@ -37,6 +38,7 @@ export interface AgentExportState {
   handoff?: boolean;
   repairing?: boolean;
   blocked?: Result;
+  requiresRevision?: Set<string>;
   failures: Map<string, number>;
   inFlight: Map<string, Promise<Result>>;
 }
@@ -138,8 +140,12 @@ async function observe(ctx: AgentContext, receipt: Receipt, operationId?: string
     } else {
       const taskId = `remotion-export-${jobId}`;
       const infrastructureBlocked = result.errorCode === 'export_infrastructure';
+      // A successful probe with no video stream is deterministic. Do not
+      // spend another job if a workspace edit did not reach the saved design.
+      const requiresRevision = job.status === 'failed' && /Video metadata unavailable: audio stream only/i.test(job.error || '');
+      if (requiresRevision) (current.requiresRevision ??= new Set()).add(fingerprint);
       if (receipt.status !== job.status) {
-        await saveReceipt(ctx, operationId, { ...receipt, status: job.status, studioRunPending: false, infrastructureBlocked });
+        await saveReceipt(ctx, operationId, { ...receipt, status: job.status, studioRunPending: false, infrastructureBlocked, requiresRevision });
       }
       current.repairing = !result.success;
       if (job.status === 'failed') {
@@ -170,8 +176,12 @@ async function observe(ctx: AgentContext, receipt: Receipt, operationId?: string
 
 async function submit(ctx: AgentContext, input: Submission): Promise<Result> {
   const { fingerprint, publishSnapshotId, designPath } = input;
-  const failures = state(ctx).failures;
-  const attemptCount = failures.get(fingerprint) || 0;
+  const current = state(ctx);
+  if (current.requiresRevision?.has(fingerprint)) {
+    return { success: false, blocked: true, errorCode: 'unchanged_export_source',
+      error: 'No new job was started. The saved composition still binds the same audio-only MP4. Verify the saved JSON, replace the source with the remuxed audio, then submit the changed revision. Do not regenerate media.' };
+  }
+  const attemptCount = current.failures.get(fingerprint) || 0;
   if (attemptCount >= 2) {
     return { success: false, blocked: true, error: 'MP4 export failed twice for this unchanged composition. Do not call materialize_media again on this revision. Repair the source first or report the blocker.' };
   }
@@ -268,6 +278,7 @@ export async function resumeAgentExport(ctx: AgentContext): Promise<Result | und
         await saveReceipt(ctx, row.id, receipt);
       }
       if (receipt.status === 'failed') {
+        if (receipt.requiresRevision) (current.requiresRevision ??= new Set()).add(receipt.fingerprint);
         rememberFailure(current, receipt.fingerprint, Boolean(receipt.infrastructureBlocked));
       }
       if (row === data.at(-1) || receipt.status === 'queued' || receipt.status === 'rendering') {

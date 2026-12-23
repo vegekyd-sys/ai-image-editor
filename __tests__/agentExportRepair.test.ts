@@ -171,15 +171,25 @@ describe('materialize_media in the Agent run', () => {
       expect(await next.tools[name].execute({ prompt: 'reworded' })).toMatchObject({ blocked: true });
     }
     expect(next.paid).not.toHaveBeenCalled();
-    expect(await next.exportVideo()).toMatchObject({ status: 'failed', jobId: 'job-1' });
-    expect(await next.exportVideo()).toMatchObject({ success: false, blocked: true });
+    expect(await next.exportVideo()).toMatchObject({ success: false, blocked: true, errorCode: 'unchanged_export_source' });
+    expect(jobs).toHaveLength(1);
     save('corrected');
     const result = await next.exportVideo();
-    expect(result).toMatchObject({ status: 'completed', jobId: 'job-2', url: 'https://cdn.test/corrected.mp4' });
-    expect(await next.exportVideo('different name')).toMatchObject({ reused: true, publishSnapshotId: result.publishSnapshotId, jobId: 'job-2' });
-    expect(placeholder).toHaveBeenCalledTimes(3);
-    expect(seams.worker).toHaveBeenCalledTimes(3);
+    expect(result).toMatchObject({ status: 'completed', jobId: 'job-1', url: 'https://cdn.test/corrected.mp4' });
+    expect(await next.exportVideo('different name')).toMatchObject({ reused: true, publishSnapshotId: result.publishSnapshotId, jobId: 'job-1' });
+    expect(placeholder).toHaveBeenCalledTimes(2);
+    expect(seams.worker).toHaveBeenCalledTimes(2);
     expect(next.ctx.pendingVideoSnapshots).toHaveLength(1);
+  });
+  it('allows one retry of the same revision for a transient failure, including after handoff', async () => {
+    const { attempt, jobs } = fixture();
+    seams.worker.mockImplementation(async () => { Object.assign(jobs.at(-1)!, { status: 'failed', error: 'Export timed out' }); });
+    expect(await attempt().exportVideo()).toMatchObject({ status: 'failed' });
+    const next = attempt(2);
+    await resumeAgentExport(next.ctx);
+    expect(await next.exportVideo()).toMatchObject({ status: 'failed', jobId: 'job-1' });
+    expect(await next.exportVideo()).toMatchObject({ success: false, blocked: true });
+    expect(jobs).toHaveLength(2);
   });
   it('hands off long waits and reconciles only this instruction without another submission', async () => {
     const { jobs, attempt, run } = fixture();
