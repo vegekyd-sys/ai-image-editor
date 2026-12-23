@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/billing/credits', () => ({ recordAgentTokenUsage: mocks.bill, deductWebSearchCalls: mocks.search }));
 vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: mocks.admin }));
+vi.mock('@/lib/evolink', () => ({ getEvolinkTask: mocks.readTask }));
+vi.mock('@/lib/fal-h3-max-video', () => ({ getFalH3MaxVideoTask: mocks.readTask }));
 vi.mock('@/lib/evolink-seedance26', () => ({ readSeedance26Status: mocks.readTask }));
 vi.mock('@/lib/video-upscale-media', () => ({ downloadUpscaleMedia: mocks.download }));
 vi.mock('@/lib/mp4-probe', () => ({ probeMP4Dimensions: mocks.probe }));
@@ -98,6 +100,24 @@ describe('automatic background recovery', () => {
     expect(rpc.mock.calls.every(([name]) => name === 'agent_media_superseded')).toBe(true);
     expect(mediaRepairInstruction({ ...repair, recoveredUrl })).toContain('verified MP4');
   });
+  it.each([
+    ['task-unified-original', { status: 'failed', errorCode: 'generation_timeout', error: 'secret' }, 'failed due to timeout'],
+    ['fal-h3max-extend-original', { status: 'failed', error: 'downstream service unavailable: secret' }, 'downstream service failure'],
+    ['task-unified-pending', { status: 'processing' }, 'still pending'],
+    ['task-unified-missing', { status: 'completed' }, 'could not be verified and saved'],
+  ] as const)('reports the original provider outcome for %s without sharing raw errors or settling again', async (taskId, status, expected) => {
+    const { db, update, rpc } = fixture();
+    const current = { ...repair, taskId, diagnostic: videoFailureDiagnostic('Timed out after 30 minutes') };
+    mocks.readTask.mockResolvedValueOnce(status);
+    expect(await recoverLateVideo(db, { ...input, repair: current })).toBeUndefined();
+    expect(mocks.readTask).toHaveBeenCalledExactlyOnceWith(taskId);
+    expect(mediaRepairInstruction(current)).toContain(expected);
+    expect(mediaRepairInstruction(current)).not.toContain('secret');
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it('cannot advance an unknown pipeline, retry moderation, or publish invalid media', async () => {
     const { db, update } = fixture();
     for (const change of [{ taskId: 'video-pipeline-test' }, { reconcile: false }]) {

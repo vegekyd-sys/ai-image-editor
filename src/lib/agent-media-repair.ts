@@ -57,7 +57,7 @@ export function mediaRepairInstruction(repair: MediaRepair) {
     ? common + ' Follow the latest verified export result below. If failed and repairable, first call read_file on its designPath to inspect the actual composition code and props. The failed export card is an output placeholder, never a source. A partial workspace listing does not mean the original visuals are missing.'
       + ' Treat Node inputs as temporary copies. Save repaired media to the workspace and use the returned URL. Never guess a URL or edit an input file in place.'
       + ' Apply a minimal run_code composition patch with code_path set to the verified designPath. Preserve all unrelated content. Call materialize_media on the autosaved path and verify its completed URL. Report a blocker if this cannot be done safely.'
-    : common + ' Only diagnose the failed video. Do not resubmit, charge, refund, or infer settlement. Give a concise actionable correction in the user’s language. ' + repair.diagnostic;
+    : common + ' Only diagnose the failed video. Do not resubmit, charge, refund, or infer settlement. Report only the verified status below in the user’s language. A failed output placeholder says nothing about input quality. Do not request screenshots, blame the materials or ask for a re-upload without verified input errors. ' + repair.diagnostic;
 }
 
 export async function hasNewerAgentTurn(admin: SupabaseClient, projectId: string, userId: string, repair: MediaRepair) {
@@ -75,6 +75,7 @@ async function readOriginalVideo(task: string, owner: string) {
     return (await import('./evolink-seedance26')).readSeedance26Status(task, owner);
   }
   if (/^task-unified-[\w-]+$/.test(task)) return (await import('./evolink')).getEvolinkTask(task);
+  if (/^fal-h3max-[\w-]+$/.test(task)) return (await import('./fal-h3-max-video')).getFalH3MaxVideoTask(task);
   if (/^cgt-[\w-]+$/.test(task)) return (await import('./seedance')).getSeedanceTask(task);
 }
 
@@ -84,8 +85,28 @@ export async function recoverLateVideo(admin: SupabaseClient, input: {
   const { repair, userId, projectId, runId, leaseToken, inputEpoch } = input;
   const { taskId, snapshotId } = repair;
   if (repair.kind !== 'video' || !repair.reconcile || !snapshotId) return;
+  // Keep the original task as the only source of truth. The local timeout
+  // is provisional and a finished queue can still contain an inference error.
+  repair.diagnostic = 'Local polling ended without a verified result for the original task. No new generation was submitted.';
   const original = await readOriginalVideo(taskId, userId);
-  if (original?.status !== 'completed' || !original.videoUrl?.startsWith('https://')) return;
+  if (!original) return;
+  if (original.status === 'failed') {
+    const code = 'errorCode' in original ? original.errorCode : undefined;
+    if (code === 'generation_timeout' || UNCONFIRMED_VIDEO.test(original.error || '')) {
+      repair.diagnostic = 'The provider confirmed the original generation failed due to timeout. No video was returned. A new generation requires a fresh request.';
+    } else if (/downstream service unavailable/i.test(original.error || '')) {
+      repair.diagnostic = 'The provider confirmed a downstream service failure. No video was produced. A new generation requires a fresh request.';
+    } else {
+      repair.diagnostic = videoFailureDiagnostic(original.error);
+    }
+    return;
+  }
+  if (original.status !== 'completed') {
+    repair.diagnostic = 'The original job is still pending at the provider. No video was recovered. Check the original job before considering a new submission.';
+    return;
+  }
+  repair.diagnostic = 'The provider completed the original job, but its video could not be verified and saved. Reconcile the existing output without generating again.';
+  if (!original.videoUrl?.startsWith('https://')) return;
   const { downloadUpscaleMedia } = await import('./video-upscale-media');
   const { probeMP4Dimensions } = await import('./mp4-probe');
   const bytes = await downloadUpscaleMedia(original.videoUrl);

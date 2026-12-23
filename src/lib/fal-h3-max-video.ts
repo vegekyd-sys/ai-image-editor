@@ -45,6 +45,11 @@ export function falQueueHeaders(): Record<string, string> {
 }
 
 function taskRequest(taskId: string): { requestId: string; queueBase: string } {
+  // Historical extension jobs share the base queue. The local routing
+  // prefix is not part of the provider request ID.
+  if (taskId.startsWith('fal-h3max-extend-')) {
+    return { requestId: taskId.slice('fal-h3max-extend-'.length), queueBase: LEGACY_QUEUE_BASE }
+  }
   if (taskId.startsWith('fal-h3max-reference-')) {
     return { requestId: taskId.slice('fal-h3max-reference-'.length), queueBase: LEGACY_QUEUE_BASE }
   }
