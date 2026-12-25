@@ -1,9 +1,9 @@
 // @vitest-environment node
 import {beforeEach,describe,it,expect,vi}from'vitest';
-const s=vi.hoisted(()=>({render:vi.fn(),renderSingle:vi.fn(),extract:vi.fn(),write:vi.fn()}));
+const s=vi.hoisted(()=>({render:vi.fn(),renderSingle:vi.fn(),extract:vi.fn(),write:vi.fn(),read:vi.fn()}));
 vi.mock('@/lib/remotion-server',()=>({renderDesignFrames:s.render,renderDesignFrame:s.renderSingle}));
 vi.mock('@/lib/video-frame',()=>({extractVideoFrame:s.extract}));
-vi.mock('@/lib/workspace',()=>({writeFile:s.write}));
+vi.mock('@/lib/workspace',()=>({writeFile:s.write,readFile:s.read}));
 import {createTools}from'@/lib/agent-tools';
 let image:Buffer;
 beforeEach(async()=>{vi.resetAllMocks();image=await(await import('sharp')).default({create:{width:100,height:200,channels:3,background:'blue'}}).jpeg().toBuffer();s.render.mockResolvedValue([image,image,image]);s.renderSingle.mockResolvedValue(image);s.extract.mockResolvedValue(image);});
@@ -19,6 +19,25 @@ function singlePreview(source:'composition'|'video'){
   return {ctx,execute:preview(ctx)};
 }
 describe('preview screenshot persistence contract',()=>{
+  it('previews the subtitle boundaries of the exact saved draft and exposes the repair to the model', async () => {
+    const ctx = context();
+    const design = { ...ctx.__lastDesignPayload, code: 'function Composition() { return null; }' };
+    const designPath = 'project/drafts/subtitles.json';
+    s.read.mockResolvedValue({ content: JSON.stringify(design) });
+    s.render.mockRejectedValue(new Error('inputRange must be strictly monotonically increasing but got [0,4,4,8]'));
+    const tool = createTools(ctx, { spec: { provider: 'test', supportsImageInput: true } } as any).preview_frame;
+    const result = await (tool.execute as any)({ design_path: designPath, frames: [30, 37] });
+
+    expect(s.read).toHaveBeenCalledWith(designPath, ctx.supabase, ctx.userId);
+    expect(s.render).toHaveBeenCalledWith(design, [30, 37], expect.anything());
+    expect(result.code).toBe('composition_interpolate_range');
+    expect(tool.toModelOutput!({ output: result } as any)).toMatchObject({
+      type: 'content',
+      value: [{ type: 'text', text: expect.stringContaining('Re-preview the affected frames on the patched draft') }],
+    });
+    expect(s.write).not.toHaveBeenCalled();
+  });
+
   it('does not report success when an individual frame upload fails',async()=>{
     s.write.mockResolvedValueOnce({success:false,error:'fetch failed'}).mockResolvedValue({success:true,storageUrl:'https://example.com/saved.jpg'});
     const result=await preview()({timestamps:[4,10,16]});expect(result.error).toContain('frame persistence failed');expect(result.workspaceUrl).toBeUndefined();expect(s.write).toHaveBeenCalledTimes(3);
