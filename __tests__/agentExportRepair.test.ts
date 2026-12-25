@@ -126,7 +126,7 @@ beforeEach(() => {
 });
 
 type Call = { toolName: string; input: Record<string, unknown> };
-const submit = { toolName: 'materialize_media', input: { design_path: path } };
+const submit = { toolName: 'materialize_media', input: { design_path: path, final_delivery: true } };
 const list = { toolName: 'list_files', input: {} };
 async function replay(ctx: AgentContext, steps: Call[][], reply: 'normal' | 'ignore' | 'error' = 'normal') {
   let step = 0;
@@ -175,13 +175,35 @@ describe('materialize_media in the Agent run', () => {
     expect(events.at(-1)?.type).toBe('done');
     expect(jobs).toHaveLength(1);
   });
-  it('drains parallel actions, denies stray calls even if the provider ignores tool choice, and does not retry', async () => {
+  it.each([false, undefined])('keeps sequential deliveries available for final_delivery=%s', async final_delivery => {
     const { attempt, jobs } = fixture();
-    const { requests, events } = await replay(attempt(1, 1, false).ctx, [[submit, list], [list, submit]], 'ignore');
-    expect(seams.list).toHaveBeenCalledOnce();
+    const draft = await seams.read();
+    seams.read.mockImplementation(async (...args) => args.includes('project/drafts/other.json')
+      ? { content: draft.content.replace('broken', 'second-track') } : draft);
+    const first = { ...submit, input: { design_path: path, final_delivery } };
+    const second = { ...submit, input: { design_path: 'project/drafts/other.json', final_delivery: true } };
+    const { requests, events } = await replay(attempt(1, 1, false).ctx, [[first], [second], [list]]);
+    expect(jobs).toHaveLength(2);
+    expect(requests[1].tools?.some(t => t.name === 'materialize_media')).toBe(true);
+    expect(requests[2].toolChoice).toEqual({ type: 'none' });
+    expect(events.at(-1)?.type).toBe('done');
+  });
+  it('allows follow-up when a parallel sandbox reports an error as text', async () => {
+    const { attempt, jobs } = fixture();
+    const node = { toolName: 'run_code', input: { runtime: 'node', code: 'return 1' } };
+    seams.runNode.mockResolvedValueOnce({ type: 'error', content: 'ffmpeg failed', outputs: [] });
+    const { requests } = await replay(attempt(1, 1, false).ctx, [[submit, node], [node]]);
+    expect(seams.runNode).toHaveBeenCalledTimes(2);
+    expect(jobs).toHaveLength(1);
+    expect(requests).toHaveLength(3);
+  });
+  it('denies stray calls even if the provider ignores tool choice, and does not retry', async () => {
+    const { attempt, jobs } = fixture();
+    const { requests, events } = await replay(attempt(1, 1, false).ctx, [[submit], [list, submit]], 'ignore');
+    expect(seams.list).not.toHaveBeenCalled();
     expect(jobs).toHaveLength(1);
     expect(requests).toHaveLength(2);
-    expect(events.filter(e => e.type === 'tool_call')).toHaveLength(2);
+    expect(events.filter(e => e.type === 'tool_call')).toHaveLength(1);
     expect(events.filter(e => e.type === 'video_snapshot')).toMatchObject([{ videoMeta: { status: 'processing' } }]);
     expect(events.filter(e => e.type === 'content')).toMatchObject([{ text: 'MP4 export submitted.' }]);
     expect(events.at(-1)?.type).toBe('done');

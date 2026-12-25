@@ -269,18 +269,15 @@ async function submit(ctx: AgentContext, input: Submission): Promise<Result> {
 export function shouldAcknowledgeExport(ctx: AgentContext, step?: StepResult<ToolSet>): boolean {
   const submitted = ctx.exportState?.submitted;
   if (!submitted || !step || ctx.mediaRepair) return false;
-  // Decide after all siblings have settled. Missing results (including SDK
-  // tool errors) and explicit failures must leave the normal retry path open.
-  const { toolCalls, toolResults } = step;
-  if (toolCalls.length !== toolResults.length) return false;
-  let queued = false;
-  for (const { toolName, output } of toolResults) {
-    if (!output || typeof output !== 'object') continue;
-    const result = output as Result;
-    if (result.success === false || result.error || result.status === 'failed') return false;
-    if (toolName === 'materialize_media' && submitted.has(output)) queued = true;
-  }
-  return queued;
+  // An export receipt proves only that one job was queued. End tool use
+  // only for an explicitly final, standalone submission. Other tools may
+  // need follow-up even when they return ordinary text instead of errors.
+  if (step.toolCalls.length !== 1 || step.toolResults.length !== 1) return false;
+  const [call] = step.toolCalls;
+  const [result] = step.toolResults;
+  return call.toolName === 'materialize_media' && result.toolCallId === call.toolCallId
+    && (call.input as { final_delivery?: unknown } | undefined)?.final_delivery === true
+    && !!result.output && typeof result.output === 'object' && submitted.has(result.output);
 }
 
 export async function materializeAgentExport(ctx: AgentContext, input: Submission): Promise<Result> {
