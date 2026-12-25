@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from './supabase/service';
+import type { StepResult, ToolSet } from 'ai';
 import { after } from 'next/server';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentContext } from './agent-tools';
@@ -36,6 +37,7 @@ type Submission = {
 };
 
 export interface AgentExportState {
+  submitted?: WeakSet<object>;
   deadline?: number;
   streamWaitMs?: number;
   handoff?: boolean;
@@ -254,7 +256,31 @@ async function submit(ctx: AgentContext, input: Submission): Promise<Result> {
     }, { onConflict: 'id', ignoreDuplicates: true });
     if (error) console.warn('[agent] Pending export snapshot insert failed', job.id);
   }
-  return observe(ctx, receipt, operationId, job);
+  const result = await observe(ctx, receipt, operationId, job);
+  // Only the actual result object of a new, saved operation can close the
+  // foreground turn. Replays, resumed receipts and model-authored JSON cannot.
+  if (operationId && receipt.asyncEpoch !== undefined && receipt.asyncEpoch === ctx.execution?.inputEpoch
+    && result.statusVerified && result.success && result.queued) {
+    (current.submitted ??= new WeakSet()).add(result);
+  }
+  return result;
+}
+
+export function shouldAcknowledgeExport(ctx: AgentContext, step?: StepResult<ToolSet>): boolean {
+  const submitted = ctx.exportState?.submitted;
+  if (!submitted || !step || ctx.mediaRepair) return false;
+  // Decide after all siblings have settled. Missing results (including SDK
+  // tool errors) and explicit failures must leave the normal retry path open.
+  const { toolCalls, toolResults } = step;
+  if (toolCalls.length !== toolResults.length) return false;
+  let queued = false;
+  for (const { toolName, output } of toolResults) {
+    if (!output || typeof output !== 'object') continue;
+    const result = output as Result;
+    if (result.success === false || result.error || result.status === 'failed') return false;
+    if (toolName === 'materialize_media' && submitted.has(output)) queued = true;
+  }
+  return queued;
 }
 
 export async function materializeAgentExport(ctx: AgentContext, input: Submission): Promise<Result> {

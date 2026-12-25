@@ -9,9 +9,11 @@ import type { RemotionExportJob } from '@/lib/remotion-export';
 
 const seams = vi.hoisted(() => ({
   after: vi.fn(), admin: vi.fn(), read: vi.fn(), worker: vi.fn(), model: vi.fn(), wait: vi.fn(),
+  list: vi.fn(), runNode: vi.fn(),
 }));
 vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: seams.admin }));
-vi.mock('@/lib/workspace', () => ({ readFile: seams.read }));
+vi.mock('@/lib/workspace', () => ({ readFile: seams.read, listFiles: seams.list }));
+vi.mock('@/lib/media-sandbox', () => ({ buildMediaItems: () => [], runNodeMediaCode: seams.runNode }));
 vi.mock('next/server', async original => ({ ...await original<typeof import('next/server')>(), after: seams.after }));
 vi.mock('node:timers/promises', async original => ({ ...await original<typeof import('node:timers/promises')>(), setTimeout: seams.wait }));
 vi.mock('@/lib/remotion-export', async original => ({
@@ -37,7 +39,7 @@ function save(source: string) {
   }) });
 }
 
-function fixture() {
+function fixture(options: { rendering?: boolean; failReceipt?: boolean } = {}) {
   const jobs: RemotionExportJob[] = [];
   const ledger = new Map<string, { id: string; result?: unknown; unit: string; operation_key: string }>();
   const run = { status: 'running', input_version: 1, lease_token: 'lease' };
@@ -78,12 +80,13 @@ function fixture() {
         update(value: { result: unknown }) { update = value; return query; },
         single: () => {
           if (table === 'agent_operations' && update) {
+            if (options.failReceipt) return { error: new Error('Receipt unavailable') };
             const row = ledger.get(filters.id)!;
             row.result = structuredClone(update.result);
             return { data: row };
           }
           if (table !== 'remotion_export_jobs' || !insert) throw new Error('Unexpected mutation');
-          const job: RemotionExportJob = { ...insert, id: insert.id ?? 'job-' + jobs.length, status: 'queued' };
+          const job: RemotionExportJob = { ...insert, id: insert.id ?? 'job-' + jobs.length, status: options.rendering ? 'rendering' : 'queued' };
           jobs.push(job);
           return { data: structuredClone(job) };
         },
@@ -117,10 +120,107 @@ function fixture() {
 beforeEach(() => {
   vi.resetAllMocks();
   seams.wait.mockResolvedValue(undefined);
+  seams.list.mockResolvedValue([]);
+  seams.runNode.mockResolvedValue({ type: 'text', content: 'done', outputs: [] });
   save('broken');
 });
 
+type Call = { toolName: string; input: Record<string, unknown> };
+const submit = { toolName: 'materialize_media', input: { design_path: path } };
+const list = { toolName: 'list_files', input: {} };
+async function replay(ctx: AgentContext, steps: Call[][], reply: 'normal' | 'ignore' | 'error' = 'normal') {
+  let step = 0;
+  const model = new MockLanguageModelV3({
+    doStream: async request => {
+      if (request.toolChoice?.type === 'none' && reply === 'error') throw new Error('Reply unavailable');
+      const calls = reply !== 'ignore' && request.toolChoice?.type === 'none' ? [] : steps[step++] ?? [];
+      return { stream: simulateReadableStream({ chunks: [
+        { type: 'stream-start', warnings: [] },
+        ...(calls.length ? calls.map(({ toolName, input }, i) => ({
+          type: 'tool-call' as const, toolCallId: `step-${step}-${i}`, toolName, input: JSON.stringify(input),
+        })) : [
+          { type: 'text-start' as const, id: 'ack' },
+          { type: 'text-delta' as const, id: 'ack', delta: 'Submitted for background export.' },
+          { type: 'text-end' as const, id: 'ack' },
+        ]),
+        { type: 'finish', finishReason: { unified: calls.length ? 'tool-calls' : 'stop', raw: undefined },
+          usage: { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 2, text: 2, reasoning: 0 } } },
+      ] }) };
+    },
+  });
+  seams.model.mockReturnValue(model);
+  const events: AgentStreamEvent[] = [];
+  for await (const event of runMakaronAgent('Export the draft', '', 'project', {
+    userId: 'owner', supabase: ctx.supabase, execution: ctx.execution, agentProvider: 'openai',
+    promptPrefetch: { corePromptMode: Promise.resolve('layered'), systemPrompt: Promise.resolve('Export') },
+  })) events.push(event);
+  return { events, requests: model.doStreamCalls };
+}
+
 describe('materialize_media in the Agent run', () => {
+  it.each(['queued', 'rendering'])('allows just a real acknowledgement after a new attempt-2 submission (%s)', async status => {
+    const { attempt, jobs, ledger } = fixture({ rendering: status === 'rendering' });
+    const polls = [200, 150, 150].map(seconds => [
+      { toolName: 'run_code', input: { runtime: 'node', code: `await new Promise(r => setTimeout(r, ${seconds * 1000}))` } }, list,
+    ]);
+    const { requests, events } = await replay(attempt(2, 1, false).ctx, [[submit], ...polls, [submit]]);
+    expect(ledger.get('job-0')?.result).toMatchObject({ status, asyncEpoch: 1 });
+    expect(seams.runNode).not.toHaveBeenCalled();
+    expect(seams.list).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(2);
+    expect(requests[1].toolChoice).toEqual({ type: 'none' });
+    expect(requests[1].tools ?? []).toEqual([]);
+    expect(events.filter(e => e.type === 'content')).toMatchObject([{ text: 'Submitted for background export.' }]);
+    expect(events.filter(e => e.type === 'usage')).toMatchObject([{ inputTokens: 20, outputTokens: 4 }]);
+    expect(events.at(-1)?.type).toBe('done');
+    expect(jobs).toHaveLength(1);
+  });
+  it('drains parallel actions, denies stray calls even if the provider ignores tool choice, and does not retry', async () => {
+    const { attempt, jobs } = fixture();
+    const { requests, events } = await replay(attempt(1, 1, false).ctx, [[submit, list], [list, submit]], 'ignore');
+    expect(seams.list).toHaveBeenCalledOnce();
+    expect(jobs).toHaveLength(1);
+    expect(requests).toHaveLength(2);
+    expect(events.filter(e => e.type === 'tool_call')).toHaveLength(2);
+    expect(events.filter(e => e.type === 'video_snapshot')).toMatchObject([{ videoMeta: { status: 'processing' } }]);
+    expect(events.filter(e => e.type === 'content')).toMatchObject([{ text: 'MP4 export submitted.' }]);
+    expect(events.at(-1)?.type).toBe('done');
+  });
+  it('does not turn a real acknowledgement transport failure into a successful response', async () => {
+    const { attempt } = fixture();
+    const { events } = await replay(attempt(1, 1, false).ctx, [[submit]], 'error');
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'stream_error' });
+    expect(events.some(e => e.type === 'content')).toBe(false);
+  });
+  it('keeps tools available after a parallel failure, a replayed receipt, and a new instruction', async () => {
+    const { attempt, run } = fixture();
+    seams.list.mockRejectedValueOnce(new Error('temporary'));
+    const { requests } = await replay(attempt(1, 1, false).ctx, [[submit, list], [list]]);
+    expect(requests).toHaveLength(3);
+    const resumed = await replay(attempt(2, 1, false).ctx, [[submit], [list]]);
+    expect(resumed.requests).toHaveLength(3);
+    run.input_version++;
+    const next = await replay(attempt(3, 2, false).ctx, [[list]]);
+    expect(next.requests).toHaveLength(2);
+    expect(seams.list).toHaveBeenCalledTimes(4);
+  });
+  it('allows a bad export input to be corrected before the final acknowledgement', async () => {
+    const { attempt, jobs } = fixture();
+    const invalid = { ...submit, input: { media_index: 999 } };
+    const { requests } = await replay(attempt(1, 1, false).ctx, [[invalid], [submit], [list]]);
+    expect(requests[1].tools?.some(t => t.name === 'materialize_media')).toBe(true);
+    expect(requests[2].toolChoice).toEqual({ type: 'none' });
+    expect(jobs).toHaveLength(1);
+    expect(seams.list).not.toHaveBeenCalled();
+  });
+  it('hands off an unpersisted submission instead of acknowledging it', async () => {
+    const { attempt, jobs, ledger } = fixture({ failReceipt: true });
+    const { requests, events } = await replay(attempt(1, 1, false).ctx, [[submit]]);
+    expect(jobs).toHaveLength(1);
+    expect(ledger.get('job-0')?.result).toBeUndefined();
+    expect(requests).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'attempt_budget_handoff' });
+  });
   it('releases the foreground chat before rendering and only repairs the failed revision in a later SDK invocation', async () => {
     const { attempt, db, ledger, jobs } = fixture();
     const first = attempt(1, 1, false);

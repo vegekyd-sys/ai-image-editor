@@ -637,6 +637,7 @@ const zhHant = {
   'status.videoRenderingEllipsis': '影片算繪中...',
   'status.videoRenderingFast': '快速產生影片中...',
   'status.remotionExportRendering': '正在匯出 MP4...',
+  'agent.status.exportSubmitted': 'MP4 匯出工作已提交。',
   'status.videoDone': '影片已產生',
   'status.videoFailed': '影片產生失敗',
   'status.scriptDone': '腳本已就緒',

@@ -532,6 +532,7 @@ const zh = {
   'status.videoRenderingEllipsis': '视频渲染中...',
   'status.videoRenderingFast': '快速视频生成中...',
   'status.remotionExportRendering': '正在导出 MP4...',
+  'agent.status.exportSubmitted': 'MP4 导出任务已提交。',
   'status.videoDone': '视频已生成',
   'status.videoFailed': '视频生成失败',
   'status.scriptDone': '脚本已就绪',
