@@ -52,7 +52,7 @@ export function applyTextEdits(text: string, edits: TextEdit[]): { text: string 
     next = next.replace(edit.old, () => edit.new as string)
   }
   if (introducesNestedStorageUrl(text, next)) {
-    return { error: 'Patch failed: an absolute URL was inserted into a storage object path. Use the entire original URL as "old" and the complete replacement URL as "new", or replace only the filename with another filename.' }
+    return { error: 'Patch failed: an absolute URL was inserted into a storage object path. Read the current code and retry with the entire original URL (including any nested URL) as "old" and the complete replacement URL as "new".' }
   }
   return { text: next }
 }
