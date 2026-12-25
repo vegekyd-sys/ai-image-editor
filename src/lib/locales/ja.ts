@@ -567,6 +567,7 @@ const ja = {
   'status.videoRenderingEllipsis': '動画をレンダリング中...',
   'status.videoRenderingFast': '動画を高速レンダリング中...',
   'status.remotionExportRendering': 'MP4を書き出し中...',
+  'agent.status.exportSubmitted': 'MP4 の書き出しを受け付けました。',
   'status.videoDone': '動画を生成しました',
   'status.videoFailed': '動画の生成に失敗しました',
   'status.scriptDone': 'スクリプトの準備ができました',

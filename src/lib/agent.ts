@@ -3,7 +3,7 @@ import { isOpenAIDirectFallbackError, isOpenAIQuotaExhausted, markOpenAIDirectEx
 import { streamText } from 'ai';
 import { CompactionError, createHistoryCompactor, fixedRequestBudget, nativeContinuation, summarizeHistory, type ApplicationCompaction } from './agent-history-compaction';
 import { initializeAgentSnapshotUrls } from './agent-media-index';
-import type { ModelMessage } from 'ai';
+import type { ModelMessage, StepResult, ToolSet } from 'ai';
 import type { ModelId } from './models/types';
 import { normalizeImageModelId } from './image-model-capabilities';
 import agentPrompt from './prompts/agent.md';
@@ -77,7 +77,7 @@ import {
   wrapDurableInputAwareTools,
 } from './agent-tool-guards';
 import { mediaRepairInstruction, type MediaRepair } from './agent-media-repair';
-import { resumeAgentExport } from './agent-export';
+import { resumeAgentExport, shouldAcknowledgeExport } from './agent-export';
 export type { AgentStreamEvent } from './agent-tools';
 
 // ---------------------------------------------------------------------------
@@ -790,6 +790,9 @@ export async function* runMakaronAgent(
       const endStreamInit = perf?.span('model_stream_init', { projectId, recoveryAttempt });
       let attemptBudgetReached = false;
       let stepBudgetReached = false;
+      let exportReplyStep: number | undefined;
+      let deniedExportReplyCall = false;
+      let streamedStep = -1;
       const recoveryActiveTools = tools && recoveryBlockedTools.size > 0
         ? Object.keys(tools).filter((toolName) => !recoveryBlockedTools.has(toolName))
         : undefined;
@@ -810,8 +813,10 @@ export async function* runMakaronAgent(
           ? { activeTools: recoveryActiveTools }
           : {}),
       stopWhen: [
+        // Don't feed a rejected call back to the model for another paid step.
+        () => exportReplyStep !== undefined,
         ({ steps }: { steps: unknown[] }) => {
-          if (steps.length < maxSteps) return false;
+          if (exportReplyStep !== undefined || steps.length < maxSteps) return false;
           stepBudgetReached = true;
           return true;
         },
@@ -824,12 +829,14 @@ export async function* runMakaronAgent(
         // evaluates stop conditions only after a complete model/tool step, so
         // active tool arguments and tool results stay paired and recoverable.
         () => {
-          if (!options?.execution || (!ctx.exportState?.handoff && Date.now() < invocationDeadline)) return false;
+          if (exportReplyStep !== undefined || !options?.execution || (!ctx.exportState?.handoff && Date.now() < invocationDeadline)) return false;
           attemptBudgetReached = true;
           return true;
         },
       ],
-      prepareStep: async ({ messages, responseMessages, stepNumber }: { messages: ModelMessage[]; responseMessages: ModelMessage[]; stepNumber: number }) => {
+      prepareStep: async ({ messages, responseMessages, stepNumber, steps }: {
+        messages: ModelMessage[]; responseMessages: ModelMessage[]; stepNumber: number; steps: StepResult<ToolSet>[];
+      }) => {
         let prepared = messages;
         if (sendHistory) {
           try {
@@ -858,6 +865,12 @@ export async function* runMakaronAgent(
           }
         }
         modelRequestStartedAt = new Date();
+        if (tools && shouldAcknowledgeExport(ctx, steps.at(-1))) {
+          exportReplyStep = stepNumber;
+          // The SDK parses calls against activeTools, even if the provider
+          // ignores toolChoice. An empty registry makes every call invalid.
+          return { messages: runtime.normalizeMessages(prepared), activeTools: [], toolChoice: 'none' };
+        }
         const activeTools = sendHistory && tools && !compactor.hasHandoff
           ? (recoveryActiveTools ?? Object.keys(tools)).filter(name => name !== 'read_compacted_history') : undefined;
         if (ctx.mediaRepair?.kind === 'video' || ctx.exportState?.blocked) return { messages: runtime.normalizeMessages(prepared), toolChoice: 'none' };
@@ -932,6 +945,7 @@ export async function* runMakaronAgent(
       try {
         for await (const event of result.fullStream) {
       if (event.type === 'start-step') {
+        streamedStep++;
         finalStepTextChars = 0;
         finalStepToolCalls = 0;
         finalStepDeliveredArtifact = false;
@@ -1038,6 +1052,12 @@ export async function* runMakaronAgent(
           if (summary.trim()) pendingCompactionSummaries.push(summary);
           compactionBlocks.delete(id);
         }
+        continue;
+      }
+
+      // Never publish or checkpoint a rejected tool call as actual work.
+      if (streamedStep === exportReplyStep && event.type.startsWith('tool-')) {
+        if (event.type === 'tool-call' && event.invalid) deniedExportReplyCall = true;
         continue;
       }
 
@@ -1666,7 +1686,14 @@ export async function* runMakaronAgent(
           message: translate(responseLocale, 'agent.error.compactionFailed') };
         return;
       }
-      if (assessment.ok) break;
+      // A denied call on the final acknowledgement cannot justify another
+      // foreground attempt. Preserve transport failures and cancellation.
+      if (assessment.ok || (deniedExportReplyCall && assessment.code === 'unfinished_tool_turn')) {
+        if (streamedStep === exportReplyStep && !finalStepTextChars) {
+          yield { type: 'content', text: translate(responseLocale, 'agent.status.exportSubmitted') };
+        }
+        break;
+      }
 
       const subscriptionFailureDetail = streamError
         ? describeModelStreamError(streamError)

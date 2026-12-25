@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from './supabase/service';
+import type { StepResult, ToolSet } from 'ai';
 import { after } from 'next/server';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentContext } from './agent-tools';
@@ -36,6 +37,7 @@ type Submission = {
 };
 
 export interface AgentExportState {
+  submitted?: WeakSet<object>;
   deadline?: number;
   streamWaitMs?: number;
   handoff?: boolean;
@@ -254,7 +256,28 @@ async function submit(ctx: AgentContext, input: Submission): Promise<Result> {
     }, { onConflict: 'id', ignoreDuplicates: true });
     if (error) console.warn('[agent] Pending export snapshot insert failed', job.id);
   }
-  return observe(ctx, receipt, operationId, job);
+  const result = await observe(ctx, receipt, operationId, job);
+  // Only the actual result object of a new, saved operation can close the
+  // foreground turn. Replays, resumed receipts and model-authored JSON cannot.
+  if (operationId && receipt.asyncEpoch !== undefined && receipt.asyncEpoch === ctx.execution?.inputEpoch
+    && result.statusVerified && result.success && result.queued) {
+    (current.submitted ??= new WeakSet()).add(result);
+  }
+  return result;
+}
+
+export function shouldAcknowledgeExport(ctx: AgentContext, step?: StepResult<ToolSet>): boolean {
+  const submitted = ctx.exportState?.submitted;
+  if (!submitted || !step || ctx.mediaRepair) return false;
+  // An export receipt proves only that one job was queued. End tool use
+  // only for an explicitly final, standalone submission. Other tools may
+  // need follow-up even when they return ordinary text instead of errors.
+  if (step.toolCalls.length !== 1 || step.toolResults.length !== 1) return false;
+  const [call] = step.toolCalls;
+  const [result] = step.toolResults;
+  return call.toolName === 'materialize_media' && result.toolCallId === call.toolCallId
+    && (call.input as { final_delivery?: unknown } | undefined)?.final_delivery === true
+    && !!result.output && typeof result.output === 'object' && submitted.has(result.output);
 }
 
 export async function materializeAgentExport(ctx: AgentContext, input: Submission): Promise<Result> {

@@ -4156,7 +4156,7 @@ function createMaterializeMediaTool(
   return tool({
       description: `Export an editable Remotion composition into a real MP4 video.
 Use this when the user asks to save/export/materialize/turn a composition into MP4. It accepts a timeline media_index, snapshot_id, design_path, or the current unsaved composition from run_code.
-Normally this submits a durable background export at source resolution. On queued or rendering, acknowledge submission and finish immediately. Do not poll or claim delivery. A failed job can resume this task automatically. During automatic recovery, the tool waits for the repaired MP4 URL. Default publish=true. For Studio Run, preview and publish_draft the reviewed design_path first. Successful export completes Review and Delivery automatically. Never author those artifacts manually.
+Normally this submits a durable background export at source resolution. Set final_delivery=true for a single export or the last action of a request, and call it alone. For earlier exports or if other work remains, set it to false. On queued or rendering, continue any remaining independent work, otherwise acknowledge submission and finish immediately. Do not poll or claim delivery. A failed job can resume this task automatically. During automatic recovery, the tool waits for the repaired MP4 URL. Default publish=true. For Studio Run, preview and publish_draft the reviewed design_path first. Successful export completes Review and Delivery automatically. Never author those artifacts manually.
 Only a completed result with a URL delivers this revision. If blocked by infrastructure or the repair limit, stop and explain the blocker. Otherwise inspect failures, repair the saved composition and existing media in this task, recheck it, publish the corrected draft if requested, then call materialize_media on the corrected revision even when the path is unchanged. Never repeat paid generation, drop requested content, or substitute an earlier export. After two failures of identical content change the source or report the blocker.`,
       inputSchema: z.object({
         media_index: z.number().optional().describe('1-based media index, e.g. 3 for <<<media_3>>>. Must point to an editable Remotion composition.'),
@@ -4164,6 +4164,7 @@ Only a completed result with a URL delivers this revision. If blocked by infrast
         design_path: z.string().optional().describe('Workspace design JSON path, e.g. code/<snapshotId>.json.'),
         name: z.string().optional().describe('Short output slug/name.'),
         publish: z.boolean().optional().describe('Default true. Publish exported MP4 into the project timeline.'),
+        final_delivery: z.boolean().optional().describe('True only when this submission finishes all requested work, including other exports. Ends tool use after a successful handoff.'),
       }),
       execute: async ({ media_index, snapshot_id, design_path, name, publish }) => {
         if (!ctx.supabase || !ctx.userId) {

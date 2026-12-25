@@ -533,6 +533,7 @@ const en = {
   'status.videoRenderingEllipsis': 'Video rendering...',
   'status.videoRenderingFast': 'Fast video render...',
   'status.remotionExportRendering': 'Exporting MP4...',
+  'agent.status.exportSubmitted': 'MP4 export submitted.',
   'status.videoDone': 'Video generated',
   'status.videoFailed': 'Video generation failed',
   'status.scriptDone': 'Script ready',
