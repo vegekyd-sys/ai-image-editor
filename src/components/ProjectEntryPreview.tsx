@@ -3,7 +3,7 @@
 import { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import LayerLoadingHint from './LayerLoadingHint'
-import { buildVideoProxyUrl } from '@/lib/video-playback-url'
+import { buildVideoProxyUrl, isPublishedRemotionLambdaVideo } from '@/lib/video-playback-url'
 import { getTransparencyCrossOrigin } from '@/lib/image/transparency'
 
 export interface ProjectEntryPreviewProps {
@@ -11,14 +11,17 @@ export interface ProjectEntryPreviewProps {
   snapshotId?: string
   imageUrl: string | null
   videoUrl?: string | null
+  videoTaskId?: string | null
+  videoPath?: string
 }
 
 /** Keep the early media visible until the editor has decoded its own canvas. */
-export default function ProjectEntryPreview({ projectId, snapshotId, imageUrl, videoUrl }: ProjectEntryPreviewProps) {
+export default function ProjectEntryPreview({ projectId, snapshotId, imageUrl, videoUrl, videoTaskId, videoPath }: ProjectEntryPreviewProps) {
   const [readyProjectId, setReadyProjectId] = useState<string | null>(null)
   const [failedVideoUrl, setFailedVideoUrl] = useState<string | null>(null)
   const [mountedCanvas, setMountedCanvas] = useState<{ projectId: string; element: Element } | null>(null)
-  const previewVideoUrl = videoUrl && failedVideoUrl === videoUrl
+  const publishedLambdaVideo = isPublishedRemotionLambdaVideo(videoUrl, videoTaskId, videoPath)
+  const previewVideoUrl = videoUrl && !publishedLambdaVideo && failedVideoUrl === videoUrl
     ? `${buildVideoProxyUrl(videoUrl.split('#')[0])}${videoUrl.includes('#') ? `#${videoUrl.split('#')[1]}` : ''}`
     : videoUrl
   useLayoutEffect(() => {
@@ -45,12 +48,12 @@ export default function ProjectEntryPreview({ projectId, snapshotId, imageUrl, v
   if (readyProjectId === projectId || (!imageUrl && !videoUrl)) return null
   const media = videoUrl ? (
     <video
+      crossOrigin={publishedLambdaVideo ? undefined : 'anonymous'}
       src={previewVideoUrl ?? undefined}
-      crossOrigin="anonymous"
       poster={imageUrl ?? undefined}
       preload="auto" muted playsInline
       onError={() => {
-        if (!videoUrl.startsWith('/api/proxy-video?')) setFailedVideoUrl(videoUrl)
+        if (!publishedLambdaVideo && !videoUrl.startsWith('/api/proxy-video?')) setFailedVideoUrl(videoUrl)
       }}
       className="w-full h-full object-contain"
     />
