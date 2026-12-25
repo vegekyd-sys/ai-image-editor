@@ -22,6 +22,23 @@ const EXECUTABLE_RENDER_BODY = /\breturn\s*\{[\s\S]*?\btype\s*:\s*['"](?:render|
 
 export interface TextEdit { old: unknown; new: unknown }
 
+// A storage object key cannot contain a second absolute URL. Exclude queries,
+// fragments and other literals, and leave unrelated legacy references editable.
+function introducesNestedStorageUrl(before: string, after: string): boolean {
+  const nested = /https?:\/\/[^/\s"'`?#<>]+\/storage\/v1\/object\/[^\s"'`?#<>]*?https?:\/\/[^\s"'`?#<>]+/gi
+  const matches = after.match(nested)
+  if (!matches) return false
+
+  const existing = new Map<string, number>()
+  for (const url of before.match(nested) ?? []) existing.set(url, (existing.get(url) ?? 0) + 1)
+  for (const url of matches) {
+    const count = existing.get(url)
+    if (!count) return true
+    existing.set(url, count - 1)
+  }
+  return false
+}
+
 /** Apply exact-match edits; each old string must occur exactly once. */
 export function applyTextEdits(text: string, edits: TextEdit[]): { text: string } | { error: string } {
   let next = text
@@ -33,6 +50,9 @@ export function applyTextEdits(text: string, edits: TextEdit[]): { text: string 
     if (count === 0) return { error: `Patch failed: old_string not found in current code.\n"${edit.old.slice(0, 100)}"` }
     if (count > 1) return { error: `Patch failed: old_string matches ${count} times. Add more surrounding context to make it unique.\n"${edit.old.slice(0, 100)}"` }
     next = next.replace(edit.old, () => edit.new as string)
+  }
+  if (introducesNestedStorageUrl(text, next)) {
+    return { error: 'Patch failed: an absolute URL was inserted into a storage object path. Use the entire original URL as "old" and the complete replacement URL as "new", or replace only the filename with another filename.' }
   }
   return { text: next }
 }

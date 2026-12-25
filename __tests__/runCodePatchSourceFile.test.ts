@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTools, type AgentContext } from '@/lib/agent-tools';
-import { resolveCompositionPatchBase } from '@/lib/composition-patch-base';
+import { applyTextEdits, resolveCompositionPatchBase } from '@/lib/composition-patch-base';
 
 const files = vi.hoisted(() => new Map<string, string>());
 vi.mock('@/lib/workspace', () => ({
@@ -22,10 +22,13 @@ const source = [
 ].join('\n');
 
 function makeTools() {
-  const query = { select: () => query, eq: () => query, order: async () => ({ data: [] }) };
+  const query = { select: () => query, eq: () => query, in: async () => ({ data: [] }), order: async () => ({ data: [] }) };
   const ctx = {
     userId: 'owner', projectId: 'project', snapshotImages: [], currentSnapshotIndex: -1,
-    supabase: { from: () => query },
+    supabase: {
+      from: () => query,
+      storage: { from: () => ({ getPublicUrl: () => ({ data: { publicUrl: 'https://storage.test/' } }) }) },
+    },
   } as unknown as AgentContext;
   const tools = createTools(ctx, { spec: { provider: 'test', supportsImageInput: true } } as never);
   const execute = tools.run_code.execute!;
@@ -39,6 +42,62 @@ describe('run_code patches a write_code_file source', () => {
   beforeEach(() => {
     files.clear();
     files.set(SOURCE_PATH, source);
+  });
+
+  const storage = 'https://cdn.makaron.app/storage/v1/object/public/images/owner';
+  const oldUrl = `${storage}/old-project/audio/orig.mp3`;
+  const newUrl = `${storage}/workspace/project/media/audio/new.wav`;
+  const audioCode = `const a = '${oldUrl}'; function Composition() { return <AbsoluteFill><Audio src={a} /></AbsoluteFill>; }`;
+
+  it.each(['draft', 'source', 'script'])('rejects a nested audio URL before saving a %s and accepts a whole-URL retry', async kind => {
+    const path = kind === 'draft' ? 'project/drafts/audio.json' : SOURCE_PATH;
+    const design = { code: audioCode, width: 640, height: 360, animation: { fps: 30, durationInSeconds: 2 } };
+    files.set(path, kind === 'draft' ? JSON.stringify(design) : kind === 'source' ? audioCode
+      : `const code = String.raw\`${audioCode}\`; return { type: 'render', code, width: 640, height: 360 };`);
+    const before = new Map(files);
+    const run = makeTools();
+    const patch = (old: string) => run({
+      runtime: 'composition',
+      code_path: path,
+      code: `return { type: 'patch', edits: [{ old: '${old}', new: '${newUrl}' }] };`,
+    });
+
+    const rejected = await patch('orig.mp3');
+    expect(rejected.content).toContain('Patch failed');
+    expect(rejected.content).toContain('entire original URL');
+    expect(rejected.content).not.toContain(storage);
+    expect(files).toEqual(before);
+
+    const retry = await patch(oldUrl);
+    expect(retry.content).toContain('Patched');
+    expect(draftCode(retry.code_path)).toBe(audioCode.replace(oldUrl, newUrl));
+  });
+
+  it('allows filename edits, URL-valued queries and fragments, and separate URLs', () => {
+    const code = `const src = "${oldUrl}?next=redirect#fallback", other = "ref";`;
+    expect(applyTextEdits(code, [
+      { old: 'orig.mp3', new: 'different.wav' },
+      { old: 'redirect', new: newUrl },
+      { old: 'fallback', new: newUrl },
+      { old: '"ref"', new: `"${newUrl}"` },
+    ])).toEqual({ text: `const src = "${storage}/old-project/audio/different.wav?next=${newUrl}#${newUrl}", other = "${newUrl}";` });
+  });
+
+  it('does not block unrelated edits or repairs of an already broken source', () => {
+    const broken = audioCode.replace('orig.mp3', newUrl);
+    expect(applyTextEdits(broken, [{ old: 'const a', new: 'let a' }])).toEqual({ text: broken.replace('const a', 'let a') });
+    expect(applyTextEdits(broken, [{ old: `${storage}/old-project/audio/${newUrl}`, new: newUrl }]))
+      .toEqual({ text: audioCode.replace(oldUrl, newUrl) });
+  });
+
+  it('checks the final batch and catches another occurrence of the same nested URL', () => {
+    const duplicate = audioCode.replace('orig.mp3', newUrl);
+    const code = `${duplicate} const track = "${oldUrl}";`;
+    expect(applyTextEdits(code, [{ old: 'orig.mp3', new: newUrl }])).toHaveProperty('error');
+    expect(applyTextEdits(audioCode, [
+      { old: 'orig.mp3', new: newUrl },
+      { old: `${storage}/old-project/audio/`, new: '' },
+    ])).toEqual({ text: audioCode.replace(oldUrl, newUrl) });
   });
 
   it('runs the inline patch instead of silently re-rendering code_path, and updates the source file', async () => {
