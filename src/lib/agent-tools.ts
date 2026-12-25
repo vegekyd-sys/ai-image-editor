@@ -90,7 +90,7 @@ import {
 import { compileSavedCompositionPart } from './composition-workspace-runner';
 import { resolveMediaMarkersInString, resolveMediaMarkersInValue } from './media-markers';
 import { isDirectRemotionCompositionSource } from './remotion-code-normalization';
-import { applyTextEdits, resolveCompositionPatchBase } from './composition-patch-base';
+import { applyTextEdits, resolveCompositionPatchBase, storageUrlPatchError } from './composition-patch-base';
 import {
   getAgentProviderTools,
   type AgentModelRuntime,
@@ -5645,7 +5645,7 @@ function createRunCodeTool(
               ? result.code_path
               : code_path;
             let patchedSourceFile: string | null = null;
-            let patchedScriptText: string | null = null;
+            let patchedScript: { before: string; after: string } | undefined;
 
             // code_path: load a saved draft or a Remotion source file from workspace as patch base
             if (patchPath) {
@@ -5682,7 +5682,7 @@ function createRunCodeTool(
                     ...(rendered.fontSubstitutions ? { fontSubstitutions: rendered.fontSubstitutions } : {}),
                     ...(rendered.videoLayout ? { videoLayout: rendered.videoLayout } : {}),
                   };
-                  patchedScriptText = edited.text;
+                  patchedScript = { before: file.content, after: edited.text };
                 } else {
                   baseDesign = base.design;
                   if (base.source === 'code-file') patchedSourceFile = patchPath;
@@ -5696,7 +5696,7 @@ function createRunCodeTool(
               return { type: 'text' as const, content: 'Patch failed: no base composition. Provide code_path in the patch result, e.g. return { type: "patch", code_path: "code/...", edits: [...] }. Do not fall back to render unless the user asked for a new composition.' };
             }
             let code = baseDesign.code;
-            if (Array.isArray(result.edits) && patchedScriptText === null) {
+            if (Array.isArray(result.edits) && !patchedScript) {
               const edited = applyTextEdits(code, result.edits);
               if ('error' in edited) return { type: 'text' as const, content: edited.error };
               code = bindCompositionAudioMarkers(edited.text, ctx.audioAttachments, baseDesign.code);
@@ -5707,6 +5707,24 @@ function createRunCodeTool(
               code: resolveMediaMarkersInString(code, ctx.snapshotImages),
               props: resolveMediaMarkersInValue(mergedProps, ctx.snapshotImages) as Record<string, unknown> | undefined,
             };
+            // Check what will actually be saved: both marker expansion and an
+            // executable script can introduce a URL absent from the raw edits.
+            const resolveMarkers = (text: string) => resolveMediaMarkersInString(text, ctx.snapshotImages);
+            const urlError = patchedScript
+              ? storageUrlPatchError(
+                resolveMarkers(patchedScript.before),
+                patched.code + '\n' + JSON.stringify(patched.props ?? {}),
+                resolveMarkers(patchedScript.after),
+              )
+              : storageUrlPatchError(resolveMarkers(baseDesign.code), patched.code);
+            if (urlError) return { type: 'text' as const, content: urlError };
+            if (result.props !== undefined) {
+              const propsError = storageUrlPatchError(
+                resolveMarkers(JSON.stringify(baseDesign.props ?? {})),
+                JSON.stringify(patched.props ?? {}),
+              );
+              if (propsError) return { type: 'text' as const, content: propsError };
+            }
             if ((baseDesign as Record<string, unknown>).__makaronScaffold === true) {
               delete (patched as Record<string, unknown>).__makaronScaffold;
               (patched as Record<string, unknown>).description = desc || 'Director-refined Studio composition';
@@ -5732,7 +5750,7 @@ function createRunCodeTool(
               return { type: 'text' as const, content: 'Patch passed validation but cannot be safely autosaved because workspace access is unavailable.' };
             }
             const sourceUpdate = patchedSourceFile ? { path: patchedSourceFile, text: code }
-              : patchedScriptText !== null && patchPath ? { path: patchPath, text: patchedScriptText }
+              : patchedScript && patchPath ? { path: patchPath, text: patchedScript.after }
               : null;
             if (sourceUpdate && Array.isArray(result.edits) && result.edits.length) {
               // Keep the code file the single source of truth, so a later run_code({ code_path }) renders the patched code.
