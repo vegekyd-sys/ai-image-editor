@@ -83,6 +83,14 @@ describe('run_code patches a write_code_file source', () => {
     ])).toEqual({ text: `const src = "${storage}/old-project/audio/different.wav?next=${newUrl}#${newUrl}", other = "${newUrl}";` });
   });
 
+  it('keeps adjacent CSS URLs and proxy paths separate from storage keys', () => {
+    const css = `background:url(${storage}/one.png),url(${storage}/two.png)`;
+    const proxy = `https://proxy.test/resize/640/${newUrl}`;
+    for (const value of [css, proxy]) {
+      expect(applyTextEdits('const v = "ref";', [{ old: 'ref', new: value }])).toEqual({ text: `const v = "${value}";` });
+    }
+  });
+
   it('does not block unrelated edits or repairs of an already broken source', () => {
     const broken = audioCode.replace('orig.mp3', newUrl);
     const mp3 = newUrl.replace('.wav', '.mp3');

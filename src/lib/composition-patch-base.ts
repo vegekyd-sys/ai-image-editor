@@ -22,10 +22,10 @@ const EXECUTABLE_RENDER_BODY = /\breturn\s*\{[\s\S]*?\btype\s*:\s*['"](?:render|
 
 export interface TextEdit { old: unknown; new: unknown }
 
-// A storage object key cannot contain a second absolute URL. Exclude queries,
+// Detect a second absolute URL inside a Makaron media key. Exclude queries,
 // fragments and other literals, and leave unrelated legacy references editable.
 function introducesNestedStorageUrl(before: string, after: string): boolean {
-  const nested = /https?:\/\/[^/\s"'`?#<>]+\/storage\/v1\/object\/[^\s"'`?#<>]*?https?:\/\/[^\s"'`?#<>]+/gi
+  const nested = /https?:\/\/[^/\s"'`?#<>()]+\/storage\/v1\/object\/(?:public|sign)\/images\/[^\s"'`?#<>()]*?https?:\/\/[^\s"'`?#<>()]+/gi
   const matches = after.match(nested)
   if (!matches) return false
 

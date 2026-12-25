@@ -102,8 +102,6 @@ return {
 }
 ```
 
-When replacing a media source with an absolute URL, match the entire original URL in `old`. Matching only its filename leaves the old path in front of the new URL.
-
 Every successful render or patch is automatically saved to the recovery `code_path` returned by `run_code`. After visual QA, publish the editable composition with `publish_draft({ design_path: code_path })`. Do not use legacy `write_file({ fromLastRunCode: true })` for durable or resumed composition publishing.
 
 If the change includes transitions, subtitles, overlays, trim timing, cropping, or other visible timeline edits, call `preview_frame` on stable middle frames before telling the user it is complete or publishing it.
