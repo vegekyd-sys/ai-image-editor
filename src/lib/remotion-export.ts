@@ -16,6 +16,7 @@ import {
 import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
 import { resolveAudioUrlsInCode, resolveExportAudioProp, resolveExportProjectAudioProps } from '@/lib/audio-url-resolver'
 import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server'
+import { InvalidRemotionSpringOptionsError, invalidRemotionSpringOptions } from '@/lib/remotion-spring-options'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
 import { normalizeCompositionAnimation } from '@/lib/composition-duration'
@@ -550,6 +551,10 @@ async function enqueueRemotionExportJob(
   const reusable = (reusableRows || []).find((row) => row.status === 'completed')
     || (reusableRows || []).find((row) => row.status === 'rendering')
     || (reusableRows || [])[0]
+  if (outputType === 'video' && reusable?.status !== 'completed') {
+    const springErrors = invalidRemotionSpringOptions(fingerprintSource.code)
+    if (springErrors.length) throw new InvalidRemotionSpringOptionsError(springErrors.join('\n'))
+  }
   if (reusable) {
     let job = await addPublishSnapshotId(reusable as RemotionExportJob, input.publishSnapshotId)
     job = await attachStudioRunId(job, input.studioRunId)

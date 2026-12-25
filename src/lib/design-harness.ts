@@ -17,6 +17,7 @@ import {
   DYNAMIC_DESIGN_SCOPE_NAMES,
   normalizeRemotionScopeDeclarations,
 } from './remotion-code-normalization';
+import { invalidRemotionSpringOptions } from './remotion-spring-options';
 
 export interface DesignResult {
   code: string;
@@ -128,6 +129,7 @@ export function validateDesignReport(result: DesignResult): DesignValidationRepo
   // or decorates JSX. Integrity belongs to the composition, not compiler output.
   const captionTextIntegrityError = validateCaptionTextIntegrity(authoredCode);
   if (captionTextIntegrityError) blocking.push(captionTextIntegrityError);
+  blocking.push(...invalidRemotionSpringOptions(authoredCode));
 
   // Check 2: Hooks evaluated while the composition module is being created.
   const hookError = checkTopLevelHookCalls(result.code);

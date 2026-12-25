@@ -2,6 +2,37 @@ import { describe, expect, it } from 'vitest';
 import { validateDesign, validateDesignReport } from '@/lib/design-harness';
 import { isDirectRemotionCompositionSource } from '@/lib/remotion-code-normalization';
 
+describe('Remotion spring options', () => {
+  it.each([
+    ['named import', "import { spring as mark, useCurrentFrame as current } from 'remotion';", 'mark(current(), { fps: 30 })'],
+    ['namespace import', "import * as Motion from 'remotion';", 'Motion.spring(Motion.useCurrentFrame(), { fps: 30 })'],
+    ['normalized namespace', "import * as Remotion from 'remotion';", 'Remotion.spring(Remotion.useCurrentFrame(), { fps: 30 })'],
+    ['legacy scope', 'const { spring, useCurrentFrame } = window.Remotion;', 'spring(useCurrentFrame(), { fps: 30 })'],
+    ['CommonJS', "const { spring: mark, useCurrentFrame: current } = require('remotion');", 'mark(current(), { fps: 30 })'],
+    ['no arguments', '', 'spring()'],
+    ['missing frame', '', 'spring({fps: 30, config: {frame: 0}})'],
+    ['missing fps', '', 'spring({frame: 0})'],
+  ])('rejects %s with repair guidance', (_name, setup, call) => {
+    expect(validateDesign({ code: `${setup}\nfunction Design() { return <div>{${call}}</div>; }` }))
+      .toMatch(/Remotion spring\(\).*spring\(\{ frame, fps, delay, config: \{ damping \} \}\)/);
+  });
+
+  it.each([
+    ['explicit options', '', 'spring({ "frame": 0, fps: 30, delay: 12, config: { damping: 200 } })'],
+    ['options and config variables', 'const config = { damping: 200 }; const options = { frame: 0, fps: 30, config };', 'spring(options)'],
+    ['extra argument Remotion ignores', 'const options = { frame: 0, fps: 30 };', 'spring(options, {})'],
+    ['spread options', 'const timing = { frame: 0, fps: 30 };', 'spring({ ...timing, config: { damping: 200 } })'],
+    ['computed options', 'const key = "frame";', 'spring({ [key]: 0, fps: 30 })'],
+    ['local function', 'function spring(frame, config) { return frame / config.fps; }', 'spring(useCurrentFrame(), { fps: 30 })'],
+    ['shadowed import', "import { spring } from 'remotion';", '((spring) => spring(useCurrentFrame(), { fps: 30 }))((frame, options) => frame / options.fps)'],
+    ['shadowed hook returning an options object', 'const useCurrentFrame = () => ({ frame: 0, fps: 30 });', 'spring(useCurrentFrame())'],
+    ['user namespace', 'const math = { spring: (frame, fps) => frame / fps };', 'math.spring(0, 30)'],
+    ['local spring reached after namespace normalization', 'function spring(frame, fps) { return frame / fps; }', 'Remotion.spring(0, 30)'],
+  ])('preserves %s', (_name, setup, call) => {
+    expect(validateDesign({ code: `${setup}\nfunction Design() { return <div>{${call}}</div>; }` })).toBeNull();
+  });
+});
+
 describe('design harness compile preflight', () => {
   it('accepts DynamicDesign function-body code', () => {
     expect(validateDesign({

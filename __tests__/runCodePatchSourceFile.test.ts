@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTools, type AgentContext } from '@/lib/agent-tools';
 import { resolveCompositionPatchBase } from '@/lib/composition-patch-base';
+import { fixedSpringTailCard, springTailCard } from './fixtures/remotionSpringTailCard';
 
 const files = vi.hoisted(() => new Map<string, string>());
 vi.mock('@/lib/workspace', () => ({
@@ -27,7 +28,11 @@ function makeTools() {
     userId: 'owner', projectId: 'project', snapshotImages: [], currentSnapshotIndex: -1,
     supabase: { from: () => query },
   } as unknown as AgentContext;
-  const tools = createTools(ctx, { spec: { provider: 'test', supportsImageInput: true } } as never);
+  return createTools(ctx, { spec: { provider: 'test', supportsImageInput: true } } as never);
+}
+
+function makeRun() {
+  const tools = makeTools();
   const execute = tools.run_code.execute!;
   return async (input: Parameters<typeof execute>[0]) =>
     await execute(input, { toolCallId: 'run', messages: [], context: {} }) as { code_path?: string; content: string };
@@ -42,7 +47,7 @@ describe('run_code patches a write_code_file source', () => {
   });
 
   it('runs the inline patch instead of silently re-rendering code_path, and updates the source file', async () => {
-    const run = makeTools();
+    const run = makeRun();
     const first = await run({ runtime: 'composition', code_path: SOURCE_PATH, composition: { width: 1080, height: 1920, props: { title: 'Hi' } } });
     expect(draftCode(first.code_path)).toContain('opacity: 0.33');
 
@@ -63,7 +68,7 @@ describe('run_code patches a write_code_file source', () => {
   });
 
   it('uses the call-level code_path as the patch base when the patch result omits it', async () => {
-    const run = makeTools();
+    const run = makeRun();
     await run({ runtime: 'composition', code_path: SOURCE_PATH, composition: { width: 720, height: 1280 } });
     const patched = await run({
       runtime: 'composition',
@@ -75,7 +80,7 @@ describe('run_code patches a write_code_file source', () => {
   });
 
   it('still patches saved composition drafts', async () => {
-    const run = makeTools();
+    const run = makeRun();
     const first = await run({ runtime: 'composition', composition: { code: source, width: 1080, height: 1920 } });
     const patched = await run({
       runtime: 'composition',
@@ -101,7 +106,7 @@ describe('run_code patches a write_code_file source', () => {
       '  animation: { fps: 30, durationInSeconds: 6 },',
       '};',
     ].join('\n'));
-    const run = makeTools();
+    const run = makeRun();
     await run({ runtime: 'composition', code_path: SCRIPT_PATH });
 
     const patched = await run({
@@ -134,5 +139,34 @@ describe('run_code patches a write_code_file source', () => {
     const base = resolveCompositionPatchBase('project/media-code/probe.js', 'const x = 1;\nreturn { type: "text", content: x };');
     expect(base).toHaveProperty('error');
     expect((base as { error: string }).error).toContain('is not a saved composition draft, a Remotion component source file, or a script');
+  });
+});
+
+describe('Remotion spring draft admission', () => {
+  const toolOptions = { toolCallId: 'spring-tail', messages: [], context: {} };
+
+  it('rejects the positional tail card before autosave and accepts the explicit repair', async () => {
+    files.clear();
+    const run = makeRun();
+    const rejected = await run({ runtime: 'composition', composition: springTailCard });
+    expect(rejected.content).toContain('Remotion spring() at line 3: a positional value cannot supply frame and fps');
+    expect(rejected.content).toContain('spring({ frame, fps, delay, config: { damping } })');
+    expect(rejected.code_path).toBeUndefined();
+    expect(files.size).toBe(0);
+
+    const accepted = await run({ runtime: 'composition', composition: fixedSpringTailCard });
+    expect(draftCode(accepted.code_path)).toContain('spring({ frame, fps: 30, delay: 0, config: { damping: 200 } })');
+  });
+
+  it('rejects a stored draft before writing or publishing it', async () => {
+    files.clear();
+    const path = 'project/code/legacy-tail.json';
+    const stored = JSON.stringify(springTailCard);
+    files.set(path, stored);
+
+    const result = await makeTools().publish_draft.execute!({ design_path: path }, toolOptions);
+
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('Editable composition cannot be published: Remotion spring()') });
+    expect([...files]).toEqual([[path, stored]]);
   });
 });
