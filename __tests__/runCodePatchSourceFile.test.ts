@@ -21,10 +21,10 @@ const source = [
   'function Composition(props) { return <AbsoluteFill><EndScene /></AbsoluteFill>; }',
 ].join('\n');
 
-function makeTools() {
+function makeTools(snapshotImages: string[] = []) {
   const query = { select: () => query, eq: () => query, in: async () => ({ data: [] }), order: async () => ({ data: [] }) };
   const ctx = {
-    userId: 'owner', projectId: 'project', snapshotImages: [], currentSnapshotIndex: -1,
+    userId: 'owner', projectId: 'project', snapshotImages, currentSnapshotIndex: -1,
     supabase: {
       from: () => query,
       storage: { from: () => ({ getPublicUrl: () => ({ data: { publicUrl: 'https://storage.test/' } }) }) },
@@ -71,6 +71,72 @@ describe('run_code patches a write_code_file source', () => {
     const retry = await patch(oldUrl);
     expect(retry.content).toContain('Patched');
     expect(draftCode(retry.code_path)).toBe(audioCode.replace(oldUrl, newUrl));
+  });
+
+  const script = [
+    `const path = '${storage}/old-project/audio/';`,
+    "const song = path + 'orig.mp3';",
+    "const code = 'const a = ' + JSON.stringify(song) + '; function Composition() { return <Audio src={a} />; }';",
+    "return { type: 'render', code, width: 640, height: 360 };",
+  ].join('\n');
+
+  it.each([
+    ['a media marker', audioCode, '<<<media_1>>>'],
+    ['a concatenated script URL', script, newUrl],
+    ['a concatenated marker', script, '<<<media_1>>>'],
+  ])('checks %s after expansion before writing the source or draft', async (_, input, replacement) => {
+    files.set(SOURCE_PATH, input);
+    const before = new Map(files);
+    const run = makeTools([newUrl]);
+    const rejected = await run({
+      runtime: 'composition', code_path: SOURCE_PATH,
+      code: `return { type: 'patch', edits: [{ old: 'orig.mp3', new: '${replacement}' }] };`,
+    });
+    expect(rejected.content).toContain('Patch failed');
+    expect(rejected.content).not.toContain(storage);
+    expect(files).toEqual(before);
+  });
+
+  it('checks script-generated props and explicit props before saving', async () => {
+    files.set(SOURCE_PATH, script.replace('code, width:', 'code: "function Composition(p){return <Audio src={p.src}/>}", props: {src: song}, width:'));
+    const before = new Map(files);
+    const run = makeTools([newUrl]);
+    for (const patch of [
+      { edits: [{ old: 'orig.mp3', new: newUrl }] },
+      { props: { src: oldUrl.replace('orig.mp3', '<<<media_1>>>') } },
+    ]) {
+      const result = await run({
+        runtime: 'composition', code_path: SOURCE_PATH,
+        code: 'return ' + JSON.stringify({ type: 'patch', ...patch }),
+      });
+      expect(result.content).toContain('Patch failed');
+      expect(files).toEqual(before);
+    }
+  });
+
+  it.each([
+    ['an inherited marker', audioCode.replace('orig.mp3', '<<<media_1>>>'), 'const a', 'let a'],
+    ['a previously concatenated script URL', script.replace('orig.mp3', newUrl), 'width: 640', 'width: 720'],
+  ])('allows unrelated edits with %s', async (_, input, old, replacement) => {
+    files.set(SOURCE_PATH, input);
+    const run = makeTools([newUrl]);
+    const result = await run({
+      runtime: 'composition', code_path: SOURCE_PATH,
+      code: `return { type: 'patch', edits: [{ old: '${old}', new: '${replacement}' }] };`,
+    });
+    expect(result.content).toContain('Patched');
+    expect(files.get(SOURCE_PATH)).toBe(input.replace(old, replacement));
+  });
+
+  it('allows a comma-separated list of storage URLs in a single literal', async () => {
+    const list = audioCode.replace(oldUrl, `${oldUrl},SECOND`).replace('src={a}', "src={a.split(',')[1]}");
+    files.set(SOURCE_PATH, list);
+    const result = await makeTools()({
+      runtime: 'composition', code_path: SOURCE_PATH,
+      code: `return { type: 'patch', edits: [{ old: 'SECOND', new: '${newUrl}' }] };`,
+    });
+    expect(result.content).toContain('Patched');
+    expect(draftCode(result.code_path)).toBe(list.replace('SECOND', newUrl));
   });
 
   it('allows filename edits, URL-valued queries and fragments, and separate URLs', () => {

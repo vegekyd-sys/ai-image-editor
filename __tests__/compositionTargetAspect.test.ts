@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { storageUrlPatchError } from '@/lib/composition-patch-base';
 import { mergePatchProps } from '@/lib/patch-props';
 import { validatePrimaryVideoFraming } from '@/lib/composition-video-framing';
 import { readFileSync } from 'node:fs';
@@ -41,7 +42,7 @@ function harness(dimensions = [[1280, 720], [1280, 720]]) {
     tool: (value: unknown) => value, ctx, formatAspectRatio, validateDesign,
     require: createRequire(import.meta.url), sharp: {}, setTimeout, clearTimeout,
     mergePatchProps, validatePrimaryVideoFraming, normalizeCompositionAnimation, resolveMediaMarkersInString, resolveMediaMarkersInValue,
-    resolveCompositionAudioProps, bindCompositionAudioMarkers,
+    resolveCompositionAudioProps, bindCompositionAudioMarkers, storageUrlPatchError,
     refreshSnapshotUrls: vi.fn(), getStudioRunCheckpoint: async () => null,
     studioCompositionPromiseError: () => null, persistCompositionDraft: persist,
     remotionFontWarningText,

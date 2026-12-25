@@ -22,21 +22,30 @@ const EXECUTABLE_RENDER_BODY = /\breturn\s*\{[\s\S]*?\btype\s*:\s*['"](?:render|
 
 export interface TextEdit { old: unknown; new: unknown }
 
-// Detect a second absolute URL inside a Makaron media key. Exclude queries,
-// fragments and other literals, and leave unrelated legacy references editable.
-function introducesNestedStorageUrl(before: string, after: string): boolean {
-  const nested = /https?:\/\/[^/\s"'`?#<>()]+\/storage\/v1\/object\/(?:public|sign)\/images\/[^\s"'`?#<>()]*?https?:\/\/[^\s"'`?#<>()]+/gi
-  const matches = after.match(nested)
-  if (!matches) return false
+const nestedStorageUrlError = 'Patch failed: an absolute URL was inserted into a storage object path. Read the current code and retry with the entire original URL (including any nested URL) as "old" and the complete replacement URL as "new".'
 
+// Compare occurrences, not just distinct URLs. Leave unrelated legacy references
+// editable and keep comma-separated lists, queries and fragments out of the key.
+export function storageUrlPatchError(before: string, after: string, editedScript?: string): string | undefined {
+  const nested = /https?:\/\/[^/\s"'`?#<>()]+\/storage\/v1\/object\/(?:public|sign)\/images\/[^\s"'`?#<>(),]*?(https?:\/\/[^\s"'`?#<>(),]+)/gi
+  const matches = Array.from(after.matchAll(nested))
+  if (!matches.length) return
   const existing = new Map<string, number>()
   for (const url of before.match(nested) ?? []) existing.set(url, (existing.get(url) ?? 0) + 1)
-  for (const url of matches) {
+  for (const [url, inner] of matches) {
     const count = existing.get(url)
-    if (!count) return true
-    existing.set(url, count - 1)
+    if (count) {
+      existing.set(url, count - 1)
+      continue
+    }
+    // A script can assemble the URL only at runtime. Never replay its old body
+    // (it may write files). Only attribute newly inserted inner URLs to the edit.
+    if (editedScript !== undefined) {
+      if (editedScript.split(inner).length <= before.split(inner).length) continue
+      return 'Patch failed: the script combined a storage path with another absolute URL. Replace the entire path expression with the new URL, without adding a prefix.'
+    }
+    return nestedStorageUrlError
   }
-  return false
 }
 
 /** Apply exact-match edits; each old string must occur exactly once. */
@@ -51,9 +60,8 @@ export function applyTextEdits(text: string, edits: TextEdit[]): { text: string 
     if (count > 1) return { error: `Patch failed: old_string matches ${count} times. Add more surrounding context to make it unique.\n"${edit.old.slice(0, 100)}"` }
     next = next.replace(edit.old, () => edit.new as string)
   }
-  if (introducesNestedStorageUrl(text, next)) {
-    return { error: 'Patch failed: an absolute URL was inserted into a storage object path. Read the current code and retry with the entire original URL (including any nested URL) as "old" and the complete replacement URL as "new".' }
-  }
+  const error = storageUrlPatchError(text, next)
+  if (error) return { error }
   return { text: next }
 }
 
