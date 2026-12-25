@@ -85,6 +85,8 @@ describe('run_code patches a write_code_file source', () => {
 
   it('does not block unrelated edits or repairs of an already broken source', () => {
     const broken = audioCode.replace('orig.mp3', newUrl);
+    const mp3 = newUrl.replace('.wav', '.mp3');
+    expect(applyTextEdits(broken, [{ old: newUrl, new: mp3 }])).toHaveProperty('error');
     expect(applyTextEdits(broken, [{ old: 'const a', new: 'let a' }])).toEqual({ text: broken.replace('const a', 'let a') });
     expect(applyTextEdits(broken, [{ old: `${storage}/old-project/audio/${newUrl}`, new: newUrl }]))
       .toEqual({ text: audioCode.replace(oldUrl, newUrl) });
