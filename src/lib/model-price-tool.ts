@@ -6,6 +6,7 @@ import { calculateMediaQuote, getMediaPrices, quoteVideo, videoPriceId, type Med
 import { quoteImage } from './billing/image-pricing';
 import { imagePricingInput } from './billing/image-pricing-policy';
 import { getImageModelRegistration } from './models';
+import { resolveCodexImage } from './models/codex-image';
 import { listImageModelCapabilities, normalizeImageModelId, planImageGeneration, validateImageModelRequest } from './image-model-capabilities';
 import { listVideoModelCapabilities, resolveRequestedVideoGeneration, resolveVideoGenerationRoute, validateVideoModelRequest, validateVideoPricingInputCounts, type VideoResolution } from './video-model-capabilities';
 import { listAudioModelCapabilities, normalizeAudioModelId, validateAudioRequest } from './audio-model-capabilities';
@@ -13,7 +14,7 @@ import { listAudioModelCapabilities, normalizeAudioModelId, validateAudioRequest
 const quantity = z.number().finite().nonnegative();
 export const modelPriceRequestSchema = z.object({
   kind: z.enum(['image', 'video', 'audio']),
-  model: z.string().min(1).describe(SEEDANCE_SELECTION + ' Exact model from capabilities. For an unselected video generation use auto with the target duration. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route.'),
+  model: z.string().min(1).describe(SEEDANCE_SELECTION + ' Exact model from capabilities. For an unselected image use auto to check subscription eligibility; never claim a subscription alias is a specific GPT Image tier. For an unselected video generation use auto with the target duration. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route.'),
   draft_task_id: z.string().regex(kling45TaskPattern).optional().describe('For a Kling 4.5 conversion always include the original Makaron draft task ID to quote its channel. Use 1080p and original duration.'),
   resolution: z.string().optional().describe('Output resolution. Always pass the requested size here, e.g. "2K" for images or "720p" for videos. Omit only to quote the model default.'),
   operation: z.enum(['generate', 'edit', 'extend']).optional(),
@@ -87,8 +88,8 @@ function mediaEstimate(request: ModelPriceRequest, model: string, quote: MediaQu
   };
 }
 
-/** Read-only estimate boundary: no account, balance, debit, provider submission or fallback. */
-export async function estimateModelPrice(request: ModelPriceRequest): Promise<Estimate> {
+/** Read-only estimate boundary: account-aware routing, no balance, debit, provider submission or fallback. */
+export async function estimateModelPrice(request: ModelPriceRequest, userId?: string): Promise<Estimate> {
   const parsed = modelPriceRequestSchema.safeParse(request);
   if (!parsed.success) return unresolved(request, 'unsupported', 'Invalid estimate quantities or parameters.');
   const r = parsed.data;
@@ -179,7 +180,7 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       });
     }
     if (r.model === 'z-image-turbo') return unresolved(r, 'unsupported', 'Z-Image Turbo was retired. Select FLUX 3.1 Image for Fast generation.');
-    const model = normalizeImageModelId(r.model);
+    const model = r.model === 'auto' ? 'gpt-image-2.6-flare' : normalizeImageModelId(r.model);
     if (!model) return unresolved(r, 'unsupported', 'Unknown image model; Auto fallback is not a quotation.');
     if (r.video_reference_count || r.audio_reference_count || r.operation === 'extend') return unresolved(r, 'unsupported', 'Image estimate requires image inputs only.');
     if (r.operation === 'edit' && !r.image_count) return unresolved(r, 'needs_inputs', 'Include the base image in image_count for an edit.', ['image_count']);
@@ -206,6 +207,10 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
     catch { return unresolved(r, 'unsupported', 'Image request conflicts with this model’s generation capabilities.'); }
     const planned = planImageGeneration(imageRequest);
     if (planned.model !== model) return unresolved(r, 'unsupported', 'Requested model cannot serve these parameters.');
+    const codexImage = await resolveCodexImage(userId, r.model, planned);
+    if (codexImage) return { status: 'estimated', request: r, model: codexImage.expected, credits: 0,
+      details: { inputCount: r.image_count, settlement: 'Codex subscription, automatic settings. No paid fallback.' } };
+    if (r.model === 'auto') return unresolved(r, 'unsupported', 'Specify the exact API image model for a paid estimate.');
     const quote = await quoteImage(model, imagePricingInput(planned.request));
     if (quote.status === 'usage_only') {
       // The admission minimum is not the customer-facing quote.
@@ -224,7 +229,7 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
   }
 }
 
-export async function queryModelPrices(input: z.infer<typeof modelPriceInputSchema>) {
+export async function queryModelPrices(input: z.infer<typeof modelPriceInputSchema>, userId?: string) {
   const { requests } = modelPriceInputSchema.parse(input);
   const observedAt = new Date().toISOString();
   const common = { observedAt, currency: 'credits',
@@ -243,7 +248,7 @@ export async function queryModelPrices(input: z.infer<typeof modelPriceInputSche
       ...(c.pricing?.requiredAudioInputs ? { requiredAudioInputs: c.pricing.requiredAudioInputs } : {}) })),
     audio: listAudioModelCapabilities().map(c => ({ model: c.id, maxSeconds: c.maxDurationSeconds })),
   } };
-  const estimates = await Promise.all(requests.map(estimateModelPrice));
+  const estimates = await Promise.all(requests.map(request => estimateModelPrice(request, userId)));
   const priced = estimates.map((e, index) => ({ index, ...e })).filter(e => e.status === 'estimated' && e.credits != null);
   const sameTaskQuantities = new Set(priced.map(e => JSON.stringify([e.request.kind, e.request.operation ?? 'generate',
     e.request.kind === 'image' ? null : e.request.duration_seconds, e.request.image_count, e.request.video_reference_count,
@@ -259,10 +264,10 @@ export async function queryModelPrices(input: z.infer<typeof modelPriceInputSche
   } };
 }
 
-export function createModelPriceTool() {
+export function createModelPriceTool(userId?: string) {
   return tool({
     description: 'On-demand estimate for user questions about price, budget or model comparisons. Ordinary generation follows its normal routing without this tool. Estimate or compare customer-facing Makaron credits for image, video and audio. Supply all input media counts/durations. Preserve named tiers by setting their exact parameters. For FLUX 3.1 Image use image_quality=low for Fast and image_quality=high for Quality. Verify the returned tier before describing it. Returns estimated credits, billed quantities and factors, or explicit unknown/missing inputs. Preflight estimates are not final charges or caps. Usage-only models quote no amount. Empty requests discovers IDs. Read-only, with no media generation or balance access.',
     inputSchema: modelPriceInputSchema,
-    execute: queryModelPrices,
+    execute: input => queryModelPrices(input, userId),
   });
 }

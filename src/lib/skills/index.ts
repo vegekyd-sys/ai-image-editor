@@ -14,7 +14,7 @@ export interface SkillResult {
   taskId?: string;
   image?: string;              // base64 result image (data URL)
   svgPreview?: Buffer;
-  usedModel?: ModelId;         // which model generated the image
+  usedModel?: ModelId | 'gpt-image-2-codex';         // which model generated the image
   contentBlocked?: boolean;    // Gemini refused content (NSFW) — caller should set isNsfw flag
   usage?: TokenUsage;             // token usage for billing
   provider?: string;              // provider that actually produced the image
