@@ -16,5 +16,5 @@ export async function POST(req: Request): Promise<Response> {
     }, { status: 400, headers });
   }
 
-  return Response.json(await queryModelPrices(input.data), { headers });
+  return Response.json(await queryModelPrices(input.data, auth.auth.userId), { headers });
 }

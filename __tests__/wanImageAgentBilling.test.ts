@@ -40,7 +40,10 @@ function setup(provider = 'azure') {
   getTokenRate.mockReset().mockResolvedValue({ model_id: 'gpt-image-2.6-flare', markup: 2, is_active: true });
   const isBillingEnabled = vi.fn().mockResolvedValue(true);
   const ctx = { supabase: {} as unknown, preferredModel: 'wan2.7-image' as ModelId | undefined, userId: 'test-user', projectId: 'test-project', currentImage: '', referenceImages: [] as string[], snapshotImages: [] as string[], generatedImages: [] as string[], lastUsedModel: undefined, isNsfw: false };
+  const resolveCodexImage = vi.fn();
+  const recordSubscriptionUsage = vi.fn();
   const context = vm.createContext({
+    resolveCodexImage, recordSubscriptionUsage,
     tool: (definition: unknown) => definition, z, RETAKE_MODELS, DEFAULT_RETAKE_MODEL, IMAGE_MODEL_IDS, isFalGptImage, resolveImageModel, resolveModelChain, imageAdmissionCredits, imagePricingInput, fixedImageBillingSku, normalizeImageModelId,
     flux31BoundingBoxesSchema, Flux31ImageError, flux31Endpoint, NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS,
     createImageSubmissionJournal: () => ({ claim: async () => {}, save: async () => {} }),
@@ -55,7 +58,7 @@ function setup(provider = 'azure') {
     },
   });
   const create = vm.runInContext(`${code}\ncreateGenerateImageTool`, context);
-  return { tool: create({ ctx, runtime: { spec: { provider } } }), ctx, editImage, requireCredits, deductCredits, deductByTokens, getToolPrice, isBillingEnabled, getTokenRate };
+  return { resolveCodexImage, recordSubscriptionUsage, tool: create({ ctx, runtime: { spec: { provider } } }), ctx, editImage, requireCredits, deductCredits, deductByTokens, getToolPrice, isBillingEnabled, getTokenRate };
 }
 
 describe('App Agent Nano Banana 3 SVG requests', () => {
@@ -413,4 +416,19 @@ describe('Kling Image 4.0 Agent billing', () => {
     expect(deductByTokens).not.toHaveBeenCalled(); expect(deductCredits).not.toHaveBeenCalled();
     expect(ctx.generatedImages).toHaveLength(0);
   });
+});
+
+it('uses the actual subscription receipt, never the Flare API debit, for eligible Auto', async () => {
+  const { tool, ctx, resolveCodexImage, recordSubscriptionUsage, editImage, requireCredits, deductByTokens, deductCredits } = setup();
+  ctx.preferredModel = undefined;
+  const expected = 'gpt-image-2-codex';
+  resolveCodexImage.mockResolvedValue({ userId: ctx.userId, expected, tier: 'gpt-image-2.6-flare' });
+  editImage.mockResolvedValue({ success: true, image: 'image', usedModel: expected, provider: 'codex-subscription',
+    usage: { modelId: expected, inputTokens: 11, outputTokens: 22, provider: 'codex-subscription' } });
+  expect(await tool.execute({ editPrompt: 'A mug.' })).toMatchObject({ success: true, usedModel: expected, providerModel: expected });
+  expect(recordSubscriptionUsage).toHaveBeenCalledExactlyOnceWith(ctx.userId, 'codex-subscription', 'generate_image', expected,
+    expect.objectContaining({ inputTokens: 11, outputTokens: 22 }));
+  expect(requireCredits).not.toHaveBeenCalled();
+  expect(deductByTokens).not.toHaveBeenCalled();
+  expect(deductCredits).not.toHaveBeenCalled();
 });
