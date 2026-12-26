@@ -421,7 +421,7 @@ describe('Kling Image 4.0 Agent billing', () => {
 it('uses the actual subscription receipt, never the Flare API debit, for eligible Auto', async () => {
   const { tool, ctx, resolveCodexImage, recordSubscriptionUsage, editImage, requireCredits, deductByTokens, deductCredits } = setup();
   ctx.preferredModel = undefined;
-  const expected = 'gpt-image-2-codex';
+  const expected = 'gpt-image-2.6-flare';
   resolveCodexImage.mockResolvedValue({ userId: ctx.userId, expected, tier: 'gpt-image-2.6-flare' });
   editImage.mockResolvedValue({ success: true, image: 'image', usedModel: expected, provider: 'codex-subscription',
     usage: { modelId: expected, inputTokens: 11, outputTokens: 22, provider: 'codex-subscription' } });

@@ -9,34 +9,30 @@ a 1312 × 1199 PNG in 15.842 s, visually checked. This was a direct adapter
 test, not a hosted or billed app run. No provider images or account data
 are needed in this repository.
 
-## Behavior
+## Evidence and decision
 
-- For a signed-in Codex-eligible account, omit the image model (Auto) and
-  leave size, aspect, quality and reasoning automatic. Opaque PNG generation
-  and edits use the signed subscription relay. Only the actual receipt model
-  is logged; conversation usage is separate. This is account routing, not
-  a change to the selected text Agent.
-- A named tier, explicit canvas/quality/reasoning, transparent background,
-  non-PNG format or unrelated model retains normal API admission and cost.
-  Without relay configuration or membership, the original routes apply.
-  After subscription dispatch there is no automatic paid retry.
-- Leave CODEX_IMAGE_VERIFIED_TIERS **unset** today. Only after a live probe
-  confirms the exact tool ID on both generation and edit may an operator
-  list verified full tier IDs, comma-separated. A mismatched receipt fails
-  closed. Do not activate a tier based on HTTP status or request ID.
-- Reuse the existing shared roster, admin rules and relay. No changes to
-  credentials, membership, pricing tables, client input schema or CLI package.
-  Disabling this code requires reverting the change; removing a verified tier
-  disables only that explicit tier, not Auto.
+[OpenAI's announcement](https://openai.com/index/introducing-images-2-6/)
+confirms Codex availability, not a mapping from the alias to either API tier.
+[Codex 0.180.0](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/ext/image-generation/src/tool.rs#L74)
+requests gpt-image-2 for both generation and editing; this is a client ID,
+not evidence of backend weights. The sample C2PA action says only gpt-image.
+[Community observations](https://github.com/openai/codex/issues/59890)
+also report the alias even when requesting Sunburst.
+
+Keep CODEX_IMAGE_VERIFIED_TIERS **unset**. Auto and both named tiers
+retain their original API routes and billing even for subscription members.
+The alias is not eligible. A zero image credit quote requires membership,
+a configured relay, supported automatic settings and an explicitly verified
+exact planned tier. Do not activate based on HTTP success or a requested ID.
 
 ## Recheck
 
 Run the codexImage, wanImageAgentBilling, wanImageMcpBilling, modelPriceTool
-and modelPriceCliRoute Vitest suites. On an authorized independent Preview:
-query an image with model=auto and image_count=0 from an eligible account,
-then generate in Auto and edit a supplied image in both Agent and hosted MCP.
-Check the same alias, zero image credits, a single usage row per success,
-preserved reference order and project reload. Compare a nonmember, both
-named tiers and transparent output with their normal API quotes. Simulate a
-relay failure: no paid retry, no duplicate publication. Preview shares real
-services; never modify the membership list as a test fixture.
+and modelPriceCliRoute Vitest suites. Confirm the default Auto plan and
+both named tiers skip the subscription relay. Check original API billing.
+Before enabling any tier, verify the effective model ID in both generation
+and edit on an authorized independent Preview. Only list verified full tier
+IDs, comma-separated, in CODEX_IMAGE_VERIFIED_TIERS. Then check Agent and
+hosted MCP for exact receipt, zero image debit, single usage row, reference
+order and project reload. A mismatched receipt or relay failure must stop
+without paid resubmission. Nonmembers and unsupported formats stay on API.

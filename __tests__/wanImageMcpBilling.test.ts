@@ -145,18 +145,19 @@ describe('Wan MCP → shared skill → provider → billing', () => {
 });
 
 it('hosted MCP Auto uses authenticated Codex at zero balance and logs the real subscription model', async () => {
+  vi.stubEnv('CODEX_IMAGE_VERIFIED_TIERS', 'gpt-image-2.6-flare');
   vi.stubEnv('CODEX_SUBSCRIPTION_RELAY_URL', 'https://relay.invalid');
   vi.stubEnv('CODEX_SUBSCRIPTION_RELAY_SECRET', 'fixture');
   state.balance = 0;
   subscriptionLog.mockResolvedValue({ error: null });
   const result = (await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer()).toString('base64');
-  const model = 'gpt-image-2-codex';
+  const model = 'gpt-image-2.6-flare';
   state.fetch.mockReset().mockResolvedValueOnce(new Response('data: ' + JSON.stringify({
     type: 'response.completed', response: { status: 'completed', tools: [{ type: 'image_generation', model }],
       output: [{ type: 'image_generation_call', result, status: 'completed' }] },
   })));
   const { payload, response } = await callImage({});
-  expect(payload.result.content[0].text).toContain('(model: gpt-image-2-codex)');
+  expect(payload.result.content[0].text).toContain('(model: gpt-image-2.6-flare)');
   expect(payload.result.content[1].type).toBe('image');
   expect(subscriptionLog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     user_id: 'test-user', api_key_id: 'test-key', credits_charged: 0, model_used: model + ':codex-subscription',
