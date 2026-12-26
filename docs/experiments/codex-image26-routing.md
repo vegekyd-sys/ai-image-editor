@@ -1,4 +1,4 @@
-# Codex subscription — GPT Image Auto (2026-12-26)
+# Codex subscription — GPT Image Auto / Flare (2026-12-26)
 
 The existing signed Responses relay exposes an image tool. In non-generating
 probes (tool_choice=none), requesting either gpt-image-2.6-flare or
@@ -19,20 +19,24 @@ not evidence of backend weights. The sample C2PA action says only gpt-image.
 [Community observations](https://github.com/openai/codex/issues/59890)
 also report the alias even when requesting Sunburst.
 
-Keep CODEX_IMAGE_VERIFIED_TIERS **unset**. Auto and both named tiers
-retain their original API routes and billing even for subscription members.
-The alias is not eligible. A zero image credit quote requires membership,
-a configured relay, supported automatic settings and an explicitly verified
-exact planned tier. Do not activate based on HTTP success or a requested ID.
+Makaron treats gpt-image-2-codex as a Flare equivalent for **routing only**.
+Eligible members with a configured signed relay use it for automatic PNG
+generation and edits when Auto selects Flare or Flare is explicitly requested
+(including legacy Flare IDs). No additional tier variable is required.
+Quotes, success receipts and usage rows retain the actual Codex alias.
+The image costs zero Makaron credits; conversation usage remains separate.
+A failed dispatch or mismatched receipt never triggers a paid retry.
+
+Sunburst, other models, nonmembers, and requests needing specific size,
+aspect ratio, quality, reasoning, transparency or non-PNG formats keep their
+existing API routing and billing. Do not infer an upstream version from this
+product mapping.
 
 ## Recheck
 
 Run the codexImage, wanImageAgentBilling, wanImageMcpBilling, modelPriceTool
-and modelPriceCliRoute Vitest suites. Confirm the default Auto plan and
-both named tiers skip the subscription relay. Check original API billing.
-Before enabling any tier, verify the effective model ID in both generation
-and edit on an authorized independent Preview. Only list verified full tier
-IDs, comma-separated, in CODEX_IMAGE_VERIFIED_TIERS. Then check Agent and
-hosted MCP for exact receipt, zero image debit, single usage row, reference
-order and project reload. A mismatched receipt or relay failure must stop
-without paid resubmission. Nonmembers and unsupported formats stay on API.
+and modelPriceCliRoute Vitest suites. On an authorized independent Preview,
+compare Auto and explicit Flare in Agent and hosted MCP, including edits:
+check the alias, zero image debit, single usage row, reference order and
+project reload. Compare Sunburst, a nonmember and constrained settings
+against normal API quotes. Simulate failure and confirm no paid retry.

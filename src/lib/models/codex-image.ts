@@ -1,32 +1,30 @@
 import { randomUUID } from 'node:crypto';
 import { isDynamicCodexSubscriptionUserAllowed } from '../codex-subscription-allowlist';
 import { createCodexSubscriptionFetch } from '../codex-subscription';
-import type { ImageGenerationPlan } from '../image-model-capabilities';
+import { normalizeImageModelId, type ImageGenerationPlan } from '../image-model-capabilities';
 import type { GenerateImageRequest } from './types';
 import { buildFalImage25Request, FalImage25RequestError } from './fal-image25';
 import { prepareGptImageOutput } from './gpt-image-output';
 
-type Tier = 'gpt-image-2.6-flare' | 'gpt-image-2.6-sunburst';
-export type CodexImageRoute = { userId: string; tier: Tier; expected: Tier };
+const FLARE = 'gpt-image-2.6-flare';
+const CODEX_IMAGE = 'gpt-image-2-codex';
+export type CodexImageRoute = { userId: string; tier: typeof FLARE; expected: typeof CODEX_IMAGE };
 
-// The relay currently returns an unversioned alias. Even Auto is a
-// concrete 2.6 plan: never trade its selected tier for that alias.
+// Makaron treats the subscription alias as Flare for routing only. Keep
+// the real alias in receipts and billing; never substitute it for Sunburst.
 export async function resolveCodexImage(
   userId: string | undefined, selected: string | undefined, plan: ImageGenerationPlan,
 ): Promise<CodexImageRoute | undefined> {
   const { model, request: r } = plan;
-  if (!userId || (model !== 'gpt-image-2.6-flare' && model !== 'gpt-image-2.6-sunburst')
+  if (!userId || model !== FLARE
     || !process.env.CODEX_SUBSCRIPTION_RELAY_URL?.trim() || !process.env.CODEX_SUBSCRIPTION_RELAY_SECRET?.trim()
     || plan.adjustments.length || r.isNsfw || r.maskImage || r.background === 'transparent'
     || (r.outputFormat && r.outputFormat !== 'png') || r.imageResolution
     || (r.aspectRatio && r.aspectRatio !== 'auto') || (r.imageQuality && r.imageQuality !== 'auto')
     || r.imageReasoningEffort) return;
-  const auto = !selected || selected === 'auto';
-  // Enable each exact tier only after a relay probe confirms the named tool.
-  if (!auto && selected !== model) return;
-  if (!process.env.CODEX_IMAGE_VERIFIED_TIERS?.split(',').map(s => s.trim()).includes(model)) return;
+  if (selected && selected !== 'auto' && normalizeImageModelId(selected) !== FLARE) return;
   if (!await isDynamicCodexSubscriptionUserAllowed(userId)) return;
-  return { userId, tier: model, expected: model };
+  return { userId, tier: model, expected: CODEX_IMAGE };
 }
 
 type ImageCall = { type: string; model?: string; result?: string; status?: string; id?: string };

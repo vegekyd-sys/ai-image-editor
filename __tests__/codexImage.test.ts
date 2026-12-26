@@ -16,46 +16,42 @@ const prompt = 'Pear';
 const flare = 'gpt-image-2.6-flare';
 const sunburst = 'gpt-image-2.6-sunburst';
 const plan = planImageGeneration({ prompt });
-const route = { userId: 'member', tier: flare, expected: flare } as const;
+const route = { userId: 'member', tier: flare, expected: CODEX_IMAGE } as const;
 const quote = { kind: 'image', model: 'auto', image_count: 0, video_reference_count: 0, audio_reference_count: 0 } as const;
 beforeEach(() => {
   vi.stubEnv('CODEX_SUBSCRIPTION_RELAY_URL', 'https://relay.invalid');
   vi.stubEnv('CODEX_SUBSCRIPTION_RELAY_SECRET', 'fixture');
-  vi.stubEnv('CODEX_IMAGE_VERIFIED_TIERS', '');
   allowed.mockResolvedValue(true);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
-it.each(['', CODEX_IMAGE, sunburst])('keeps Auto on API unless its planned tier is verified: %s', async verified => {
-  vi.stubEnv('CODEX_IMAGE_VERIFIED_TIERS', verified);
-  expect(plan.model).toBe(flare);
-  expect(await resolveCodexImage('member', undefined, plan)).toBeUndefined();
-  expect(await resolveCodexImage('member', 'auto', plan)).toBeUndefined();
-  expect((await estimateModelPrice(quote, 'member')).credits).toBeUndefined();
+it.each([undefined, 'auto', flare, 'openai', 'gpt-image-2.5-flare'] as const)(
+  'routes and quotes %s as the subscription alias only for members', async model => {
+    const selected = planImageGeneration({ prompt, model: model === 'auto' ? undefined : model });
+    expect(await resolveCodexImage('member', model, selected)).toEqual(route);
+    expect(await estimateModelPrice({ ...quote, model: model ?? 'auto' }, 'member')).toMatchObject({ credits: 0, model: CODEX_IMAGE });
+    allowed.mockResolvedValue(false);
+    expect(await resolveCodexImage('other', model, selected)).toBeUndefined();
+    expect(await resolveCodexImage(undefined, model, selected)).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+it('keeps Sunburst out of the subscription even when presented with a Flare plan', async () => {
+  expect(await resolveCodexImage('member', sunburst, planImageGeneration({ prompt, model: sunburst }))).toBeUndefined();
+  expect(await resolveCodexImage('member', sunburst, plan)).toBeUndefined();
+  expect(await resolveCodexImage('member', 'unknown', plan)).toBeUndefined();
   expect(allowed).not.toHaveBeenCalled();
-  expect(send).not.toHaveBeenCalled();
 });
-it('quotes and admits a verified exact Auto tier for authenticated members only', async () => {
-  vi.stubEnv('CODEX_IMAGE_VERIFIED_TIERS', flare);
-  expect(await resolveCodexImage('member', undefined, plan)).toEqual(route);
-  expect(await estimateModelPrice(quote, 'member')).toMatchObject({ credits: 0, model: flare });
+it('requires configured relay and never quotes free Auto for a nonmember', async () => {
   allowed.mockResolvedValue(false);
-  expect(await resolveCodexImage('other', undefined, plan)).toBeUndefined();
-  expect(await resolveCodexImage(undefined, undefined, plan)).toBeUndefined();
   expect((await estimateModelPrice(quote, 'other')).credits).toBeUndefined();
-  expect(send).not.toHaveBeenCalled();
+  allowed.mockResolvedValue(true);
+  vi.stubEnv('CODEX_SUBSCRIPTION_RELAY_URL', '');
+  expect(await resolveCodexImage('member', flare, plan)).toBeUndefined();
 });
-it.each([flare, sunburst] as const)('only admits verified exact tier %s and rejects a different receipt', async model => {
-  const selected = planImageGeneration({ prompt, model });
-  expect(await resolveCodexImage('member', model, selected)).toBeUndefined();
-  vi.stubEnv('CODEX_IMAGE_VERIFIED_TIERS', model);
-  const exact = await resolveCodexImage('member', model, selected);
-  expect(exact?.expected).toBe(model);
-  expect(await estimateModelPrice({ ...quote, model }, 'member')).toMatchObject({ credits: 0, model });
-  send.mockResolvedValueOnce(await receipt(CODEX_IMAGE));
-  await expect(generateCodexImage(exact!, selected.request)).rejects.toThrow(/unconfirmed/);
-  send.mockResolvedValueOnce(await receipt(model));
-  expect(await generateCodexImage(exact!, selected.request)).toMatchObject({ model, provider: 'codex-subscription' });
-  expect(JSON.parse(send.mock.calls[1][1].body).tools[0].model).toBe(model);
+it('requests Flare but accepts only the expected Codex alias, without paid retry', async () => {
+  send.mockResolvedValueOnce(await receipt(sunburst));
+  await expect(generateCodexImage(route, plan.request)).rejects.toThrow(/unconfirmed/);
+  expect(JSON.parse(send.mock.calls[0][1].body).tools[0].model).toBe(flare);
+  expect(paid).not.toHaveBeenCalled();
 });
 it.each([{ aspectRatio: '16:9' }, { imageResolution: '2K' }, { imageQuality: 'high' }, { imageReasoningEffort: 'low' },
   { outputFormat: 'gif' }, { outputFormat: 'svg' }, { outputFormat: 'webp' }, { background: 'transparent' }, { isNsfw: true }] as const)(
@@ -70,11 +66,11 @@ async function receipt(model: string) {
   return new Response([{ type: 'response.output_item.done', item }, { type: 'response.completed', response }]
     .map(event => 'data: ' + JSON.stringify(event)).join('\r\n\r\n'));
 }
-it('keeps edit input order, accepts an empty final output after item.done and identifies the exact tier', async () => {
-  send.mockResolvedValueOnce(await receipt(flare));
+it('keeps edit input order, accepts an empty final output after item.done and identifies the actual alias', async () => {
+  send.mockResolvedValueOnce(await receipt(CODEX_IMAGE));
   const base = 'https://example.com/base.png', ref = 'https://example.com/style.png';
   const result = await editImage({ editPrompt: prompt, codexImage: route }, { currentImage: base, referenceImages: [ref] });
-  expect(result).toMatchObject({ success: true, usedModel: flare, usage: { modelId: flare, provider: 'codex-subscription' } });
+  expect(result).toMatchObject({ success: true, usedModel: CODEX_IMAGE, usage: { modelId: CODEX_IMAGE, provider: 'codex-subscription' } });
   expect(JSON.parse(send.mock.calls[0][1].body).input[0].content.slice(1).map((x: {image_url:string}) => x.image_url)).toEqual([base, ref]);
   expect(paid).not.toHaveBeenCalled();
 });
