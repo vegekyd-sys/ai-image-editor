@@ -1,6 +1,7 @@
 import { activeSkillNameFromPrompt } from './template-skill-video-model';
 import { isOpenAIDirectFallbackError, isOpenAIQuotaExhausted, markOpenAIDirectExhausted, refreshOpenAIDirectBudget } from './openai-direct';
 import { streamText } from 'ai';
+import { withModelIdleTimeout } from './agent-model-idle';
 import { CompactionError, createHistoryCompactor, fixedRequestBudget, nativeContinuation, summarizeHistory, type ApplicationCompaction } from './agent-history-compaction';
 import { initializeAgentSnapshotUrls } from './agent-media-index';
 import type { ModelMessage, StepResult, ToolSet } from 'ai';
@@ -797,7 +798,7 @@ export async function* runMakaronAgent(
         ? Object.keys(tools).filter((toolName) => !recoveryBlockedTools.has(toolName))
         : undefined;
       result = (streamText as any)({
-      model: runtime.model,
+      model: withModelIdleTimeout(runtime.model, streamIdleTimeoutMs),
       system: [{
         role: 'system',
         content: systemPrompt,
@@ -884,13 +885,6 @@ export async function* runMakaronAgent(
       // the SDK retry internally turns one timed-out model call into several
       // invisible calls before the runner can switch providers.
       ...(options?.execution ? { maxRetries: 0 } : {}),
-      // A long coding step may stream valid source for several minutes. Only
-      // an actually idle model stream is timed out. Tool implementations own
-      // their domain-specific timeouts; the attempt budget drains at a safe
-      // step boundary above instead of aborting active work.
-      timeout: {
-        chunkMs: streamIdleTimeoutMs,
-      },
       ...(options?.abortSignal ? { abortSignal: options.abortSignal } : {}),
       providerOptions: getAgentProviderOptions(runtime, {
         compactAtTokens: sendHistory ? policy.providerCompactAtTokens : undefined,
