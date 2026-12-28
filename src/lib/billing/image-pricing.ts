@@ -29,6 +29,7 @@ export async function quoteImage(model: ActiveImageModelId, input: ImagePricingI
   const billingId = pricing.kind === 'usage_only' ? pricing.billingId() : pricing.billingId;
   const rate = await getTokenRate(billingId);
   if (rate?.model_id !== billingId || !Number.isFinite(rate.markup) || rate.markup <= 0) throw unavailable();
+  if (model === 'gemini' && ![rate.input_per_1m, rate.output_per_1m].every(value => Number.isFinite(value) && value > 0)) throw unavailable();
   if (pricing.kind === 'usage_only') {
     return { status: 'usage_only', minimumBalance: pricing.minimumBalance, priceVersion: rate.updated_at };
   }
@@ -47,8 +48,8 @@ function unavailable() {
 
 export async function imageAdmissionCredits(model: ActiveImageModelId, input: ImagePricingInput): Promise<number> {
   const { pricing } = getImageModelRegistration(model);
-  // Keep the legacy minimum-balance admission for actual-usage models.
-  if (pricing.kind === 'usage_only') return pricing.minimumBalance;
+  // Require the GA tariff before submission even when only the minimum balance is reserved.
+  if (pricing.kind === 'usage_only' && model !== 'gemini') return pricing.minimumBalance;
   const quote = await quoteImage(model, input);
   if (quote.status === 'usage_only') return quote.minimumBalance;
   return quote.credits;

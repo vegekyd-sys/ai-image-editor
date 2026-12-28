@@ -35,16 +35,17 @@ describe('Gemini multi-reference usage through the real backend', () => {
     const result = await backend.generate(request);
     expect(result.image).toMatch(/^data:image\/jpeg;base64,/);
     expect(result.usage).toEqual({ inputTokens: 600, outputTokens: 1120, providerCostUsd: 0.042,
-      modelId: id === 'gemini' ? 'google/gemini-3.1-flash-image-preview' : 'google/gemini-3.1-flash-lite-image' });
+      modelId: id === 'gemini' ? 'google/gemini-3.1-flash-image' : 'google/gemini-3.1-flash-lite-image' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('preserves direct Google usage including charged thinking tokens', async () => {
     const { image, request } = await setup('google');
     google.mockResolvedValue({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/jpeg', data: image.split(',')[1] } }] } }],
-      usageMetadata: { promptTokenCount: 600, candidatesTokenCount: 1100, thoughtsTokenCount: 20 } });
+      usageMetadata: { promptTokenCount: 600, candidatesTokenCount: 1100, thoughtsTokenCount: 20,
+        candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 1000 }] } });
     const result = await (await import('@/lib/models/gemini')).geminiBackend.generate(request);
-    expect(result.usage).toEqual({ inputTokens: 600, outputTokens: 1120, modelId: 'gemini-3.1-flash-image-preview' });
+    expect(result.usage).toEqual({ inputTokens: 600, outputTokens: 1120, modelId: 'gemini-3.1-flash-image', providerCostUsd: 0.06066 });
     expect(google).toHaveBeenCalledTimes(1);
   });
 
@@ -60,9 +61,8 @@ describe('Gemini multi-reference usage through the real backend', () => {
   it('does not invent zero usage when a provider omits usage', async () => {
     const { image, request, fetchMock } = await setup('openrouter');
     fetchMock.mockResolvedValue(Response.json({ choices: [{ message: { images: [{ image_url: { url: image } }] } }] }));
-    const result = await (await import('@/lib/models/gemini')).geminiBackend.generate(request);
-    expect(result.image).toBeTruthy();
-    expect(result.usage).toBeUndefined();
+    await expect((await import('@/lib/models/gemini')).geminiBackend.generate(request)).rejects.toThrow(/usage/);
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('retains successful single-image fallback usage', async () => {

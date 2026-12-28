@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getTipsLanguageInstruction } from '@/lib/locales';
 
 vi.mock('@/lib/prompts/enhance.md', () => ({ default: '' }));
 vi.mock('@/lib/prompts/creative.md', () => ({ default: '' }));
@@ -23,6 +24,19 @@ async function setup(tips: unknown[]) {
 }
 
 describe('Tips complete instructions survive streaming', () => {
+  it.each([
+    ['enhance', 'minimal'], ['captions', 'minimal'], ['creative', 'high'], ['wild', 'high'],
+  ] as const)('sends a supported effort for %s even with a stale medium override', async (category, effort) => {
+    vi.stubEnv('TIPS_THINKING', 'medium');
+    const { fetch, streamTipsByCategory } = await setup([{ label: '星空', desc: '背景点缀星光', editPrompt: 'Add stars.' }]);
+    const results = [];
+    for await (const tip of streamTipsByCategory('data:image/jpeg;base64,YQ==', category, undefined, 1)) results.push(tip);
+    expect(results).toHaveLength(1);
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.model).toBe('google/gemini-3.1-flash-image');
+    expect(body.reasoning.effort).toBe(effort);
+  });
+
   it.each(['creative', 'wild'] as const)('uses the requested %s category without paid repair', async category => {
     const source = [1, 2].map(i => ({ emoji: '🐈', label: `建议${i}`, desc: '场景中的创意变化', editPrompt: `Keep the subject. Add a cat ${i}.` }));
     const { fetch, streamTipsByCategory } = await setup(source);
@@ -30,6 +44,26 @@ describe('Tips complete instructions survive streaming', () => {
     for await (const tip of streamTipsByCategory('data:image/jpeg;base64,YQ==', category)) if (tip.editPrompt) tips.push(tip);
     expect(tips).toEqual(source.map(tip => ({ ...tip, category })));
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['google', 'openrouter'])('keeps language instructions in the %s system message', async provider => {
+    const source = [{ label: 'Sunny', desc: 'Add sunshine', editPrompt: 'Add a sunbeam.' }];
+    const { fetch, streamTipsByCategory } = await setup(source);
+    vi.stubEnv('TIPS_PROVIDER', provider);
+    if (provider === 'google') {
+      fetch.mockReset().mockResolvedValueOnce(Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(source) }] } }] }));
+    }
+    const results = [];
+    for await (const tip of streamTipsByCategory('data:image/jpeg;base64,YQ==', 'creative', undefined, 1, [], 'en')) results.push(tip);
+    expect(results[0].label).toBe('Sunny');
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    const system = provider === 'google' ? body.systemInstruction.parts[0].text : body.messages[0].content;
+    const user = provider === 'google' ? body.contents[0].parts[1].text : body.messages[1].content[1].text;
+    expect(system).toContain(getTipsLanguageInstruction('en'));
+    expect(user).not.toContain(getTipsLanguageInstruction('en'));
+    expect(user).toContain('follow every rule below');
+    expect(user).toContain('2-3 English words');
+    expect(user).not.toMatch(/[一-龥]/);
   });
 
   it('decodes escaped labels so partials do not create duplicate suggestions', async () => {

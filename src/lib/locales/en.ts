@@ -877,7 +877,7 @@ const en = {
   'model.tab.video': 'Video',
   'model.tab.agent': 'Agent',
   'model.gemini.name': 'Nano Banana 2',
-  'model.gemini.desc': 'Classic Nano Banana 2, available for manual selection.',
+  'model.gemini.desc': 'Classic Nano Banana 2, powered by the stable Gemini 3.1 Flash Image model.',
   'model.geminiLite.name': 'Nano Banana 2 Lite',
   'model.gemini3.name': 'Nano Banana 3',
   'model.gemini3.desc': 'Precise local edits, transparent PNG and SVG with editable text, up to 8K',

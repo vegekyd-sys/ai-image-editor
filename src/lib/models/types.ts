@@ -65,7 +65,7 @@ export interface GenerateImageRequest extends ImageGenerationOptions {
 export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
-  modelId: string;          // full model ID for billing (e.g. 'gemini-3.1-flash-image-preview')
+  modelId: string;          // full model ID for billing (e.g. 'gemini-3.1-flash-image')
   /** Provider-reported exact routed cost when available (for example OpenRouter). */
   providerCostUsd?: number;
   /** Actual provider used. Codex subscription usage is not billed as Makaron API usage. */

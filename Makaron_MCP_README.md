@@ -26,10 +26,10 @@ AI 图片编辑/生成。支持 4 种 skill 模板。
 | `image` | string | | 输入图片：本地文件路径（stdio 模式）、URL、或 base64 data URL。省略则为文生图模式 |
 | `editPrompt` | string | ✅ | 英文编辑指令 |
 | `skill` | string | | `enhance` / `creative` / `wild` / `captions` |
-| `model` | string | | 指定生图模型：`gemini`（默认）/ `qwen` / `pony` / `wai` / `openai`，见下方说明 |
-| `referenceImages` | string[] | | 参考图数组（最多 3 张）；需要按原图修复时，把原图放这里 |
+| `model` | string | | 省略时使用 Auto。可选 `gemini`、`gemini-3`、`gemini-2.1`、`gemini-lite` 等，完整列表见工具能力表 |
+| `referenceImages` | string[] | | 参考图数组。含底图在内，经典 Nano Banana 2、2.1 和 3 最多 14 张 |
 | `aspectRatio` | string | | 目标比例，如 `"4:5"` |
-| `background` | string | | `auto` / `opaque` / `transparent`；透明输出严格走 GPT Image 2，provider 未返回真实 PNG/WebP alpha 时失败，不降级为不透明图片 |
+| `background` | string | | `auto` / `opaque` / `transparent`；需要透明 PNG 时可指定 `gemini-3`，保留真实 alpha |
 
 FLUX 3.1 Image 用 `model: "flux-3.1-image"` 指定。支持 1K、2K、4K 的 JPEG/PNG 与最多 10 张 HTTPS 参考原图。省略 `imageQuality` 或设为 `low` 即走 BFL 原厂 Fast，`high` 选择 Quality。可选 `flux31BoundingBoxes` 用 0–1 的坐标指定物体位置或编辑对象。请为每次生成提供稳定的 `imageRequestId` UUID。
 
@@ -48,30 +48,12 @@ FLUX 3.1 Image 用 `model: "flux-3.1-image"` 指定。支持 1K、2K、4K 的 JP
 - `wild` — 夸张变形画面中已有的物品
 - `captions` — 添加写实风格的文字叠加
 
-**Model 说明：**
-- `gemini`（默认）— Gemini Flash，img2img + txt2img + 多参考图，质量最稳定
-- `qwen` — Qwen Edit via ComfyUI，img2img + txt2img，enhance 类推荐，Gemini 内容审核拒绝时可用 qwen 重试
-- `pony` — Pony SDXL via ComfyUI，**仅 txt2img**（无输入图片的纯文生图，anime 风格）
-- `wai` — WAI-Illustrious SDXL via ComfyUI，**仅 txt2img**（illustrious 风格）
-- `openai` — OpenAI Image 2（gpt-image-2），设计/排版/海报/文字类最强，img2img + txt2img，~50s，premium 定价
+**模型选择**
 
-**Skill → Model 路由（MCP 层自动处理）：**
-
-| 场景 | skill | model | MCP 内部行为 |
-|------|-------|-------|-------------|
-| 美化/增强/调色/通透感 | `enhance` | 自动 | model-router 已 enhance 优先 qwen |
-| 加创意元素（趣味物件） | `creative` | 自动 | 强制 gemini + skill；失败→qwen 无 skill 重试 |
-| 夸张变形/脑洞大开 | `wild` | 自动 | 强制 gemini + skill；失败→qwen 无 skill 重试 |
-| 加文字/字幕/标题 | `captions` | 自动 | 强制 gemini + skill；失败→qwen 无 skill 重试 |
-| 文生图（所有风格含二次元） | 省略 | 省略 | gemini→qwen 自动 fallback，默认即可 |
-| 用户指定 pony/wai | 省略 | `pony`/`wai` | 仅用户主动说"用pony"时才传，仅 txt2img |
-| NSFW/敏感内容编辑 | 省略 | `qwen` | Gemini 会拒绝，直接指定 qwen |
-| 设计/排版/海报/文字渲染 | 省略 | `openai` | 文字渲染和版式设计最强，premium 价格 |
-| 不确定 | 省略 | 省略 | 自动路由 + fallback |
-
-**为什么 creative/wild/captions 强制走 gemini？** 这些 skill 会注入结构化 `.md` 模板指导 AI 生图。Qwen 无法消化中文 `.md` 模板（除 enhance 外效果极差），所以 MCP 层强制先走 gemini。如果 gemini 失败（如内容审核拒绝），则去掉 skill 用 qwen 的干净 editPrompt 重试。
-
-显式指定 `model` 参数时，MCP 不做强制路由，直接用指定模型。
+- 省略模型时 Auto 优先使用 GPT Image 2.6 Flare，并按画布和输出要求选择兼容模型。
+- `gemini` 对应经典 Nano Banana 2，走 Gemini 3.1 Flash Image 正式版。旧 Flash Preview 名称在输入时兼容。显式请求 Nano Banana Pro 将提示重新选模型。
+- `gemini-3` 或 `nano-banana` 对应 Nano Banana 3。`gemini-2.1` 和 `gemini-lite` 分别对应 Nano Banana 2.1 和 Lite。
+- `skill` 表达编辑方向。请把技能模板的具体编辑要求写入 `editPrompt`。需要特定模型时显式指定 `model`。敏感项目按 `isNsfw` 规则使用 Qwen Spicy。
 
 ### `makaron_rotate_camera`
 

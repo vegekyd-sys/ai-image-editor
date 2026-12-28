@@ -63,16 +63,13 @@ export async function getAllTokenRates(): Promise<TokenRate[]> {
   }
 }
 
-/**
- * Look up token rate for a model. Tries exact match first, then prefix match.
- * e.g. "gemini-3.1-flash-image-preview" matches "gemini-3.1-flash-image-preview" exactly,
- * or "gemini-3.1-flash" as a prefix.
- */
+// Exact IDs for metered media. Legacy text families may match a version prefix.
 export async function getTokenRate(modelId: string): Promise<TokenRate | null> {
   const all = await getAllTokenRates()
   // Exact match
   const exact = all.find(r => r.model_id === modelId)
   if (exact) return exact
+  if (/^(?:google\/)?gemini-(?:3\.1-flash|3-pro)-image(?:-preview)?(?::text)?$/.test(modelId)) return null
   if (isGpt63AstraBillingId(modelId)) return null
   if (modelId === 'deepseek/deepseek-flash' || modelId === 'x-ai/grok-4.7') return null
   if (/^(?:google\/)?gemini-nano-banana-(?:2\.1|3)(?::text)?$/.test(modelId)) return null

@@ -289,9 +289,9 @@ Reopen makaron.app
 
 ### Tips Generation
 
-- **Model**: Gemini 3.1 Flash Image Preview (via OpenRouter); reasoning effort uses category defaults and can be overridden with `TIPS_THINKING`
-- **Speed**: ~3-5s for all 6 text suggestions (3 parallel category calls)
-- **Strategy**: `.md` template files (enhance.md / creative.md / wild.md) are the single source of truth
+- Nano Banana 2 GA (`gemini-3.1-flash-image`) generates text and repairs missing edit prompts through Google. Creative and wild use high thinking, enhance and captions use minimal.
+- The editor requests two suggestions per category. Each category settles independently at the text rate, including thinking tokens.
+- Four prompt templates define the categories in `enhance.md`, `creative.md`, `wild.md` and `captions.md`.
 - **Quality**: V42 average 7.3/10; V34 historical best 8.03/10
 - **Three-question self-check framework** (replacing banned-list approach, validated V8+):
   - Creative: Why this element? (causal) / Mood match? / Too generic?
@@ -300,8 +300,8 @@ Reopen makaron.app
 
 ### Image Generation (Preview / Edit)
 
-- **Model**: Gemini 3.1 Flash Image Preview (via OpenRouter), reasoning: minimal
-- **Speed**: ~11-19s per image
+- Tips previews use Nano Banana 3, including enhance and transparency. Explicitly marked sensitive projects retain the dedicated Qwen Spicy route.
+- The classic Nano Banana 2 option uses Flash Image GA. Normal Auto selection continues to prefer Flare.
 - **Input**: Max 2048px (client-side compressed), prioritize Supabase URL over base64
 - **Output**: JPEG (Sharp quality 95, converted from PNG via `ensureJpeg`)
 - **Multi-image reference**: Original + current version sent together for face preservation
@@ -348,7 +348,7 @@ Reopen makaron.app
 
 | Route | Function | Max Duration |
 |-------|----------|-------------|
-| `POST /api/tips` | SSE stream of 6 Tips (Gemini Flash) | 60s |
+| `POST /api/tips` | SSE stream of settled suggestions per category (Nano Banana 2 GA) | 120s |
 | `POST /api/agent` | SSE stream agent conversation (GPT-5.6 + Gemini tools) | 120s |
 | `POST /api/preview` | Stateless single-shot image edit (Gemini) | 120s |
 | `POST /api/rotate` | Camera angle rotation (HuggingFace/fal.ai) | 300s |
@@ -362,13 +362,13 @@ Reopen makaron.app
 User Photo
     |
     v
-Gemini 3.1 Flash (OpenRouter) ← Tips text + editPrompt generation
+Nano Banana 2 GA (Google) ← Tips text + editPrompt generation
     |
     v
 editPrompt (always English)
     |
     v
-Gemini 3.1 Flash (OpenRouter) ← Image generation / editing
+Nano Banana 3 (Google) ← Standard Tips preview image
     |
     v
 Edited Image (JPEG, Sharp quality 95)

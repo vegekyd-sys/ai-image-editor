@@ -1167,7 +1167,7 @@ const zhHant = {
   'model.tab.image': '圖片',
   'model.tab.video': '影片',
   'model.tab.agent': 'Agent',
-  'model.gemini.desc': '經典 Nano Banana 2，可手動選擇。',
+  'model.gemini.desc': '經典 Nano Banana 2，使用 Gemini 3.1 Flash Image 正式版。',
   'model.gemini3.name': 'Nano Banana 3',
   'model.gemini3.desc': '精準局部編輯、透明 PNG 和可編輯文字的 SVG，最高 8K',
   'model.gemini21.name': 'Nano Banana 2.1',

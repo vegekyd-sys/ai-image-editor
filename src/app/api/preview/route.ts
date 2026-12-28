@@ -4,15 +4,12 @@ import { parseImageDataUrl, uploadImage } from '@/lib/supabase/storage';
 import { NextRequest } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { generateImage } from '@/lib/model-router';
-import { normalizeImageModelId, planImageGeneration } from '@/lib/image-model-capabilities';
-import { generateTipsPreviewImageOpenRouter, TIPS_PREVIEW_IMAGE_MODEL } from '@/lib/gemini';
-import { NanoBanana21RequestError, NANO_BANANA_21_MODEL } from '@/lib/models/nano-banana-21';
+import { planImageGeneration } from '@/lib/image-model-capabilities';
+import { TIPS_IMAGE_ID } from '@/lib/nano-banana-routing';
 import { requireCredits, deductByTokens, deductCredits, isBillingEnabled } from '@/lib/billing/credits';
-import { NANO_BANANA_3_ID } from '@/lib/nano-banana-3-options';
 import { NanoBanana3RequestError } from '@/lib/models/nano-banana-3';
 import { imageAdmissionCredits } from '@/lib/billing/image-pricing';
 import { imagePricingInput } from '@/lib/billing/image-pricing-policy';
-import { getTokenRate } from '@/lib/billing/token-rates';
 import { getToolPrice } from '@/lib/billing/pricing';
 import { FREE_MEDIA_ENABLED } from '@/lib/free-media-policy';
 
@@ -72,15 +69,11 @@ export async function POST(req: NextRequest) {
       if (!project) return Response.json({ error: 'Project not found' }, { status: 404 });
     }
 
-    const transparent = background === 'transparent';
-    const spicyFirst = isNsfw === true || (!transparent && category === 'enhance');
-    const tipsModel = normalizeImageModelId(TIPS_PREVIEW_IMAGE_MODEL);
-    const nano21Preview = tipsModel === 'gemini-2.1';
-    const model = spicyFirst ? 'qwen-spicy' : !transparent && tipsModel === NANO_BANANA_3_ID ? NANO_BANANA_3_ID : undefined;
-    const routePlan = transparent || model
-      ? planImageGeneration({ image, prompt: editPrompt, aspectRatio, background, category, isNsfw, model })
-      : undefined;
-    if (routePlan?.model === NANO_BANANA_3_ID && await isBillingEnabled()) {
+    // Only an explicit project safety flag can bypass Nano Banana 3. Category,
+    // transparency and legacy Preview overrides never select a different model.
+    const model = isNsfw === true ? 'qwen-spicy' : TIPS_IMAGE_ID;
+    const routePlan = planImageGeneration({ image, prompt: editPrompt, aspectRatio, background, category, isNsfw: isNsfw === true, model });
+    if (routePlan.model === TIPS_IMAGE_ID && await isBillingEnabled()) {
       let credits: number;
       try {
         credits = await imageAdmissionCredits(routePlan.model, imagePricingInput(routePlan.request));
@@ -89,24 +82,8 @@ export async function POST(req: NextRequest) {
       }
       const check = await requireCredits(user.id, credits);
       if (!check.ok) return check.response;
-    } else if (routePlan?.model.startsWith('gpt-image-2.6') && await isBillingEnabled()) {
-      const rate = await getTokenRate(routePlan.model);
-      if (!rate || !Number.isFinite(rate.markup) || rate.markup <= 0) {
-        return Response.json({ error: 'GPT Image 2.6 pricing is not configured.', code: 'pricing_unavailable' }, { status: 503 });
-      }
-      const check = await requireCredits(user.id, 5);
-      if (!check.ok) return check.response;
-    } else if ((routePlan?.model === 'gemini-2.1' || (!transparent && !spicyFirst && nano21Preview)) && await isBillingEnabled()) {
-      const rate = await getTokenRate(NANO_BANANA_21_MODEL);
-      if (!rate || rate.model_id !== NANO_BANANA_21_MODEL || !Number.isFinite(rate.markup) || rate.markup <= 0) {
-        return Response.json({ error: 'Nano Banana 2.1 pricing is not configured.', code: 'pricing_unavailable' }, { status: 503 });
-      }
-      const check = await requireCredits(user.id, Math.ceil((0.0336 + 1120 * 1.5 / 1_000_000) * rate.markup / 0.01));
-      if (!check.ok) return check.response;
-    } else if (!routePlan || routePlan.model === 'qwen-spicy') {
-      // The first provider determines the initial quote. A failed Lite attempt
-      // gets a separate Spicy preflight before the more expensive fallback.
-      const toolName = spicyFirst ? 'edit_image_qwen-spicy' : 'preview';
+    } else if (routePlan.model === 'qwen-spicy') {
+      const toolName = 'edit_image_qwen-spicy';
       const price = await getToolPrice(toolName);
       if (!price) return Response.json({ error: `${toolName} pricing is unavailable`, code: 'pricing_unavailable' }, { status: 503 });
       const check = await requireCredits(user.id, price.isFree ? 0 : price.credits);
@@ -119,31 +96,10 @@ export async function POST(req: NextRequest) {
       return Response.json({ image });
     }
 
-    let liteResult: Awaited<ReturnType<typeof generateTipsPreviewImageOpenRouter>> = { image: null };
-    let previewBlocked = false;
-    if (!routePlan) {
-      try {
-        liteResult = await generateTipsPreviewImageOpenRouter(image, editPrompt, aspectRatio);
-        if (nano21Preview && !liteResult.image) throw new NanoBanana21RequestError('Nano Banana 2.1 returned no image.');
-      } catch (error) {
-        if (nano21Preview && !(error instanceof NanoBanana21RequestError && error.contentBlocked)) {
-          return Response.json({ error: 'Preview did not complete. Do not retry automatically.', code: 'preview_generation_failed' }, { status: 503 });
-        }
-        previewBlocked = nano21Preview;
-        console.warn('[preview] Preview rejected; checking Spicy fallback:', error);
-      }
-    }
-    if (!liteResult.image && !routePlan) {
-      // generateImage may fall back from Gemini to Spicy. Never submit that
-      // paid fallback using only the cheaper Lite preview balance check.
-      const spicyPrice = await getToolPrice('edit_image_qwen-spicy');
-      if (!spicyPrice) return Response.json({ error: 'Qwen Spicy pricing is unavailable', code: 'pricing_unavailable' }, { status: 503 });
-      const check = await requireCredits(user.id, spicyPrice.isFree ? 0 : spicyPrice.credits);
-      if (!check.ok) return check.response;
-    }
-    const result = liteResult.image
-      ? { image: liteResult.image, model: nano21Preview ? 'gemini-2.1' as const : 'gemini' as const, fallbackUsed: false, contentBlocked: undefined, usage: liteResult.usage }
-      : await generateImage(routePlan?.request ?? { image, prompt: editPrompt, aspectRatio, background, category, isNsfw, model: 'qwen-spicy' });
+    const started = Date.now();
+    const result = await generateImage(routePlan.request);
+    const duration = Date.now() - started;
+    const timing = { 'Server-Timing': `image;dur=${duration};desc="${result.model}"` };
 
     // Do not return a generated image until its debit and usage log commit.
     // Token usage can be billable even when the provider returned no image.
@@ -155,14 +111,14 @@ export async function POST(req: NextRequest) {
           result.usage.modelId,
           result.usage.inputTokens,
           result.usage.outputTokens,
+          duration,
           undefined,
           undefined,
-          undefined,
-          'providerCostUsd' in result.usage ? result.usage.providerCostUsd : undefined,
+          result.usage.providerCostUsd,
         );
       } else if (result.image) {
-        if (result.model === NANO_BANANA_3_ID) throw new Error('Nano Banana 3 usage receipt required');
-        const toolName = result.model === 'gemini' ? 'preview' : `edit_image_${result.model}`;
+        if (result.model === TIPS_IMAGE_ID) throw new Error('Nano Banana 3 usage receipt required');
+        const toolName = `edit_image_${result.model}`;
         await deductCredits(user.id, null, toolName);
       }
     } catch (error) {
@@ -174,11 +130,11 @@ export async function POST(req: NextRequest) {
     }
 
     if (!result.image) {
-      const transparentUnavailable = routePlan?.request.background === 'transparent';
+      const transparentUnavailable = routePlan.request.background === 'transparent';
       return new Response(
         JSON.stringify({
           error: transparentUnavailable
-            ? 'Transparent preview is unavailable from the configured GPT Image 2.5 provider. No opaque fallback was returned.'
+            ? 'Transparent preview is unavailable. No opaque fallback was returned.'
             : 'Failed to generate preview',
           code: transparentUnavailable ? 'transparent_provider_unavailable' : 'preview_generation_failed',
         }),
@@ -188,12 +144,12 @@ export async function POST(req: NextRequest) {
 
     const original = result.image;
     const metadata = {
-      contentBlocked: result.contentBlocked || previewBlocked || undefined,
-      background: routePlan?.request.background,
-      adjustments: routePlan?.adjustments,
+      contentBlocked: result.contentBlocked || undefined,
+      background: routePlan.request.background,
+      adjustments: routePlan.adjustments,
     };
     if (!projectId || !req.headers.get('accept')?.includes('application/x-ndjson')) {
-      return Response.json({ image: original, ...metadata });
+      return Response.json({ image: original, ...metadata }, { headers: timing });
     }
 
     // Deliver the display image as soon as it's encoded. The full-size upload
@@ -216,6 +172,7 @@ export async function POST(req: NextRequest) {
       cancel() { cancelled = true; },
     }), {
       headers: {
+        ...timing,
         'Content-Type': 'application/x-ndjson',
         'Cache-Control': 'no-store',
         'X-Accel-Buffering': 'no',
