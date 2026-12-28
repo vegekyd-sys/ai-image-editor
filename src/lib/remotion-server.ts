@@ -16,7 +16,7 @@ import type { DesignPayload } from '@/types';
 import { hasRemotionAudioSources } from '@/lib/remotion-audio';
 import { resolveRemotionFontManifestUrlForDesign } from '@/lib/remotion-font-resolver';
 import { normalizeRemotionTextValue } from '@/lib/remotion-text-normalization';
-import { collectPreviewMediaSources, localizePreviewMedia, PREVIEW_MEDIA_PREFETCH_SCRIPT } from './remotion-preview-media';
+import { collectPreviewMediaSources, localizePreviewMedia, PREVIEW_MEDIA_PREFETCH_SCRIPT, type PreviewMediaSource } from './remotion-preview-media';
 import { PREVIEW_BATCH_SCRIPT } from './remotion-preview-batch';
 import {readPreviewCheckpoint,writePreviewCheckpoint} from './remotion-preview-checkpoint';
 import { resolveCompositionAudioForRender, type ProjectAudioScope } from './composition-audio.server';
@@ -34,8 +34,7 @@ interface SandboxSession {
   promise: Promise<SandboxInstance>;
 }
 const SANDBOX_LIFETIME_MS = 10 * 60 * 1000;
-async function preparePreviewMedia(design: DesignPayload, sandbox: SandboxInstance, signal: AbortSignal): Promise<DesignPayload> {
-  const sources = collectPreviewMediaSources(design);
+async function preparePreviewMedia(design: DesignPayload, sources: PreviewMediaSource[], sandbox: SandboxInstance, signal: AbortSignal): Promise<DesignPayload> {
   if (!sources.length) return design;
   signal.throwIfAborted();
   await awaitPreviewOperation(sandbox.writeFiles([{ path: '/tmp/makaron-preview-prefetch.mjs', content: Buffer.from(PREVIEW_MEDIA_PREFETCH_SCRIPT) }], {signal}), signal);
@@ -170,11 +169,11 @@ function makePreviewSessions(){return new PreviewSessionCache<SandboxInstance>(
 );}
 const previewSessions=makePreviewSessions();
 
-function previewSessionKey(design: DesignPayload, scope: string): string {
-  return (collectPreviewMediaSources(design).length ? 'media:' : 'text:') + createHash('sha256').update(JSON.stringify([
+function previewSessionKey(sources: PreviewMediaSource[], scope: string): string {
+  return (sources.length ? 'media:' : 'text:') + createHash('sha256').update(JSON.stringify([
     'preview-batch-v1',scope, process.env.REMOTION_SNAPSHOT_ID,
     readEnv('REMOTION_PREVIEW_SANDBOX_VCPUS') || readEnv('REMOTION_SANDBOX_VCPUS') || '4',
-    collectPreviewMediaSources(design).map(source => source.url),
+    sources.map(source => source.url),
   ])).digest('hex');
 }
 
@@ -233,9 +232,10 @@ export async function renderDesignFrames(
     props: design.props || {},
     substitutions: design.fontSubstitutions || {},
   }), frameSignal);
+  const sources = collectPreviewMediaSources(design);
+  const key = options.sandboxScope ? previewSessionKey(sources, options.sandboxScope) : undefined;
   // Retry once if Sandbox is gone (410/expired)
   for (let attempt = 0; attempt < 2; attempt++) {
-    const key = options.sandboxScope ? previewSessionKey(design, options.sandboxScope) : undefined;
     const pool=options.freshSession?makePreviewSessions():previewSessions;
     const lease = key ? pool.acquire(key, () => createPreviewSandbox(key,frameSignal)) : undefined;
     const entry = lease ? {promise:lease.session.value} : await createSandboxSession('preview', frameSignal);
@@ -244,8 +244,8 @@ export async function renderDesignFrames(
       const resumed=resumedSandboxes.get(sandbox);
       if(lease&&resumed)lease.session.resume=resumed.resume;
       const prefetchStart = Date.now();
-      const renderDesign = await preparePreviewMedia(design, sandbox, AbortSignal.any([frameSignal, AbortSignal.timeout(240_000)]));
-      const metrics: PreviewRenderMetrics = {sandboxId:sandbox.sandboxId,reused:lease?.reused || false,prefetchMs:Date.now()-prefetchStart,frameMs:[],sourceCount:collectPreviewMediaSources(design).length,processId:previewProcessId,cacheOrigin:lease?.reused?'warm':resumed?.origin||'cold'};
+      const renderDesign = await preparePreviewMedia(design, sources, sandbox, AbortSignal.any([frameSignal, AbortSignal.timeout(240_000)]));
+      const metrics: PreviewRenderMetrics = {sandboxId:sandbox.sandboxId,reused:lease?.reused || false,prefetchMs:Date.now()-prefetchStart,frameMs:[],sourceCount:sources.length,processId:previewProcessId,cacheOrigin:lease?.reused?'warm':resumed?.origin||'cold'};
       const makeFrameConfig = (frame:number,outputFile:string) => ({
           serveUrl: '/vercel/sandbox/remotion-bundle',
           compositionId: 'dynamic-design',

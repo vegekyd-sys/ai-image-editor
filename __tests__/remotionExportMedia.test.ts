@@ -13,7 +13,7 @@ const exec = promisify(execFile);
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {vi.unstubAllEnvs(); await Promise.all(cleanups.splice(0).map(fn => fn()));});
 
-async function fixture(options: {audioOnly?: boolean; hevc?: boolean; fullRange?: boolean; rotate4k?: boolean; fps?: number; undecodableAudio?: boolean; rejectRange?: boolean} = {}) {
+async function fixture(options: {audioOnly?: boolean; hevc?: boolean; fullRange?: boolean; rotate4k?: boolean; fps?: number; undecodableAudio?: boolean; rejectRange?: boolean; rejectSuffix?: string} = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'export-media-test-'));
   cleanups.push(() => rm(root, {recursive: true, force: true}));
   const ffmpeg = await findFfmpeg(), ffprobe = await findFfprobe();
@@ -34,6 +34,10 @@ async function fixture(options: {audioOnly?: boolean; hevc?: boolean; fullRange?
   const bytes = await readFile(source);
   let fullDownloads = 0;
   const server = createServer((req, res) => {
+    if (options.rejectSuffix && req.url?.endsWith(options.rejectSuffix)) {
+      res.writeHead(500).end();
+      return;
+    }
     const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
     if (options.rejectRange && range) {
       res.writeHead(400).end();
@@ -74,7 +78,7 @@ process.stdout.write(JSON.stringify(json));
     await writeFile(path.join(work,'request.json'),JSON.stringify({action:'prepare',url,fps:30,timeoutMs:20000,...extra}));
     return exec(process.execPath,[script],{cwd:work,env:{...process.env,FFMPEG_PATH:ffmpeg,FFPROBE_PATH:probeBinary},timeout:25000});
   }
-  return {work, source, run, fullDownloads: () => fullDownloads, manifest:async()=>JSON.parse(await readFile(path.join(work,'result.json'),'utf8')) as ExportMediaManifest};
+  return {url, work, source, run, fullDownloads: () => fullDownloads, manifest:async()=>JSON.parse(await readFile(path.join(work,'result.json'),'utf8')) as ExportMediaManifest};
 }
 
 describe('export media preparation runtime', () => {
@@ -167,6 +171,25 @@ function backend() {
   return {store,runner,createRunner:vi.fn(async()=>runner)};
 }
 describe('public export pipeline media contract', () => {
+  it.each([4, 7])('skips a stale comment at source #%i but fails on the same URL in props', async ordinal => {
+    vi.stubEnv('MEDIA_SANDBOX_EXECUTOR', 'local');
+    vi.stubEnv('REMOTION_EXPORT_PREPARE_MEDIA', 'true');
+    vi.stubEnv('FFPROBE_PATH', await findFfprobe());
+    const tail = ',' + 'x'.repeat(248);
+    const {url} = await fixture({fps: 30, rejectSuffix: tail});
+    const clips = Array.from({length: 6}, (_, i) => url + '&clip=' + (i + 1));
+    // The comment URL sorts immediately after its valid signed prefix.
+    const stale = clips[ordinal - 2] + tail;
+    const design = {width: 320, height: 180, props: {clips},
+      code: `// Previous cut: ${stale}\nfunction Design({clips}) { return <Video src={clips[0]}/>; }`};
+    const {store} = backend();
+    const options = {userId: 'owner', store};
+    const result = await prepareRemotionExportMedia(design, options);
+    expect(result.summary).toMatchObject({sources: 6, prepared: 0, workersUsed: 1});
+    expect(result.design).toEqual(design);
+    await expect(prepareRemotionExportMedia({...design, props: {clips: [...clips, stale]}}, options))
+      .rejects.toThrow(new RegExp(`Source HTTP 500\\s+\\[video source #${ordinal}\\]`));
+  }, 30000);
   it('reuses compatible media without changing authored source URLs, trims, or editables', async () => {
     const src = 'https://scenes-ai.com/v1/assets/4k/media?access=private';
     const design = {width:1080,height:1920,code:`<Video src="${src}" trimBefore={540} trimAfter={750}/>`,props:{clip:src,audio:'https://cdn.example/audio.wav'},animation:{fps:30,durationInSeconds:20}};
