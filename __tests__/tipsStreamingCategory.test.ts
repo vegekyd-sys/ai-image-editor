@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getTipsLanguageInstruction } from '@/lib/locales';
 
 vi.mock('@/lib/prompts/enhance.md', () => ({ default: '' }));
 vi.mock('@/lib/prompts/creative.md', () => ({ default: '' }));
@@ -30,6 +31,26 @@ describe('Tips complete instructions survive streaming', () => {
     for await (const tip of streamTipsByCategory('data:image/jpeg;base64,YQ==', category)) if (tip.editPrompt) tips.push(tip);
     expect(tips).toEqual(source.map(tip => ({ ...tip, category })));
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['google', 'openrouter'])('keeps language instructions in the %s system message', async provider => {
+    const source = [{ label: 'Sunny', desc: 'Add sunshine', editPrompt: 'Add a sunbeam.' }];
+    const { fetch, streamTipsByCategory } = await setup(source);
+    vi.stubEnv('TIPS_PROVIDER', provider);
+    if (provider === 'google') {
+      fetch.mockReset().mockResolvedValueOnce(Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(source) }] } }] }));
+    }
+    const results = [];
+    for await (const tip of streamTipsByCategory('data:image/jpeg;base64,YQ==', 'creative', undefined, 1, [], 'en')) results.push(tip);
+    expect(results[0].label).toBe('Sunny');
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    const system = provider === 'google' ? body.systemInstruction.parts[0].text : body.messages[0].content;
+    const user = provider === 'google' ? body.contents[0].parts[1].text : body.messages[1].content[1].text;
+    expect(system).toContain(getTipsLanguageInstruction('en'));
+    expect(user).not.toContain(getTipsLanguageInstruction('en'));
+    expect(user).toContain('follow every rule below');
+    expect(user).toContain('2-3 English words');
+    expect(user).not.toMatch(/[一-龥]/);
   });
 
   it('decodes escaped labels so partials do not create duplicate suggestions', async () => {

@@ -71,8 +71,7 @@ describe('Agent locale isolation', () => {
     expect(runRoute).not.toContain('withLocale')
     expect(agent).not.toContain('function withLocale')
     expect(tips).not.toContain('localizedUserText')
-    expect(tips).toContain('{ text: `${userText}${promptSuffix}` }')
-    expect(tips).toContain("{ type: 'text', text: `${userText}${getJsonFormatSuffix(locale)}` }")
+    expect(tips).toContain('prompt: userText + getJsonFormatSuffix(locale)')
   })
 
   it('removes Chinese prompt inertia from English chat and tips while preserving Chinese chat', () => {
