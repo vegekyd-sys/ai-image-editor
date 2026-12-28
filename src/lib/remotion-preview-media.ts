@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { parse } from '@babel/parser';
 import type { DesignPayload } from '@/types';
 
 export interface PreviewMediaSource { url: string; path: string }
@@ -12,6 +13,31 @@ function isVideoSource(value: string): boolean {
   } catch { return false; }
 }
 
+// Scan a temporary copy only. Babel distinguishes comments from slashes in
+// strings, template literals, regular expressions and JSX.
+function codeWithoutComments(code: string): string {
+  if (!code?.includes('http')) return code;
+  try {
+    const { comments } = parse(code, {
+      sourceType: 'unambiguous', plugins: ['jsx', 'typescript'],
+      allowReturnOutsideFunction: true, attachComment: false, errorRecovery: true,
+    });
+    if (!comments?.length) return code;
+    const parts: string[] = [];
+    let offset = 0;
+    for (const { start, end } of comments) {
+      if (start === undefined || end === undefined) continue;
+      parts.push(code.slice(offset, start));
+      offset = end;
+    }
+    parts.push(code.slice(offset));
+    return parts.join(' ');
+  } catch {
+    // Preserve existing media discovery for fragments Babel cannot parse.
+    return code;
+  }
+}
+
 export function collectPreviewMediaSources(design: Pick<DesignPayload, 'code' | 'props'>): PreviewMediaSource[] {
   const urls = new Set<string>();
   function collect(value: unknown): void {
@@ -20,7 +46,8 @@ export function collectPreviewMediaSources(design: Pick<DesignPayload, 'code' | 
     } else if (Array.isArray(value)) value.forEach(collect);
     else if (value && typeof value === 'object') Object.values(value).forEach(collect);
   }
-  collect(design.code); collect(design.props);
+  collect(codeWithoutComments(design.code));
+  collect(design.props);
   return [...urls].sort().map(url => ({
     url,
     path: `/makaron-preview-media/${createHash('sha256').update(url).digest('hex')}.mp4`,

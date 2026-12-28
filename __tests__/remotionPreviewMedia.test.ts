@@ -19,6 +19,26 @@ async function fixture(respond: RequestListener) {
  return {root,script,sources,run:(limit=100,timeout=2000)=>exec(process.execPath,[script,JSON.stringify(sources),root,String(limit),'200',String(timeout)])};
 }
 describe('Sandbox preview media reuse',()=>{
+ it('ignores only real TSX comments, keeping signed URLs in code, templates and nested props',()=>{
+  const literal='https://cdn.example/literal.mp4?sig=a//b/*c*/d';
+  const template='https://cdn.example/template.mov';
+  const jsx='https://cdn.example/live.webm';
+  const prop='https://scenes-ai.com/v1/assets/asset/media?access=a//b';
+  const code=[
+   '// https://cdn.example/old.mp4?sig=previous,history',
+   '/* disabled clip',
+   '   https://cdn.example/old.mov */',
+   `const src: string = "${literal}"; // https://cdn.example/old.webm`,
+   'const text = `// ' + template + ' ${/* https://cdn.example/old.m4v */ src}`;',
+   `return <>{/* ${prop},stale */}<Video src="${jsx}"/></>;`,
+  ].join('\n');
+  const sources=collectPreviewMediaSources({code,props:{clips:[{src:prop}]}});
+  expect(sources.map(source=>source.url)).toEqual([literal,template,jsx,prop].sort());
+ });
+ it('keeps discovery for incomplete code that cannot be parsed',()=>{
+  const url='https://cdn.example/current.mp4';
+  expect(collectPreviewMediaSources({code:`const src = "${url}"; function unfinished(`}).map(s=>s.url)).toEqual([url]);
+ });
  it('preserves authored code and timing while mapping duplicate/extensionless sources to one local copy',()=>{
   const url='https://scenes-ai.com/v1/assets/asset/media?access=private';
   const design={code:`const shots=[{src:'${url}',trimBefore:600,trimAfter:668}];`,props:{video:url,audio:'https://cdn.makaron.app/voice.mp3'},width:1080,height:1920};
