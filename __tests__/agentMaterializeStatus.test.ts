@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { Internals } from 'remotion';
 import { materializeStatus, refreshMaterializeStatus } from '@/lib/agent-materialize-status';
 import { materializeAgentExport } from '@/lib/agent-export';
 import type { RemotionExportJob } from '@/lib/remotion-export';
@@ -18,6 +19,27 @@ describe('materialize export status replay', () => {
     expect(result.error).not.toMatch(/private|secret|example|404/);
     expect(materializeStatus({ ...job, status: 'failed', storage_url: null,
       error: 'No frame found at position 33 for source /tmp/video.mp4' }).error).toContain('clip trims');
+  });
+
+  it.each([100, 250, 404.125, 1e+21])('handles Remotion volume %s without overriding infrastructure errors', volume => {
+    let error = '';
+    try { Internals.warnAboutTooHighVolume(volume); } catch (cause) { error = String(cause); }
+    const failed = { ...job, status: 'failed' as const, storage_url: null, error };
+    expect(materializeStatus(failed).error).toContain(`volume of ${volume}`);
+    expect(materializeStatus({ ...failed, error: 'NoSuchBucket ' + error })).toMatchObject({
+      blocked: true, errorCode: 'export_infrastructure',
+    });
+    for (const invalid of ['99.5', '250 PRIVATE']) {
+      const result = materializeStatus({ ...failed, error: error.replace(String(volume), invalid) });
+      expect(result.error).toMatch(/^MP4 render failed/);
+      expect(result.error).not.toContain('PRIVATE');
+    }
+  });
+
+  it('leaves valid gains and unrelated audio failures alone', () => {
+    for (const volume of [0, 1, 2.5, 99.99]) expect(() => Internals.warnAboutTooHighVolume(volume)).not.toThrow();
+    expect(materializeStatus({ ...job, status: 'failed', error: 'Audio volume was set to 250, track missing' }).error)
+      .toContain('Audio resolution failed');
   });
 
   it('observes render completion without rerunning or republishing the tool', async () => {
