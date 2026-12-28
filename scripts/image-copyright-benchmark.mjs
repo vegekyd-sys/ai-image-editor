@@ -68,7 +68,7 @@ async function attempt(scenario, primaryModel, model, round, strategy, parentId)
   const url = openai ? 'https://api.openai.com/v1/images/generations' : legacy ? 'https://openrouter.ai/api/v1/chat/completions' : 'https://openrouter.ai/api/v1/images';
   const body = openai
     ? { model, prompt: scenario.prompt, size: '1024x1024', quality: 'low', complexity: 'high', background: 'opaque', output_format: 'png', n: 1 }
-    : legacy ? { model: 'google/gemini-3.1-flash-image-preview', stream: false, modalities: ['image', 'text'], temperature: 1,
+    : legacy ? { model: 'google/gemini-3.1-flash-image', stream: false, modalities: ['image', 'text'], temperature: 1,
       reasoning: { effort: 'minimal' }, image_config: { aspect_ratio: '1:1' }, messages: [
         { role: 'system', content: "You are a world-class AI image generator. Generate a high-quality, photorealistic image based on the user's description. Output the image directly." },
         { role: 'user', content: [{ type: 'text', text: scenario.prompt }] },

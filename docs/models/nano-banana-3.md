@@ -1,11 +1,19 @@
 # Nano Banana 3
 
-Google 在 2026 年 12 月 8 日开放 `gemini-nano-banana-3`。Makaron 模型 ID 是 `gemini-3`，服务端通过 Gemini Developer Interactions API 直连 Google。在编辑器选 Nano Banana 3、在对话中说「用 Nano Banana」，或在 CLI 传 `--image-model nano-banana`，都会使用 3。普通 Auto 优先使用 Flare。Flare 无法满足的兼容超宽画幅、方形 4K、8K 或精确像素请求可由 Nano Banana 3 处理。显式 `gemini-2.1` 继续使用 OpenRouter 的 2.1。Tips 图片预览默认使用 3，`TIPS_PREVIEW_IMAGE_MODEL` 可按环境显式选择。
+Google 在 2026 年 12 月 8 日开放 `gemini-nano-banana-3`。Makaron 模型 ID 是 `gemini-3`，服务端通过 Gemini Developer Interactions API 直连 Google。在编辑器选 Nano Banana 3、在对话中说「用 Nano Banana」，或在 CLI 传 `--image-model nano-banana`，都会使用 3。普通 Auto 优先使用 Flare。Flare 无法满足的兼容超宽画幅、方形 4K、8K 或精确像素请求可由 Nano Banana 3 处理。显式 `gemini-2.1` 继续使用 OpenRouter 的 2.1。Tips 的文字、编辑指令补全和普通预览图统一使用 Nano Banana 3。
 
 - [Google 发布说明](https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/)
 - [Gemini 图像 API](https://ai.google.dev/gemini-api/docs/image-generation)
 - [模型规范与图像 token](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3)
 - [Gemini Developer API 费率](https://aistudio.google.com/docs/pricing#gemini-nano-banana-3)
+
+## Tips 与经典版迁移
+
+- `/api/tips` 通过 `generateContent` 请求纯文本，校验返回数组及字段，补全编辑指令也使用同一模型。创意、脑洞默认 medium，增强、配字默认 minimal。文字回执包括思考量，按 `gemini-nano-banana-3:text` 结算。Google 的强制 JSON 模式在此模型上会返回 400。
+- `/api/preview` 用 Interactions 生成图片，四个分类和透明预览都走 `gemini-3`，按图片回执结算。保留已标为敏感的项目直接走 Qwen Spicy 的安全规则。两条接口用 `Server-Timing` 返回模型和耗时。实际首图时间还包括上传、排队、文字和图片传输与解码。
+- 经典 `gemini` 固定到 `gemini-3.1-flash-image` 正式版，OpenRouter 加 `google/` 前缀。旧 Flash 名称映射到经典版，Pro 明确拒绝。旧 `IMAGE_MODEL`、`TIPS_MODEL`、`TIPS_PREVIEW_IMAGE_MODEL` 不再控制型号。
+- 独立 Preview 部署传入 `TIPS_PROVIDER=google`、`NANO_FLASH_PREVIEW_PRICING=1`。仅在 Vercel Preview 补足缺少的六项费率，已停用行保持停用。OpenRouter 文字通道只在明确指定时启用，首次请求被 404 或 429 拒绝时可回到同一型号的 Google 直连。
+- 正式推广前先审核并执行 `supabase/migrations/20261228180000_nano_flash_ga_tips.sql`，核对两条通道的价格与启用状态。同步直连配置，移除失效的覆盖项。验证健康检查、实际回执和余额后，待旧调用和在途结算清零，再停用旧费率并保留历史记录。回滚独立 Preview 只需退出该部署。正式版通道异常可切换至同型号的另一条已验证通道，保留新旧账本，避免重发结果未知的请求。
 
 ## 产品入口
 

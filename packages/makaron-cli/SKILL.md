@@ -309,6 +309,8 @@ npx makaron-cli price image --model flux-3.1-image --resolution 1K --operation e
 
 Options: `--image`, `--image-model gemini|gemini-3|gemini-2.1|gemini-lite|qwen-spicy|openai|gpt-image-2.6-flare|gpt-image-2.6-sunburst|wan2.7-image|mj-v8.2|seedream-5.5|kling-image-4.0|flux-3.1-image`, `--skill enhance|creative|wild|captions`, `--ref <file>` (model-specific limit), `--aspect <ratio>`, `--background auto|opaque|transparent`, `--out <path>`. Nano Banana 2.1 (`gemini-2.1`) supports up to 14 total input images and `--image-resolution 1K|2K|4K` (default 1K); it uses OpenRouter and does not retry or switch models automatically. Qwen Spicy supports 0–3 input images; legacy `qwen` requests map to it. Pony and WAI are retired. Transparent output routes strictly to GPT Image 2.6 Flare and fails instead of returning an opaque fallback. Wan 2.7 Image is an explicit fast ~1K route; do not automatically retry failures/timeouts, and do not promise exact face preservation.
 
+For classic Nano Banana 2 use `--image-model gemini` (Gemini 3.1 Flash Image GA). For 2.1 use `gemini-2.1`, for Lite use `gemini-lite`, and for Nano Banana 3 use `gemini-3`. Unversioned `nano-banana` selects 3. Omit the model for Auto, which prefers GPT Image 2.6 Flare.
+
 For Nano Banana 3 (`--image-model gemini-3`), use `--background transparent` for an alpha PNG, `--output-format svg` for editable lettering, or `--image-resolution 8K` for a large original. With a source image, `--mask mask.png` targets the white area, `--nano-task upscale` enlarges it, and `--nano-task layers` saves aligned PNGs in stacking order. Retain the image request ID if the outcome is uncertain.
 
 **Nano Banana 3 depth and normal maps**

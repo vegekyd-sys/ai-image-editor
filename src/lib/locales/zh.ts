@@ -876,7 +876,7 @@ const zh = {
   'model.tab.video': '视频',
   'model.tab.agent': 'Agent',
   'model.gemini.name': 'Nano Banana 2',
-  'model.gemini.desc': '经典 Nano Banana 2，可手动选择。',
+  'model.gemini.desc': '经典 Nano Banana 2，使用 Gemini 3.1 Flash Image 正式版。',
   'model.geminiLite.name': 'Nano Banana 2 Lite',
   'model.gemini3.name': 'Nano Banana 3',
   'model.gemini3.desc': '精准局部编辑、透明 PNG 和可编辑文字的 SVG，最高 8K',

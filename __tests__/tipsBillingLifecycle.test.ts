@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   debit: vi.fn(),
   readBalance: vi.fn(),
   after: [] as (() => Promise<void>)[],
-  model: 'google/gemini-nano-banana-2.1',
+  model: 'google/gemini-nano-banana-3',
 }));
 vi.mock('next/server', async (original) => ({
   ...await original<typeof import('next/server')>(),
@@ -38,7 +38,9 @@ vi.mock('@/lib/supabase/service', () => ({
         case 'token_rates':
           return {
             select: () => ({ eq: () => ({ order: async () => ({
-              data: [{ model_id: `${mocks.model}:text`, input_per_1m: 1.5, output_per_1m: 7.5, markup: 2 }],
+              data: [mocks.model, 'gemini-nano-banana-3'].map(model => ({
+                model_id: model + ':text', input_per_1m: 1.5, output_per_1m: 7.5, markup: 2, is_active: true,
+              })),
             }) }) }),
           };
         case 'credit_pricing':
@@ -112,11 +114,12 @@ describe('Tips route settlement', () => {
   it('delivers only settled Tips when four classifications pass preflight together', async () => {
     vi.stubEnv('MOCK_AI', 'false');
     vi.stubEnv('TIPS_PROVIDER', 'openrouter');
-    vi.stubEnv('TIPS_MODEL', mocks.model);
+    vi.stubEnv('TIPS_MODEL', 'google/gemini-3-pro-image-preview');
     vi.stubEnv('OPENROUTER_API_KEY', 'test-only');
     vi.stubEnv('GOOGLE_API_KEY', '');
     const allGenerating = deferred();
-    const provider = vi.fn(async (url: string) => {
+    const provider = vi.fn(async (url: string, init: RequestInit) => {
+      expect(JSON.parse(String(init.body))).toMatchObject({ model: mocks.model, modalities: ['text'] });
       expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');
       const index = provider.mock.calls.length - 1;
       if (index === categories.length - 1) allGenerating.resolve();
@@ -147,7 +150,7 @@ describe('Tips route settlement', () => {
     expect(results.map(result => result.status)).toEqual([200, 200, 200, 402]);
     for (const result of results.slice(0, 3)) {
       expect(result.contentType).toBe('text/event-stream');
-      expect(result.body).toBe(`data: ${JSON.stringify(tip(result.category))}\n\ndata: [DONE]\n\n`);
+      expect(JSON.parse(result.body.split('data: ')[1].trim())).toEqual(tip(result.category));
     }
     expect(results[3].contentType).toBe('application/json');
     expect(JSON.parse(results[3].body)).toEqual({

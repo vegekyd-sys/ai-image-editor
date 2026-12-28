@@ -3,7 +3,7 @@ import type { GenerateImageRequest, ModelBackend, ModelId } from './types';
 import type { ActiveImageModelId } from '../image-model-capabilities';
 import type { ImagePricingPolicy } from '../billing/image-pricing-policy';
 import { resolveToolName } from '../billing/pricing';
-import { getClassicImageBillingId } from '../gemini';
+import { getClassicImageBillingId } from '../nano-banana-routing';
 import { geminiBackend } from './gemini';
 import { NANO_BANANA_21_MODEL, nanoBanana21Backend } from './nano-banana-21';
 import { NANO_BANANA_3_ID, NANO_BANANA_3_MODEL, NANO_BANANA_3_TASKS } from '../nano-banana-3-options';

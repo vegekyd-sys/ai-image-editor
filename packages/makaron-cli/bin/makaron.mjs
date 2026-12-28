@@ -2164,7 +2164,7 @@ Options:
   --svg-part <id[=label]>   Repeat for parts that must move independently within their SVG group.
   --json                   Return machine-readable assets, layer structure, and project link. Use --out to download.
   --bounding-boxes <path>   FLUX 3.1 Image layout as a JSON file (or - for stdin).
-  --image-model <id>        gemini, gemini-3, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. nano-banana selects Nano Banana 3; legacy qwen maps to qwen-spicy.
+  --image-model <id>        gemini, gemini-3, gemini-2.1, gemini-lite, qwen-spicy, openai, gpt-image-2.6-flare, gpt-image-2.6-sunburst, wan2.7-image, mj-v8.2, seedream-5.5, kling-image-4.0, or flux-3.1-image. gemini selects classic Nano Banana 2 (Gemini 3.1 Flash Image GA). nano-banana selects Nano Banana 3; legacy qwen maps to qwen-spicy.
   --skill <id>              enhance, creative, wild, or captions.
   --image-resolution <id>  Nano Banana 3: 1K/2K/4K/8K or WIDTHxHEIGHT; Kling Image 4.0: 2K/4K/8K; Seedream 5.5 supports 1K, 1.5K, 2K and 3K. FLUX 3.1 Image defaults to 1K. Auto remains Flare-first.
   --nsfw                  Route NSFW directly to Qwen Spicy.

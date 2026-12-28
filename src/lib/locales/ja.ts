@@ -1107,7 +1107,7 @@ const ja = {
   'model.tab.video': '動画',
   'model.tab.agent': 'Agent',
   'model.gemini.name': 'Nano Banana 2',
-  'model.gemini.desc': '従来のNano Banana 2。手動で選択できます。',
+  'model.gemini.desc': '従来の Nano Banana 2。Gemini 3.1 Flash Image 正式版を使用します。',
   'model.geminiLite.name': 'Nano Banana 2 Lite',
   'model.gemini3.name': 'Nano Banana 3',
   'model.gemini3.desc': 'ピンポイント編集、透過 PNG、文字を編集できる SVG、最大 8K',

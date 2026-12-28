@@ -1,3 +1,4 @@
+import { CLASSIC_NANO_MODEL, CLASSIC_PROVIDER, CLASSIC_NANO_ROUTER_MODEL, TIPS_MODEL, getTipsTextProvider } from '@/lib/nano-banana-routing'
 import { getOpenAIDirectApiKey, getOpenAIDirectBudget, isOpenAIDirectAvailable, isOpenAIDirectConfigured, refreshOpenAIDirectBudget } from '@/lib/openai-direct'
 import { NextResponse } from 'next/server'
 import {
@@ -90,14 +91,40 @@ async function checkSupabaseStorage(): Promise<ServiceResult> {
 
 async function checkGemini(): Promise<ServiceResult> {
   const key = process.env.GOOGLE_API_KEY
-  if (!key) return unavailable('GOOGLE_API_KEY not set')
+  if (!key) return { status: 'unhealthy', error: 'GOOGLE_API_KEY not set' }
 
-  const model = process.env.IMAGE_MODEL || 'gemini-3-pro-image-preview'
+  const models = CLASSIC_PROVIDER === 'google' ? [TIPS_MODEL, CLASSIC_NANO_MODEL] : [TIPS_MODEL]
   return checkWithTimeout('gemini', async () => {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}?key=${key}`,
-    )
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    await Promise.all(models.map(async model => {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}`, {
+        headers: { 'x-goog-api-key': key }, cache: 'no-store',
+      })
+      if (!res.ok) throw new Error(`${model} HTTP ${res.status}`)
+      const info = await res.json()
+      if (info.name !== `models/${model}` || !info.supportedGenerationMethods?.includes('generateContent')) {
+        throw new Error(`${model} unavailable`)
+      }
+    }))
+  }, 5000)
+}
+
+// Keep an image outage separate from the Agent's provider health.
+async function checkNanoRouter(): Promise<ServiceResult> {
+  const models = [
+    ...(CLASSIC_PROVIDER === 'openrouter' ? [CLASSIC_NANO_ROUTER_MODEL] : []),
+    ...(getTipsTextProvider() === 'openrouter' ? [`google/${TIPS_MODEL}`] : []),
+  ]
+  if (!models.length) return unavailable('Direct Google routing')
+  const key = process.env.OPENROUTER_API_KEY
+  if (!key) return { status: 'unhealthy', error: 'OPENROUTER_API_KEY not set' }
+  return checkWithTimeout('nano_openrouter', async () => {
+    await Promise.all(models.map(async model => {
+      const res = await fetch(`https://openrouter.ai/api/v1/models/${model}/endpoints`, {
+        headers: { Authorization: `Bearer ${key}` }, cache: 'no-store',
+      })
+      if (!res.ok) throw new Error(`${model} HTTP ${res.status}`)
+      assertOpenRouterGPT56ModelEndpoint(await res.json(), model)
+    }))
   }, 5000)
 }
 
@@ -203,6 +230,7 @@ export async function GET() {
     supabaseAuth,
     supabaseStorage,
     gemini,
+    nano_openrouter,
     openrouter,
     miorouterImage,
     falRotation,
@@ -216,6 +244,7 @@ export async function GET() {
     checkSupabaseAuth(),
     checkSupabaseStorage(),
     checkGemini(),
+    checkNanoRouter(),
     checkOpenRouter(),
     checkImageProviderKey('MIOROUTER_API_KEY'),
     checkImageProviderKey('FAL_KEY'),
@@ -231,6 +260,7 @@ export async function GET() {
     supabase_auth: supabaseAuth,
     supabase_storage: supabaseStorage,
     gemini,
+    nano_openrouter,
     openrouter,
     miorouter_image: miorouterImage,
     fal_rotation: falRotation,

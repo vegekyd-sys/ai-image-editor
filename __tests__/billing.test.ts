@@ -1127,8 +1127,13 @@ describe('credits', () => {
       const { getTokenRate, invalidateTokenRateCache } = await import('@/lib/billing/token-rates');
       invalidateTokenRateCache();
 
-      // "gemini-3.1-flash-image-preview:text" should prefix-match "gemini-3.1-flash"
-      const rate = await getTokenRate('gemini-3.1-flash-image-preview:text');
+      for (const prefix of ['', 'google/']) {
+        for (const model of ['gemini-3.1-flash-image', 'gemini-3-pro-image', 'gemini-3.1-flash-image-preview', 'gemini-3-pro-image-preview']) {
+          expect(await getTokenRate(prefix + model)).toBeNull();
+          expect(await getTokenRate(prefix + model + ':text')).toBeNull();
+        }
+      }
+      const rate = await getTokenRate('gemini-3.1-flash-latest');
       expect(rate).not.toBeNull();
       expect(rate!.display_name).toBe('Flash');
     });

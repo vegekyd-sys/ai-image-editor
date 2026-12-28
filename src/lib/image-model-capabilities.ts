@@ -71,7 +71,7 @@ const IMAGE_CAPABILITIES: Record<ActiveImageModelId, ImageModelCapability> = {
     id: 'gemini', label: 'Nano Banana 2', maxInputImages: 14,
     aspectRatio: { kind: 'enum', values: PANORAMIC_RATIOS },
     supportsTransparency: false, supportsNsfw: false, promptMode: 'edit', provider: 'gemini',
-    notes: 'Explicit classic Nano Banana 2 only; configured legacy Gemini adapter. No imageResolution control in Makaron.',
+    notes: 'Explicit classic Nano Banana 2 only; Gemini 3.1 Flash Image GA. No imageResolution control in Makaron.',
   },
   'gemini-lite': {
     id: 'gemini-lite', label: 'Nano Banana 2 Lite', maxInputImages: 14,
@@ -123,7 +123,7 @@ export function normalizeImageModelId(model?: string | null): ActiveImageModelId
   const nano = id.trim().toLowerCase().replace(/\s+/g, '-');
   if (['nano-banana', 'nano-banana-3', NANO_BANANA_3_MODEL, `google/${NANO_BANANA_3_MODEL}`].includes(nano)) return NANO_BANANA_3_ID;
   if (['nano-banana-2.1', 'gemini-nano-banana-2.1', 'google/gemini-nano-banana-2.1'].includes(nano)) return 'gemini-2.1';
-  if (nano === 'nano-banana-2') return 'gemini';
+  if (nano === 'nano-banana-2' || /^(?:google\/)?gemini-3\.1-flash-image(?:-preview)?$/.test(nano)) return 'gemini';
   if (nano === 'nano-banana-2-lite') return 'gemini-lite';
   if (!Object.hasOwn(IMAGE_CAPABILITIES, id)) return undefined;
   return id as ActiveImageModelId;
@@ -277,6 +277,9 @@ export function prepareImageModelRequest(req: GenerateImageRequest, model: Activ
 
 /** Prefer delivering an image. Capabilities guide tradeoffs instead of blocking users. */
 export function planImageGeneration(req: GenerateImageRequest): ImageGenerationPlan {
+  if (req.model && /^(?:(?:google\/)?gemini-3-pro-image(?:-preview)?|nano-banana-pro)$/i.test(req.model.trim().replace(/\s+/g, '-'))) {
+    throw new ImageCapabilityError(undefined, ['Nano Banana Pro is unavailable in Makaron. Choose an image model explicitly'], ['gemini', NANO_BANANA_3_ID]);
+  }
   if (req.model === 'z-image-turbo') throw new ImageCapabilityError(undefined, ['Z-Image Turbo was retired. Select FLUX 3.1 Image for Fast generation'], ['flux-3.1-image']);
   const normalized = normalizeImageModelId(req.model);
   const nanoOnlyCanvas = !normalized && !req.isNsfw && (req.imageResolution === '8K' || nanoBanana3Canvas(req.imageResolution));
