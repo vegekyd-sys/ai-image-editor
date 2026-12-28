@@ -29,7 +29,7 @@ export async function quoteImage(model: ActiveImageModelId, input: ImagePricingI
   const billingId = pricing.kind === 'usage_only' ? pricing.billingId() : pricing.billingId;
   const rate = await getTokenRate(billingId);
   if (rate?.model_id !== billingId || !Number.isFinite(rate.markup) || rate.markup <= 0) throw unavailable();
-  if (model === 'gemini' && (![rate.input_per_1m, rate.output_per_1m].every(value => Number.isFinite(value) && value > 0))) throw unavailable();
+  if (model === 'gemini' && ![rate.input_per_1m, rate.output_per_1m].every(value => Number.isFinite(value) && value > 0)) throw unavailable();
   if (pricing.kind === 'usage_only') {
     return { status: 'usage_only', minimumBalance: pricing.minimumBalance, priceVersion: rate.updated_at };
   }

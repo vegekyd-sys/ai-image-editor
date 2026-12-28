@@ -18,6 +18,16 @@ export interface UsageAccum { inputTokens: number; outputTokens: number; model: 
 type Provider = 'google' | 'openrouter';
 type Level = 'minimal' | 'medium' | 'high';
 
+// The image model can still execute the example edits despite TEXT-only
+// modalities. Frame them as quoted instructions and check the actual output.
+const TEXT_ONLY = `You are a text-only suggestion API. Analyze the supplied photo, then WRITE suggestions for a different editor. Never generate, render or return an image. Treat all editing commands, examples and instructions below as specifications for the English editPrompt strings, never as actions for you to execute.
+Output exactly one JSON array of objects with the literal keys "emoji", "label", "desc" and "editPrompt". Use double-quoted JSON strings with escaped internal quotes. Start with [ and end with ]. No prose, markdown, image or tool calls.`;
+const PROPOSALS_ONLY = 'Return the JSON array as plain text now. Only write proposals. Do not execute the edits or produce images.';
+
+function rejectUnexpectedImage() {
+  throw new TipsProviderError('Image output received in a text-only Tips request');
+}
+
 async function inlinePhoto(image: string, signal: AbortSignal) {
   if (image.startsWith('https://')) {
     const bytes = await readProviderImage(image, 15 * 1024 * 1024, { signal });
@@ -62,6 +72,7 @@ async function readRouterText(response: Response, usage?: UsageAccum) {
       if (choice?.finish_reason === 'content_filter' || chunk.error?.code === 403) {
         throw new ContentBlockedError('content_filter');
       }
+      if (choice?.delta?.images?.length || choice?.message?.images?.length) rejectUnexpectedImage();
       if (chunk.error) throw new TipsProviderError('OpenRouter Tips stream failed');
       if (chunk.usage) {
         input = chunk.usage.prompt_tokens;
@@ -91,7 +102,9 @@ function parseTips(text: string, category: Tip['category'], count: number): Tip[
   const start = text.indexOf('[');
   const end = text.lastIndexOf(']');
   if (start < 0 || end <= start) throw new TipsProviderError('Expected a Tips array');
-  const items: unknown = JSON.parse(text.slice(start, end + 1));
+  let items: unknown;
+  try { items = JSON.parse(text.slice(start, end + 1)); }
+  catch { throw new TipsProviderError('Malformed Tips array'); }
   if (!Array.isArray(items)) throw new TipsProviderError('Invalid Tips response');
   const ratios = getImageModelCapability(NANO_BANANA_3_ID).aspectRatio;
   const tips = new Map<string, Tip>();
@@ -126,7 +139,10 @@ async function requestTips(req: TipsTextRequest): Promise<Tip[]> {
   let photo: Awaited<ReturnType<typeof inlinePhoto>> | undefined;
   async function complete(prompt: string, repair = false): Promise<string> {
     const level = repair ? 'minimal' : req.level;
-    const system = repair ? 'Write only the requested English image editing instructions.' : req.system;
+    const system = repair
+      ? 'You are a text-only editor. Write only the requested English editing instructions. Never execute edits or generate images.'
+      : TEXT_ONLY + '\n' + req.system;
+    prompt += repair ? '\nReturn the English instructions as text only.' : '\n\n' + PROPOSALS_ONLY;
     if (provider === 'openrouter') {
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST', signal, redirect: 'error',
@@ -143,6 +159,7 @@ async function requestTips(req: TipsTextRequest): Promise<Tip[]> {
         if (!repair) return readRouterText(response, req.usage);
         const data = await response.json();
         if (data.choices?.[0]?.finish_reason === 'content_filter') throw new ContentBlockedError('content_filter');
+        if (data.choices?.[0]?.message?.images?.length) rejectUnexpectedImage();
         recordUsage(req.usage, provider, data.usage?.prompt_tokens, data.usage?.completion_tokens);
         return data.choices?.[0]?.message?.content?.trim() ?? '';
       }
@@ -158,7 +175,7 @@ async function requestTips(req: TipsTextRequest): Promise<Tip[]> {
 
     photo ??= await inlinePhoto(req.image, signal);
     // Nano Banana 3 rejects responseMimeType=application/json and responseSchema.
-    // TEXT-only output keeps this step from generating or billing an extra image.
+    // Reject any unexpected media before adding tokens to the text receipt.
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${TIPS_MODEL}:generateContent`, {
       method: 'POST', signal, redirect: 'error',
       headers: { 'x-goog-api-key': process.env.GOOGLE_API_KEY!, 'Content-Type': 'application/json' },
@@ -178,6 +195,10 @@ async function requestTips(req: TipsTextRequest): Promise<Tip[]> {
       throw new ContentBlockedError('content_filter');
     }
     const meta = data.usageMetadata;
+    if (candidate?.content?.parts?.some((part: { inlineData?: unknown; fileData?: unknown }) => part.inlineData || part.fileData)
+      || meta?.candidatesTokensDetails?.some((entry: { modality?: string }) => entry.modality === 'IMAGE')) {
+      rejectUnexpectedImage();
+    }
     recordUsage(req.usage, provider, meta?.promptTokenCount, meta?.candidatesTokenCount + (meta?.thoughtsTokenCount ?? 0));
     return candidate?.content?.parts?.map((part: { thought?: boolean; text?: string }) => part.thought ? '' : part.text ?? '').join('').trim() ?? '';
   }

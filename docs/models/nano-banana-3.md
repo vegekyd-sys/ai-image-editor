@@ -9,7 +9,7 @@ Google 在 2026 年 12 月 8 日开放 `gemini-nano-banana-3`。Makaron 模型 I
 
 ## Tips 与经典版迁移
 
-- `/api/tips` 通过 `generateContent` 请求纯文本，校验返回数组及字段，补全编辑指令也使用同一模型。创意、脑洞默认 medium，增强、配字默认 minimal。文字回执包括思考量，按 `gemini-nano-banana-3:text` 结算。Google 的强制 JSON 模式在此模型上会返回 400。
+- `/api/tips` 通过 `generateContent` 请求纯文本，校验返回数组及字段，补全编辑指令也使用同一模型。创意、脑洞默认 medium，增强、配字默认 minimal。文字回执包括思考量，按 `gemini-nano-banana-3:text` 结算。Google 的强制 JSON 模式在此模型上会返回 400。即使声明纯文本，模型也可能直接出图。提示词需明确只写建议，响应含媒体时拒绝按文字结算，不自动重发。
 - `/api/preview` 用 Interactions 生成图片，四个分类和透明预览都走 `gemini-3`，按图片回执结算。保留已标为敏感的项目直接走 Qwen Spicy 的安全规则。两条接口用 `Server-Timing` 返回模型和耗时。实际首图时间还包括上传、排队、文字和图片传输与解码。
 - 经典 `gemini` 固定到 `gemini-3.1-flash-image` 正式版，OpenRouter 加 `google/` 前缀。旧 Flash 名称映射到经典版，Pro 明确拒绝。旧 `IMAGE_MODEL`、`TIPS_MODEL`、`TIPS_PREVIEW_IMAGE_MODEL` 不再控制型号。
 - 独立 Preview 部署传入 `TIPS_PROVIDER=google`、`NANO_FLASH_PREVIEW_PRICING=1`。仅在 Vercel Preview 补足缺少的六项费率，已停用行保持停用。OpenRouter 文字通道只在明确指定时启用，首次请求被 404 或 429 拒绝时可回到同一型号的 Google 直连。

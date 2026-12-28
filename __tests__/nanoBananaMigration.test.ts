@@ -78,7 +78,27 @@ describe('Nano Banana 3 text route', () => {
       const body = JSON.parse(init.body);
       expect(body.generationConfig).toEqual({ responseModalities: ['TEXT'], thinkingConfig: { thinkingLevel: i ? 'MINIMAL' : 'MEDIUM' } });
       expect(body.contents[0].parts[0].inlineData.mimeType).toBe('image/png');
+      expect(body.systemInstruction.parts[0].text).toContain('text-only');
+      if (i === 0) expect(body.contents[0].parts[1].text).toContain('Do not execute the edits');
     }
+  });
+
+  it.each(['google', 'openrouter'])('never bills image output as Tips text on %s', async provider => {
+    vi.stubEnv('TIPS_PROVIDER', provider);
+    const text = JSON.stringify([entry]);
+    const image = { inlineData: { mimeType: 'image/png', data: 'YQ==' } };
+    const response = provider === 'google'
+      ? Response.json({
+          candidates: [{ content: { parts: [{ text }, image] } }],
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 2240, candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 2240 }] },
+        })
+      : new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: text, images: [image] } }], usage: { prompt_tokens: 100, completion_tokens: 2240 } }) + '\n\n');
+    const fetch = vi.fn().mockResolvedValueOnce(response);
+    vi.stubGlobal('fetch', fetch);
+    const req = input();
+    await expect(generateNanoTips(req)).rejects.toThrow(/Image output/);
+    expect(req.usage).toEqual({ model: '', inputTokens: 0, outputTokens: 0 });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it.each([404, 429])('keeps the model after an initial HTTP %s transport rejection', async status => {
