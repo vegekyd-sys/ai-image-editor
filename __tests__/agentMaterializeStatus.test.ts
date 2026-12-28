@@ -72,6 +72,24 @@ describe('materialize export status replay', () => {
     expect(readJob).not.toHaveBeenCalled();
   });
 
+  it('requires an exact missing audio marker as the object key leaf and preserves infrastructure blocks', () => {
+    const marker = '&lt;&lt;&lt;audio_17&gt;&gt;&gt;';
+    const missing = (key: string) => `HTTP 404 <Error><Code>NoSuchKey</Code><Key>${key}</Key></Error>`;
+    const status = (error: string) => materializeStatus({ ...job, status: 'failed', storage_url: null, error });
+    expect(status(missing(marker)).error).toContain('unresolved audio marker');
+    expect(status('NoSuchBucket ' + missing(marker))).toMatchObject({ blocked: true, errorCode: 'export_infrastructure' });
+    for (const error of [
+      'HTTP 404 [video source #3]', missing('audio_17.mp3'), missing(`old-${marker}`),
+      missing(`${marker}.wav`), missing(`${marker}/track.wav`), missing(marker.replace('audio', 'media')),
+      missing(marker).replace('NoSuchKey', 'AccessDenied'), missing(marker).replace('404', '403'),
+      missing('track.wav') + ' ' + missing(marker).replace('404', '403'),
+      missing('track.wav') + ` <Key>${marker}</Key>`, `HTTP 404 https://example.test/${marker}`,
+    ]) {
+      expect(status(error).error).toMatch(/^Source unavailable/);
+    }
+    expect(status('HTTP 404 [video source #3]').error).toContain('Check video source #3');
+  });
+
   it('returns the completed file from the initial tool response too', () => {
     expect(materializeStatus(job)).toMatchObject({ success: true, queued: false, status: 'completed', url: job.storage_url });
     expect(materializeStatus(job).message).not.toContain('processing');
