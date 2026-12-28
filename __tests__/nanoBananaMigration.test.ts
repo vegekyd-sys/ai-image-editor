@@ -1,9 +1,8 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planImageGeneration } from '@/lib/image-model-capabilities';
-import { withNanoPreviewRates } from '@/lib/billing/nano-banana-rates';
 import { ContentBlockedError, TipsProviderError, generateNanoTips } from '@/lib/tips-nano-text';
-import { TIPS_MODEL, TIPS_IMAGE_ID, CLASSIC_NANO_MODEL } from '@/lib/nano-banana-routing';
+import { TIPS_TEXT_MODEL, tipsTextBillingId, TIPS_IMAGE_ID, CLASSIC_NANO_MODEL } from '@/lib/nano-banana-routing';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -22,35 +21,27 @@ describe('Nano Banana migration boundary', () => {
     expect(select('Nano Banana 2.1')).toBe('gemini-2.1');
     expect(select('Nano Banana 2 Lite')).toBe('gemini-lite');
     expect(select('Nano Banana')).toBe(TIPS_IMAGE_ID);
-    expect(select(TIPS_MODEL)).toBe(TIPS_IMAGE_ID);
+    expect(select(TIPS_TEXT_MODEL)).toBe('gemini');
+    expect(select('gemini-nano-banana-3')).toBe(TIPS_IMAGE_ID);
+    expect(TIPS_IMAGE_ID).toBe('gemini-3');
     expect(CLASSIC_NANO_MODEL).toBe('gemini-3.1-flash-image');
   });
 
-  it('seeds the six exact Preview rates only if missing, respecting operator changes and disabled rows', () => {
-    const rows = withNanoPreviewRates([]);
-    expect(rows).toHaveLength(6);
-    for (const prefix of ['', 'google/']) {
-      const rate = (id: string) => rows.find(row => row.model_id === prefix + id);
-      expect(rate(CLASSIC_NANO_MODEL)).toMatchObject({ input_per_1m: 0.5, output_per_1m: 60 });
-      expect(rate(CLASSIC_NANO_MODEL + ':text')).toMatchObject({ output_per_1m: 3 });
-      expect(rate(TIPS_MODEL + ':text')).toMatchObject({ input_per_1m: 1.5, output_per_1m: 7.5 });
-    }
-    const existing = [{ ...rows[0], markup: 1.4 }, { ...rows[1], is_active: false }];
-    expect(withNanoPreviewRates(existing)).toHaveLength(5);
-    expect(withNanoPreviewRates(existing)[0].markup).toBe(1.4);
-    expect(existing).toHaveLength(2);
+  it('bills only the GA text identity for each Tips transport', () => {
+    expect(tipsTextBillingId('google')).toBe('gemini-3.1-flash-image:text');
+    expect(tipsTextBillingId('openrouter')).toBe('google/gemini-3.1-flash-image:text');
   });
 });
 
 function input() {
   return {
     image: 'data:image/png;base64,YQ==', category: 'creative' as const, count: 2, system: 'Give two suggestions',
-    prompt: 'Edit this image', repair: () => 'Return one instruction', level: 'medium' as const,
+    prompt: 'Edit this image', repair: () => 'Return one instruction', level: 'high' as const,
     usage: { model: '', inputTokens: 0, outputTokens: 0 },
   };
 }
 const entry = { label: '雨后', desc: '街边有水洼', editPrompt: 'Add a puddle.' };
-const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent';
+const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent';
 function google(text: string, finishReason = 'STOP') {
   return Response.json({
     candidates: [{ finishReason, content: { parts: [{ thought: true, text: '[]' }, { text }] } }],
@@ -58,7 +49,7 @@ function google(text: string, finishReason = 'STOP') {
   });
 }
 
-describe('Nano Banana 3 text route', () => {
+describe('Nano Banana 2 GA text route', () => {
   it('uses TEXT-only on Google, validates output, and meters the same-model repair including thoughts', async () => {
     vi.stubEnv('TIPS_PROVIDER', 'google');
     vi.stubEnv('TIPS_MODEL', 'google/gemini-3-pro-image-preview');
@@ -71,12 +62,12 @@ describe('Nano Banana 3 text route', () => {
     const tips = await generateNanoTips(req);
     expect(tips).toEqual([{ ...entry, category: 'creative', emoji: '' },
       { category: 'creative', label: '光', desc: '阳光照亮街边', emoji: '', aspectRatio: '1:1', editPrompt: 'Add sunshine.' }]);
-    expect(req.usage).toEqual({ model: 'gemini-nano-banana-3:text', inputTokens: 200, outputTokens: 140 });
+    expect(req.usage).toEqual({ model: 'gemini-3.1-flash-image:text', inputTokens: 200, outputTokens: 140 });
     expect(fetch).toHaveBeenCalledTimes(2);
     for (const [i, [url, init]] of fetch.mock.calls.entries()) {
       expect(url).toBe(endpoint);
       const body = JSON.parse(init.body);
-      expect(body.generationConfig).toEqual({ responseModalities: ['TEXT'], thinkingConfig: { thinkingLevel: i ? 'MINIMAL' : 'MEDIUM' } });
+      expect(body.generationConfig).toEqual({ responseModalities: ['TEXT'], thinkingConfig: { thinkingLevel: i ? 'MINIMAL' : 'HIGH' } });
       expect(body.contents[0].parts[0].inlineData.mimeType).toBe('image/png');
       expect(body.systemInstruction.parts[0].text).toContain('text-only');
       if (i === 0) expect(body.contents[0].parts[1].text).toContain('Do not execute the edits');
@@ -108,9 +99,9 @@ describe('Nano Banana 3 text route', () => {
     vi.stubGlobal('fetch', fetch);
     const req = input();
     expect(await generateNanoTips(req)).toHaveLength(1);
-    expect(JSON.parse(fetch.mock.calls[0][1].body).model).toBe('google/gemini-nano-banana-3');
+    expect(JSON.parse(fetch.mock.calls[0][1].body).model).toBe('google/gemini-3.1-flash-image');
     expect(fetch.mock.calls[1][0]).toBe(endpoint);
-    expect(req.usage.model).toBe('gemini-nano-banana-3:text');
+    expect(req.usage.model).toBe('gemini-3.1-flash-image:text');
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 

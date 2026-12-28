@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   debit: vi.fn(),
   readBalance: vi.fn(),
   after: [] as (() => Promise<void>)[],
-  model: 'google/gemini-nano-banana-3',
+  model: 'google/gemini-3.1-flash-image',
 }));
 vi.mock('next/server', async (original) => ({
   ...await original<typeof import('next/server')>(),
@@ -38,8 +38,8 @@ vi.mock('@/lib/supabase/service', () => ({
         case 'token_rates':
           return {
             select: () => ({ eq: () => ({ order: async () => ({
-              data: [mocks.model, 'gemini-nano-banana-3'].map(model => ({
-                model_id: model + ':text', input_per_1m: 1.5, output_per_1m: 7.5, markup: 2, is_active: true,
+              data: [mocks.model, 'gemini-3.1-flash-image'].map(model => ({
+                model_id: model + ':text', input_per_1m: 0.5, output_per_1m: 3, markup: 2, is_active: true,
               })),
             }) }) }),
           };
@@ -107,7 +107,7 @@ function deferred() {
 }
 
 function applyUsage(usage: UsageAccum) {
-  Object.assign(usage, { inputTokens: 2_000, outputTokens: 700, model: `${mocks.model}:text` });
+  Object.assign(usage, { inputTokens: 2_000, outputTokens: 1_700, model: `${mocks.model}:text` });
 }
 
 describe('Tips route settlement', () => {
@@ -126,7 +126,7 @@ describe('Tips route settlement', () => {
       await allGenerating.promise;
       const content = JSON.stringify([tip(categories[index])]);
       const completion = { choices: [{ delta: { content } }] };
-      const metering = { choices: [], usage: { prompt_tokens: 2_000, completion_tokens: index < 2 ? 200 : 700 } };
+      const metering = { choices: [], usage: { prompt_tokens: 2_000, completion_tokens: index < 2 ? 200 : 1_700 } };
       return new Response(`data: ${JSON.stringify(completion)}\n\ndata: ${JSON.stringify(metering)}\n\ndata: [DONE]\n\n`);
     });
     vi.stubGlobal('fetch', provider);
@@ -187,7 +187,7 @@ describe('Tips route settlement', () => {
       p_amount: 2,
       p_model_used: tokens ? `${mocks.model}:text` : null,
       p_input_tokens: tokens ? 2_000 : null,
-      p_output_tokens: tokens ? 700 : null,
+      p_output_tokens: tokens ? 1_700 : null,
     }));
   });
 

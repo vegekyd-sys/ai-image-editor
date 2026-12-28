@@ -26,7 +26,7 @@ function checkBlockReason(result: any, label: string): void {
 // ── Provider & Model Config ─────────────────────────────────────
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1/chat/completions';
 const override = process.env.TIPS_THINKING;
-const TIPS_THINKING_OVERRIDE = override === 'minimal' || override === 'medium' || override === 'high' ? override : undefined;
+const TIPS_THINKING_OVERRIDE = override === 'minimal' || override === 'high' ? override : undefined;
 type OpenRouterReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
 
 // ── Google SDK singleton ────────────────────────────────────────
@@ -120,9 +120,9 @@ export function buildTipsPrompt(
       ? `${metaContext}${dedupeNote}${analysisStep}follow every rule below and generate ${count} ${category} edit suggestions:\n\n${template}`
       : `${metaContext}${dedupeNote}${analysisStep}严格遵循以下所有规则，给出${count}条${category}编辑建议：\n\n${template}`;
   // Thinking level: env override > per-category default
-  // NB3 high can add tens of seconds before a preview can start. Keep the full creative instructions.
-  const defaultLevel = (category === 'creative' || category === 'wild') ? 'medium' : 'minimal';
-  const thinkingLevel: 'high' | 'medium' | 'minimal' = TIPS_THINKING_OVERRIDE || defaultLevel;
+  // Nano Banana 2 GA accepts MINIMAL and HIGH. Ignore legacy MEDIUM overrides.
+  const defaultLevel = (category === 'creative' || category === 'wild') ? 'high' : 'minimal';
+  const thinkingLevel: 'high' | 'minimal' = TIPS_THINKING_OVERRIDE || defaultLevel;
   return { systemPrompt, userText, thinkingLevel };
 }
 

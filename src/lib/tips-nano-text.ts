@@ -1,9 +1,8 @@
 import type { Tip } from '@/types';
-import { TIPS_MODEL, getTipsTextProvider, tipsTextBillingId } from './nano-banana-routing';
+import { TIPS_TEXT_MODEL, TIPS_IMAGE_ID, getTipsTextProvider, tipsTextBillingId } from './nano-banana-routing';
 import { parseImageDataUrl, isImageBase64 } from './models/image-data-url';
 import { readProviderImage } from './provider-image-preflight';
 import { getImageModelCapability } from './image-model-capabilities';
-import { NANO_BANANA_3_ID } from './nano-banana-3-options';
 import sharp from 'sharp';
 
 export class ContentBlockedError extends Error {
@@ -16,7 +15,7 @@ export class ContentBlockedError extends Error {
 export class TipsProviderError extends Error {}
 export interface UsageAccum { inputTokens: number; outputTokens: number; model: string }
 type Provider = 'google' | 'openrouter';
-type Level = 'minimal' | 'medium' | 'high';
+type Level = 'minimal' | 'high';
 
 // The image model can still execute the example edits despite TEXT-only
 // modalities. Frame them as quoted instructions and check the actual output.
@@ -44,7 +43,7 @@ async function inlinePhoto(image: string, signal: AbortSignal) {
 function recordUsage(usage: UsageAccum | undefined, provider: Provider, input: number, output: number) {
   if (!usage) return;
   if (!Number.isSafeInteger(input) || input <= 0 || !Number.isSafeInteger(output) || output <= 0) {
-    throw new TipsProviderError('Missing Nano Banana 3 text usage');
+    throw new TipsProviderError('Missing Nano Banana 2 text usage');
   }
   usage.model = tipsTextBillingId(provider);
   usage.inputTokens += input;
@@ -106,7 +105,7 @@ function parseTips(text: string, category: Tip['category'], count: number): Tip[
   try { items = JSON.parse(text.slice(start, end + 1)); }
   catch { throw new TipsProviderError('Malformed Tips array'); }
   if (!Array.isArray(items)) throw new TipsProviderError('Invalid Tips response');
-  const ratios = getImageModelCapability(NANO_BANANA_3_ID).aspectRatio;
+  const ratios = getImageModelCapability(TIPS_IMAGE_ID).aspectRatio;
   const tips = new Map<string, Tip>();
   for (const item of items) {
     if (typeof item?.label !== 'string' || !item.label.trim() || typeof item.desc !== 'string') continue;
@@ -129,7 +128,7 @@ export async function generateNanoTips(req: TipsTextRequest): Promise<Tip[]> {
   } catch (error) {
     if (error instanceof ContentBlockedError || error instanceof TipsProviderError) throw error;
     // Do not include provider responses or retry an unknown submission.
-    throw new TipsProviderError('Incomplete Nano Banana 3 Tips request');
+    throw new TipsProviderError('Incomplete Nano Banana 2 Tips request');
   }
 }
 
@@ -148,7 +147,7 @@ async function requestTips(req: TipsTextRequest): Promise<Tip[]> {
         method: 'POST', signal, redirect: 'error',
         headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: `google/${TIPS_MODEL}`, stream: !repair, modalities: ['text'], reasoning: { effort: level },
+          model: `google/${TIPS_TEXT_MODEL}`, stream: !repair, modalities: ['text'], reasoning: { effort: level },
           messages: [{ role: 'system', content: system }, { role: 'user', content: [
             { type: 'image_url', image_url: { url: /^(https:\/\/|data:)/.test(req.image) ? req.image : `data:image/jpeg;base64,${req.image}` } },
             { type: 'text', text: prompt },
@@ -174,9 +173,8 @@ async function requestTips(req: TipsTextRequest): Promise<Tip[]> {
     }
 
     photo ??= await inlinePhoto(req.image, signal);
-    // Nano Banana 3 rejects responseMimeType=application/json and responseSchema.
     // Reject any unexpected media before adding tokens to the text receipt.
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${TIPS_MODEL}:generateContent`, {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${TIPS_TEXT_MODEL}:generateContent`, {
       method: 'POST', signal, redirect: 'error',
       headers: { 'x-goog-api-key': process.env.GOOGLE_API_KEY!, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -208,6 +206,6 @@ async function requestTips(req: TipsTextRequest): Promise<Tip[]> {
     if (!tip.editPrompt) tip.editPrompt = await complete(req.repair(tip), true);
   }));
   const completeTips = tips.filter(tip => tip.editPrompt);
-  if (!completeTips.length) throw new TipsProviderError('No complete Nano Banana 3 suggestions');
+  if (!completeTips.length) throw new TipsProviderError('No complete Nano Banana 2 suggestions');
   return completeTips;
 }

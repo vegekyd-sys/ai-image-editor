@@ -1,4 +1,5 @@
-import { CLASSIC_NANO_MODEL, CLASSIC_PROVIDER, CLASSIC_NANO_ROUTER_MODEL, TIPS_MODEL, getTipsTextProvider } from '@/lib/nano-banana-routing'
+import { NANO_BANANA_3_MODEL } from '@/lib/nano-banana-3-options'
+import { CLASSIC_PROVIDER, CLASSIC_NANO_ROUTER_MODEL, TIPS_TEXT_MODEL, getTipsTextProvider } from '@/lib/nano-banana-routing'
 import { getOpenAIDirectApiKey, getOpenAIDirectBudget, isOpenAIDirectAvailable, isOpenAIDirectConfigured, refreshOpenAIDirectBudget } from '@/lib/openai-direct'
 import { NextResponse } from 'next/server'
 import {
@@ -93,7 +94,7 @@ async function checkGemini(): Promise<ServiceResult> {
   const key = process.env.GOOGLE_API_KEY
   if (!key) return { status: 'unhealthy', error: 'GOOGLE_API_KEY not set' }
 
-  const models = CLASSIC_PROVIDER === 'google' ? [TIPS_MODEL, CLASSIC_NANO_MODEL] : [TIPS_MODEL]
+  const models = [TIPS_TEXT_MODEL, NANO_BANANA_3_MODEL]
   return checkWithTimeout('gemini', async () => {
     await Promise.all(models.map(async model => {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}`, {
@@ -110,21 +111,18 @@ async function checkGemini(): Promise<ServiceResult> {
 
 // Keep an image outage separate from the Agent's provider health.
 async function checkNanoRouter(): Promise<ServiceResult> {
-  const models = [
-    ...(CLASSIC_PROVIDER === 'openrouter' ? [CLASSIC_NANO_ROUTER_MODEL] : []),
-    ...(getTipsTextProvider() === 'openrouter' ? [`google/${TIPS_MODEL}`] : []),
-  ]
-  if (!models.length) return unavailable('Direct Google routing')
+  if (CLASSIC_PROVIDER !== 'openrouter' && getTipsTextProvider() !== 'openrouter') {
+    return unavailable('Direct Google routing')
+  }
   const key = process.env.OPENROUTER_API_KEY
   if (!key) return { status: 'unhealthy', error: 'OPENROUTER_API_KEY not set' }
   return checkWithTimeout('nano_openrouter', async () => {
-    await Promise.all(models.map(async model => {
-      const res = await fetch(`https://openrouter.ai/api/v1/models/${model}/endpoints`, {
-        headers: { Authorization: `Bearer ${key}` }, cache: 'no-store',
-      })
-      if (!res.ok) throw new Error(`${model} HTTP ${res.status}`)
-      assertOpenRouterGPT56ModelEndpoint(await res.json(), model)
-    }))
+    const model = CLASSIC_NANO_ROUTER_MODEL
+    const res = await fetch(`https://openrouter.ai/api/v1/models/${model}/endpoints`, {
+      headers: { Authorization: `Bearer ${key}` }, cache: 'no-store',
+    })
+    if (!res.ok) throw new Error(`${model} HTTP ${res.status}`)
+    assertOpenRouterGPT56ModelEndpoint(await res.json(), model)
   }, 5000)
 }
 

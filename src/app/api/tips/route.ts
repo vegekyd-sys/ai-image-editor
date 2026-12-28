@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
       }
       if (req.signal.aborted) return new Response(null, { status: 499 });
       if (error instanceof TipsProviderError) {
-        console.warn('[tips] Nano Banana 3 request failed', error.message);
+        console.warn('[tips] Nano Banana 2 text request failed', error.message);
         return Response.json({ error: 'tips_generation_failed', retryable: false }, { status: 503 });
       }
       if (!frames.length) throw error;

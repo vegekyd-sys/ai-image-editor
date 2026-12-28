@@ -1,4 +1,3 @@
-import { withNanoPreviewRates } from './nano-banana-rates'
 import { getSupabaseAdmin } from '@/lib/supabase/service'
 import { PricingUnavailableError } from './media-pricing'
 import { isTransientStorageError } from '@/lib/idempotent-storage-retry'
@@ -45,10 +44,12 @@ export async function getAllTokenRates(): Promise<TokenRate[]> {
   for (let attempt = 0; ; attempt++) {
     let failure: unknown
     try {
-      const preview = process.env.VERCEL_ENV === 'preview' && process.env.NANO_FLASH_PREVIEW_PRICING === '1'
-      const query = admin.from('token_rates').select('*')
-      const { data, error } = await (preview ? query : query.eq('is_active', true)).order('model_id')
-      if (!error && data) return preview ? withNanoPreviewRates(data) : data as TokenRate[]
+      const { data, error } = await admin
+        .from('token_rates')
+        .select('*')
+        .eq('is_active', true)
+        .order('model_id')
+      if (!error) return (data ?? []) as TokenRate[]
       failure = error
     } catch (error) {
       failure = error

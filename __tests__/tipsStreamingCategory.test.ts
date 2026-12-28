@@ -24,6 +24,19 @@ async function setup(tips: unknown[]) {
 }
 
 describe('Tips complete instructions survive streaming', () => {
+  it.each([
+    ['enhance', 'minimal'], ['captions', 'minimal'], ['creative', 'high'], ['wild', 'high'],
+  ] as const)('sends a supported effort for %s even with a stale medium override', async (category, effort) => {
+    vi.stubEnv('TIPS_THINKING', 'medium');
+    const { fetch, streamTipsByCategory } = await setup([{ label: '星空', desc: '背景点缀星光', editPrompt: 'Add stars.' }]);
+    const results = [];
+    for await (const tip of streamTipsByCategory('data:image/jpeg;base64,YQ==', category, undefined, 1)) results.push(tip);
+    expect(results).toHaveLength(1);
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.model).toBe('google/gemini-3.1-flash-image');
+    expect(body.reasoning.effort).toBe(effort);
+  });
+
   it.each(['creative', 'wild'] as const)('uses the requested %s category without paid repair', async category => {
     const source = [1, 2].map(i => ({ emoji: '🐈', label: `建议${i}`, desc: '场景中的创意变化', editPrompt: `Keep the subject. Add a cat ${i}.` }));
     const { fetch, streamTipsByCategory } = await setup(source);
