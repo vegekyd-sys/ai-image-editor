@@ -265,6 +265,57 @@ describe('composition audio props', () => {
     expect(bindCompositionAudioMarkers(forwardedSource, attachments)).toBe(forwardedSource);
   });
 
+  it('rejects unresolved numbered sources at both tool entries and recovers via the original audio props', async () => {
+    const { tools, ctx, scope, run } = makeTools({ audioAttachments: Array.from({ length: 6 }, (_, i) => ({
+      trackIndex: i, audioUrl: i === 5 ? managedBed : managedVoice,
+      compositionAudioId: i === 5 ? bedId : voiceId,
+    })) });
+    const paths = ['00-shots.js', '90-root.js'].map(name => 'project/drafts/composition-parts/' + name);
+    const metadata = {
+      width: 320, height: 180, animation: { fps: 24, durationInSeconds: 2 },
+      props: { tail: '<<<audio_6>>>', cues: ['<<<audio_3>>>'] },
+    };
+    const foundation = `// <<<audio_4>>> stays a comment
+      const TAIL_SFX = '<<<audio_6>>>';
+      const SHOTS = [{ sfx: '<<<audio_3>>>', title: 'Test' }];
+      function Shot({ shot }) { return <div><b>{shot.title}</b><i>{shot.sfx}</i></div>; }`;
+    const root = `function Composition(props) {
+      return <AbsoluteFill style={{background: '#1a5462', color: 'white'}}>
+        {SHOTS.map((s, i) => <Shot key={i} shot={s} />)}
+        {SHOTS.map((s, i) => <Sequence key={i} from={0} durationInFrames={24}><Audio src={s.sfx} /></Sequence>)}
+        <Sequence from={24} durationInFrames={24}><Audio src={TAIL_SFX} /></Sequence>
+        <div>{TAIL_SFX}</div>
+      </AbsoluteFill>;
+    }`;
+    const write = (path: string, content: string, compositionMetadata?: typeof metadata) =>
+      tools.write_file.execute!({ path, content, compositionMetadata }, { toolCallId: 'write', messages: [], context: {} });
+    expect(await write(paths[0], foundation, metadata)).toMatchObject({ compositionWorkspace: { status: 'waiting' } });
+    ctx.audioAttachments!.reverse();
+    const result = await write(paths[1], root);
+    expect(result).toMatchObject({ compositionWorkspace: {
+      status: 'invalid', diagnostics: [expect.stringMatching(/audio_3.*audio_6.*compositionMetadata\.props/)],
+    } });
+    expect(await loadCompositionDraft(scope)).toBeNull();
+    const legacy = await run({ runtime: 'composition', composition_parts: { paths, ...metadata } });
+    expect(legacy.content).toContain('compositionMetadata.props');
+    expect(await loadCompositionDraft(scope)).toBeNull();
+
+    const fixed = root.replace('src={s.sfx}', 'src={props.cues[i]}').replace('src={TAIL_SFX}', 'src={props.tail}');
+    expect(await write(paths[1], fixed)).toMatchObject({ compositionWorkspace: { status: 'ready' } });
+    const { draft } = (await loadCompositionDraft(scope))!;
+    expect(draft.props).toMatchObject({ tail: projectAudioRef(bedId), cues: [projectAudioRef(voiceId)] });
+    expect(draft.code).toContain('// <<<audio_4>>> stays a comment');
+    const render = await resolveCompositionAudioForRender(draft, scope);
+    const Audio = vi.fn((_props: { src: string }) => null);
+    const Component = compileDynamicDesignComponent(render.code, {
+      Audio, Sequence: ({ children }: { children: React.ReactNode }) => children, AbsoluteFill: 'div',
+    })!;
+    const markup = renderToStaticMarkup(React.createElement(Component, render.props));
+    expect(Audio.mock.calls.map(([props]) => props.src)).toEqual([managedVoice, managedBed]);
+    expect(markup).toContain('&lt;&lt;&lt;audio_3&gt;&gt;&gt;');
+    expect(markup).toContain('&lt;&lt;&lt;audio_6&gt;&gt;&gt;');
+  });
+
   it('binds section audio at the tool entry while keeping the same rows available to other readers', async () => {
     const { run, scope } = makeTools({ audioAttachments: [
       { audioUrl: managedVoice, trackIndex: 8 },

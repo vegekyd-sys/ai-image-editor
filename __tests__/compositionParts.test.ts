@@ -20,6 +20,39 @@ describe('composition parts', () => {
     expect(result.totalChars).toBeGreaterThan(0);
   });
 
+  function assembleAudio(body: string) {
+    const prefix = 'project-1/drafts/composition-parts/';
+    return assembleCompositionParts({
+      projectId: 'project-1',
+      parts: [
+        { path: prefix + '90-root.js', content: `function Composition(props) { ${body} }` },
+        { path: prefix + '00-audio.js', content: `const TAIL = '<<<audio_6>>>';
+          const SHOTS = [{ sfx: '<<<audio_3>>>', caption: '<<<audio_2>>>' }, { sfx: null }];` },
+      ],
+    });
+  }
+
+  it.each([
+    ['return <Audio src={TAIL}/>;', 'audio_6'],
+    ['return <Html5Audio src="<<<audio_1>>>"/>;', 'audio_1'],
+    ['return SHOTS.map(s => <Audio src={s.sfx} />);', 'audio_3'],
+    ['return SHOTS.map(s => React.createElement(Audio, {src: s["sfx"]}));', 'audio_3'],
+  ])('diagnoses only the unbound audio source in %s', (body, marker) => {
+    expect(() => assembleAudio(body)).toThrow(`Unbound Audio src in composition parts (<<<${marker}>>>)`);
+  });
+
+  it.each([
+    'return <div>{TAIL}{SHOTS.map(s => s.sfx)}<Audio src={props.tail}/></div>;',
+    'const Audio = props.Caption; return <Audio src={TAIL}/>;',
+    'const TAIL = "voice.wav"; return <Audio src={TAIL}/>;',
+    'return <Audio src={TAIL} {...props.overrides}/>;',
+    'return <Audio src={props.select(TAIL)}/>;',
+    'return props.shots.map(s => <Audio src={s.sfx}/>);',
+    'SHOTS.map(s => { s.sfx = props.url; }); return SHOTS.map(s => <Audio src={s.sfx}/>);',
+  ])('preserves non-audio and dynamic reads in %s', body => {
+    expect(assembleAudio(body).code).toContain(body);
+  });
+
   it('rejects cross-project, duplicate, unnumbered, and oversized parts', () => {
     expect(() => assembleCompositionParts({
       projectId: 'project-1',

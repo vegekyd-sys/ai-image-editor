@@ -191,7 +191,7 @@ function defaultObjectMarker(node: MemberExpression, path: NodePath) {
   return { defaultMarker: marker, identity }
 }
 
-function sectionMapRows(binding: Binding): Binding[] | undefined {
+function sectionMapRows(binding: Binding, diagnostic: boolean): Binding[] | undefined {
   const rows: Binding[] = []
   for (const reference of binding.referencePaths) {
     const member = reference.parentPath
@@ -205,13 +205,16 @@ function sectionMapRows(binding: Binding): Binding[] | undefined {
     const [first, ...rest] = callback.node.params
     if (first?.type !== 'Identifier' || rest.length > 1 || rest.some(param => param.type !== 'Identifier')) return
     const row = callback.scope.getOwnBinding(first.name)
-    if (!row?.constant || !row.referencePaths.every(staticPropertyRead)) return
+    // A separate visual map may pass the row intact as a JSX prop. This
+    // suffices for a source diagnostic, never for rewriting an escaped row.
+    if (!row?.constant || !row.referencePaths.every(ref => staticPropertyRead(ref)
+      || (diagnostic && ref.parentPath?.isJSXExpressionContainer() && ref.parentPath.parentPath.isJSXAttribute()))) return
     rows.push(row)
   }
   return rows
 }
 
-function staticSectionMarkers(binding: Binding): Set<string> | undefined {
+function staticSectionMarkers(binding: Binding, field: string): Set<string> | undefined {
   if (binding.kind !== 'const' || !binding.constant || !binding.path.isVariableDeclarator()
     || !binding.path.parentPath.parentPath?.isProgram()) return
   const { id, init } = binding.path.node
@@ -222,7 +225,7 @@ function staticSectionMarkers(binding: Binding): Set<string> | undefined {
     let hasAudio = false
     for (const prop of item.properties) {
       if (prop.type !== 'ObjectProperty' || prop.computed || nameOf(prop.key) === '__proto__') return
-      if (nameOf(prop.key) !== 'audio') continue
+      if (nameOf(prop.key) !== field) continue
       if (hasAudio) return
       hasAudio = true
       if (prop.value.type === 'NullLiteral' || prop.value.type === 'BooleanLiteral') continue
@@ -239,7 +242,8 @@ type AudioMarkerSite = { start: number; end: number } & (
   { defaultMarker: string; identity?: { defaultsName: string; selectedName: string }; sourceName: string }
 )
 
-function audioMarkerSites(code: string) {
+function audioMarkerSites(code: string, mode: 'bind' | 'diagnose-parts' = 'bind') {
+  const diagnostic = mode === 'diagnose-parts'
   const sites: AudioMarkerSite[] = []
   if (!/<<<audio_/i.test(code)) return sites
   let tree
@@ -248,7 +252,7 @@ function audioMarkerSites(code: string) {
   } catch {
     return sites
   }
-  const sectionRows = new Map<Binding, Set<string>>()
+  const sectionRows = new Map<Binding, Binding>()
   const logicalFallbacks = new Map<Binding, StringLiteral>()
   const audioSourceReads = new Set<Node>()
   const componentCalls = new Map<Binding, NodePath<JSXOpeningElement>[]>()
@@ -258,6 +262,7 @@ function audioMarkerSites(code: string) {
   function record(node: Node, path: NodePath, jsxLiteral = false) {
     if (node.start == null || node.end == null) return
     const { start, end } = node
+    if (diagnostic && hasShadowedJSXFactory(path)) return
     const marker = staticString(node, path)
     if (marker && compositionAudioMarkerPattern.test(marker)) {
       sites.push({ start, end, marker, jsxLiteral })
@@ -272,8 +277,10 @@ function audioMarkerSites(code: string) {
       audioSourceReads.add(node)
     } else if (node.type === 'MemberExpression' && node.object.type === 'Identifier') {
       const binding = path.scope.getBinding(node.object.name)
-      const sectionMarkers = memberName(node) === 'audio' && binding && sectionRows.get(binding)
-      if (sectionMarkers) {
+      const field = memberName(node)
+      const table = binding && sectionRows.get(binding)
+      const sectionMarkers = table && field && (diagnostic || field === 'audio') && staticSectionMarkers(table, field)
+      if (sectionMarkers && sectionMarkers.size) {
         sites.push({ start, end, sectionMarkers })
       } else {
         if (hasShadowedJSXFactory(path)) return
@@ -291,9 +298,8 @@ function audioMarkerSites(code: string) {
       // Follow lexical bindings only while the array and every row stay local
       // to ordinary map callbacks. A const alone does not prevent mutation.
       for (const binding of Object.values(path.scope.bindings)) {
-        const markers = staticSectionMarkers(binding)
-        if (!markers?.size) continue
-        for (const row of sectionMapRows(binding) ?? []) sectionRows.set(row, markers)
+        if (!binding.path.isVariableDeclarator() || binding.path.node.init?.type !== 'ArrayExpression') continue
+        for (const row of sectionMapRows(binding, diagnostic) ?? []) sectionRows.set(row, binding)
       }
     },
     WithStatement() {
@@ -337,6 +343,8 @@ function audioMarkerSites(code: string) {
       }
     },
   })
+  // Defaults and logical fallbacks can be superseded by props at runtime.
+  if (diagnostic) return hasDynamicScope || referencesEval ? [] : sites.filter(site => !('defaultMarker' in site))
   if (hasDynamicScope) return sites.filter(site => 'jsxLiteral' in site)
   if (referencesEval) return sites.filter(site => !('defaultMarker' in site))
   for (const [props, calls] of componentCalls) {
@@ -369,6 +377,20 @@ function audioMarkerSites(code: string) {
     sites.push({ start: fallback.start, end: fallback.end, marker: fallback.value, jsxLiteral: false, projectOnly: true })
   }
   return sites
+}
+
+// Numbered parts can span multiple Audio Index revisions. Never resolve
+// their source literals with the index of the last write or recovery call.
+export function assertCompositionPartAudioSources(code: string): void {
+  const markers = new Set<string>()
+  for (const site of audioMarkerSites(code, 'diagnose-parts')) {
+    if ('marker' in site) markers.add(site.marker)
+    if ('sectionMarkers' in site) for (const marker of site.sectionMarkers) markers.add(marker)
+  }
+  if (!markers.size) return
+  throw new Error(`Unbound Audio src in composition parts (${[...markers].join(', ')}). `
+    + 'Read the matching tracks already bound in compositionMetadata.props, e.g. <Audio src={props.track} /> or <Audio src={props.tracks[i]} /> inside map. '
+    + 'If missing, verify the current Audio Index and use write_file to include the intended tracks while preserving existing props. Do not reuse old indices.')
 }
 
 /**
