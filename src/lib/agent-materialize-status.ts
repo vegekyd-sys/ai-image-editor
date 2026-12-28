@@ -21,6 +21,13 @@ export const exportBlockedMessage = 'Stop export attempts for this instruction. 
  * Return only known diagnostics, never raw substrings from the worker. */
 export function exportFailureReason(raw?: string | null) {
   const error = raw || '';
+  // Match Remotion's evaluated gain before broad matches like "audio" or "404".
+  // Only report a canonical number, never worker text or unrelated saved props.
+  const gain = error.match(/\bVolume was set to ([\d.e+]{1,24}|Infinity), but regular volume is 1, not 100\./)?.[1];
+  const volume = Number(gain);
+  if (volume >= 100 && String(volume) === gain) {
+    return `Remotion rejected an evaluated volume of ${volume}. The volume prop is a gain multiplier. A gain of 1 is normal. Trace the active Audio or Video volume through saved props and per-frame callbacks. Correct the binding or calculation to preserve the intended mix. Do not assume percentages or mute the track. Verify the gain stays below 100 before re-exporting.`;
+  }
   const source = error.match(/\[video source #(\d{1,5})\]/)?.[1];
   const hint = source ? ` Check video source #${source} (unique video URLs sorted lexically in code and props).` : '';
   if (/Video metadata unavailable/i.test(error)) {
