@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
+import { CompositionVideoSourceError } from '@/lib/composition-video-sources'
 import { authenticateRequest } from '@/lib/api-auth'
 import {
   DEFAULT_REMOTION_RENDER_PROFILE,
@@ -99,6 +100,7 @@ export async function POST(req: NextRequest) {
       next_poll_after_ms: 3000,
     })
   } catch (err) {
+    if (err instanceof CompositionVideoSourceError) return NextResponse.json({ error: err.message, errorCode: 'missing_video_source' }, { status: 422 })
     const msg = err instanceof Error ? err.message : String(err)
     const status = msg === 'Forbidden' ? 403 : msg === 'Project not found' ? 404 : 500
     if (status === 500) {

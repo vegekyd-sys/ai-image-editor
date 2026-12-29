@@ -5,7 +5,7 @@ import { runMakaronAgent, type AgentStreamEvent } from '@/lib/agent';
 import { createTools, type AgentContext } from '@/lib/agent-tools';
 import { resumeAgentExport } from '@/lib/agent-export';
 import { wrapDurableIdempotentTools, wrapDurableInputAwareTools } from '@/lib/agent-tool-guards';
-import type { RemotionExportJob } from '@/lib/remotion-export';
+import { createRemotionExportJob, prepareRemotionExportJob, type RemotionExportJob } from '@/lib/remotion-export';
 
 const seams = vi.hoisted(() => ({
   after: vi.fn(), admin: vi.fn(), read: vi.fn(), worker: vi.fn(), model: vi.fn(), wait: vi.fn(),
@@ -158,6 +158,46 @@ async function replay(ctx: AgentContext, steps: Call[][], reply: 'normal' | 'ign
 }
 
 describe('materialize_media in the Agent run', () => {
+  it('reports the out-of-bounds source before claiming a saved draft or queueing its video', async () => {
+    const { attempt, jobs, ledger, placeholder } = fixture();
+    const draft = {
+      code: `const cuts = [{at:0, len:30}, {at:30, len:30}];
+        function Composition(props) {
+          const files = [props.src];
+          return <AbsoluteFill>{cuts.map((cut,n) => <Sequence from={cut.at} durationInFrames={cut.len}>
+            <Video src={files[n]} /></Sequence>)}</AbsoluteFill>;
+        }`,
+      width: 320, height: 180, animation: { fps: 30, durationInSeconds: 2 }, props: { src: 'clip.mp4' },
+    };
+    const paths = ['project/drafts/composition-parts/00-cuts.js', 'project/drafts/composition-parts/10-root.js'];
+    const parts = draft.code.split(/\n(?= +function Composition)/);
+    seams.read.mockImplementation(async file => ({ content: file === path ? JSON.stringify(draft) : parts[paths.indexOf(file)] }));
+    const input = { userId: 'owner', projectId: 'project', designPath: path };
+    const error = /cuts\[1\].*files\[1\]/;
+    const run = attempt(1, 1, false);
+    const registry = createTools(run.ctx, { spec: { provider: 'test' } } as never);
+    const call = { toolCallId: 'local', messages: [], context: {} };
+    const assembled = await registry.run_code.execute!({
+      runtime: 'composition', composition_parts: { paths, width: draft.width, height: draft.height, props: draft.props, animation: draft.animation },
+    }, call);
+    expect(assembled).toMatchObject({ type: 'text', content: expect.stringMatching(error) });
+    expect(await registry.publish_draft.execute!({ design_path: path }, call)).toMatchObject({ success: false, error: expect.stringMatching(error) });
+    expect(await run.exportVideo()).toMatchObject({ success: false, errorCode: 'missing_video_source', error: expect.stringMatching(error) });
+    await expect(createRemotionExportJob(input)).rejects.toThrow(error);
+    const { fingerprint } = await prepareRemotionExportJob(input, { pinDesign: true });
+    expect(fingerprint).toBeTruthy();
+    expect((await prepareRemotionExportJob({ ...input, outputType: 'image' })).videoSourceError).toBeNull();
+    expect(ledger.size).toBe(0);
+    expect(placeholder).not.toHaveBeenCalled();
+    expect(jobs).toHaveLength(0);
+    jobs.push({
+      id: 'existing', project_id: 'project', user_id: 'owner', output_type: 'video', publish: false,
+      status: 'completed', metadata: { fingerprint },
+    });
+    expect(await createRemotionExportJob(input)).toMatchObject({ id: 'existing' });
+    expect(jobs).toHaveLength(1);
+  });
+
   it.each(['queued', 'rendering'])('allows just a real acknowledgement after a new attempt-2 submission (%s)', async status => {
     const { attempt, jobs, ledger } = fixture({ rendering: status === 'rendering' });
     const polls = [200, 150, 150].map(seconds => [

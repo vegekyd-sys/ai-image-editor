@@ -18,6 +18,7 @@ import { resolveAudioUrlsInCode, resolveExportAudioProp, resolveExportProjectAud
 import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
+import { CompositionVideoSourceError, validateMappedVideoSources } from '@/lib/composition-video-sources'
 import { normalizeCompositionAnimation } from '@/lib/composition-duration'
 import { measureAudioLoudness } from '@/lib/ffmpeg-runtime'
 import { EXPORT_MEDIA_RECIPE, prepareRemotionExportMedia } from '@/lib/remotion-export-media'
@@ -518,24 +519,33 @@ export async function prepareRemotionExportJob(input: CreateRemotionExportJobInp
   const fingerprint = fingerprintDesign(fingerprintSource, outputType, renderProfile)
 
   const design = fingerprintSource
+  // Recovery can still compare a failed draft's fingerprint. New submissions
+  // must reject it before creating an operation, placeholder or render job.
+  const issue = outputType === 'video' ? validateMappedVideoSources(design.code, design.animation) : null
+  // Existing jobs need no new render. Keep the normal lookup at enqueue time
+  // unless a diagnostic would otherwise prevent reuse.
+  const existing = issue ? await findReusableExport(admin, input, outputType, fingerprint) : undefined
+  const videoSourceError = existing ? null : issue
   return {
     fingerprint,
+    videoSourceError,
     designPath: resolvedDesignPath,
-    enqueue: (operationId?: string) => enqueueRemotionExportJob(admin, {
-      ...input, outputType, renderProfile, designPath: resolvedDesignPath,
-      design: pinDesign ? design : input.design,
-    }, design, fingerprint, operationId),
+    enqueue: async (operationId?: string) => {
+      if (videoSourceError) throw new CompositionVideoSourceError(videoSourceError)
+      return enqueueRemotionExportJob(admin, {
+        ...input, outputType, renderProfile, designPath: resolvedDesignPath,
+        design: pinDesign ? design : input.design,
+      }, design, fingerprint, operationId, existing)
+    },
   }
 }
 
-async function enqueueRemotionExportJob(
+async function findReusableExport(
   admin: SupabaseClient,
-  input: CreateRemotionExportJobInput & { outputType: RemotionExportOutputType; renderProfile: RemotionRenderProfile },
-  fingerprintSource: DesignPayload,
+  input: CreateRemotionExportJobInput,
+  outputType: RemotionExportOutputType,
   fingerprint: string,
-  operationId?: string,
-): Promise<RemotionExportJob> {
-  const { outputType, renderProfile, designPath: resolvedDesignPath } = input
+): Promise<RemotionExportJob | undefined> {
   const { data: reusableRows, error: reusableError } = await admin
     .from('remotion_export_jobs')
     .select('*')
@@ -547,9 +557,21 @@ async function enqueueRemotionExportJob(
     .order('created_at', { ascending: false })
     .limit(20)
   if (reusableError) throw new Error(reusableError.message)
-  const reusable = (reusableRows || []).find((row) => row.status === 'completed')
+  return (reusableRows || []).find((row) => row.status === 'completed')
     || (reusableRows || []).find((row) => row.status === 'rendering')
     || (reusableRows || [])[0]
+}
+
+async function enqueueRemotionExportJob(
+  admin: SupabaseClient,
+  input: CreateRemotionExportJobInput & { outputType: RemotionExportOutputType; renderProfile: RemotionRenderProfile },
+  fingerprintSource: DesignPayload,
+  fingerprint: string,
+  operationId?: string,
+  existing?: RemotionExportJob,
+): Promise<RemotionExportJob> {
+  const { outputType, renderProfile, designPath: resolvedDesignPath } = input
+  const reusable = existing ?? await findReusableExport(admin, input, outputType, fingerprint)
   if (reusable) {
     let job = await addPublishSnapshotId(reusable as RemotionExportJob, input.publishSnapshotId)
     job = await attachStudioRunId(job, input.studioRunId)

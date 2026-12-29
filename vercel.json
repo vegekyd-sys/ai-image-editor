@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "codex/parallel-video-sources": false,
       "codex/composition-nested-audio-patch": false,
       "codex/async-media-failure-wakeup": false,
       "codex/async-export-agent-repair": false,
