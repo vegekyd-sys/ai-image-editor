@@ -10,6 +10,7 @@ import { createImageSubmissionJournal } from '../lib/models/image-submission-jou
 import { imagePricingInput, type ImagePricingInput } from '../lib/billing/image-pricing-policy';
 import { createKlingImage4Journal } from '../lib/models/kling-image4-journal';
 import { isImageBase64 } from '../lib/models/image-data-url';
+import { resolveCodexImage } from '../lib/models/codex-image';
 import { formatImageCapabilitiesForAgent, getImageModelCapability, normalizeImageModelId, planImageGeneration } from '../lib/image-model-capabilities';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -202,7 +203,8 @@ Nano Banana 3 layer requests return structuredContent plus the original media li
         const imageInputCount = (plan.request.image ? 1 : 0) + (plan.request.references?.length ?? 0);
         const imagePricing = imagePricingInput(plan.request);
         // Credit check before execution
-        if (options?.onToolStart) {
+        const codexImage = await resolveCodexImage(options?.userId, params.model ?? undefined, plan);
+        if (!codexImage && options?.onToolStart) {
           const check = await options.onToolStart('makaron_edit_image', plan.model, imagePricing);
           if (!check.allowed) return { isError: true, content: [{ type: 'text' as const, text: check.message || 'Insufficient credits' }] };
         }
@@ -239,7 +241,7 @@ Nano Banana 3 layer requests return structuredContent plus the original media li
         const result = await editImage(
           {
             editPrompt: artworkInstructions ? `${wrappedPrompt}\n\n${artworkInstructions}` : wrappedPrompt,
-            ...klingJournal,
+            codexImage, ...klingJournal,
             flux31Journal, flux31BoundingBoxes: params.flux31BoundingBoxes,
             nanoBanana3Journal, nanoBananaTask: params.nanoBananaTask,
             maskImage: params.maskImage ? resolveImage(params.maskImage, allowBareBase64) : undefined,

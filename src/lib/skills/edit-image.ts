@@ -1,3 +1,4 @@
+import { generateCodexImage, type CodexImageRoute } from '../models/codex-image';
 import { generateImage } from '../model-router';
 import type { GenerateImageRequest, ImageBackground, ImageGenerationOptions } from '../models/types';
 import { ImageProviderRefusalError } from '../models/image-provider-refusal';
@@ -15,6 +16,7 @@ import { MidjourneyRequestError, type MidjourneyRequest, type MidjourneyTask } f
 import { ImageCapabilityError, planImageGeneration } from '../image-model-capabilities';
 
 export interface EditImageInput extends ImageGenerationOptions {
+  codexImage?: CodexImageRoute;
   editPrompt: string;
   midjourney?: Omit<MidjourneyRequest, 'prompt' | 'aspectRatio' | 'imageUrls'>;
   maskImage?: string;
@@ -87,6 +89,13 @@ export async function editImage(
   try {
     // Validate before a supplier call; the same resolver is used by billing preflight.
     const plan = planImageGeneration(request);
+    if (input.codexImage) {
+      if (plan.model !== input.codexImage.tier) throw new Error('Subscription plan changed.');
+      const result = await generateCodexImage(input.codexImage, plan.request);
+      return { success: true, image: result.image, usedModel: result.model, provider: result.provider,
+        usage: result.usage, taskId: result.taskId,
+        message: `Image generated via Codex subscription (${result.model}, automatic settings). Zero Makaron image credits.` };
+    }
     const result = await generateImage(plan.request);
     if (!result.image) return { success: false, message: 'Image generation returned no image. Do not retry automatically.' };
     console.log(`✅ [edit_image] done in ${((Date.now() - t0) / 1000).toFixed(1)}s model=${result.model} provider=${result.provider ?? 'default'}`);

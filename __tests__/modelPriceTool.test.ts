@@ -225,7 +225,7 @@ describe('read-only Agent price awareness', () => {
     expect((await estimateModelPrice(request({ kind: 'image', model: 'seedream-5.5', resolution: '4K' }))).status).toBe('unsupported');
   });
   it('is wired into shared Agent tools and retains the routing policy', async () => {
-    expect(readFileSync('src/lib/agent-tools.ts', 'utf8')).toContain('query_model_prices: createModelPriceTool()');
+    expect(readFileSync('src/lib/agent-tools.ts', 'utf8')).toContain('query_model_prices: createModelPriceTool(ctx.userId)');
     expect(readFileSync('src/lib/prompts/agent.md', 'utf8')).toContain('For price inquiries, use `query_model_prices`.');
     expect((await queryModelPrices({ requests: [] })).policy).toContain('keep existing defaults');
   });

@@ -8,6 +8,7 @@ import { flux31BoundingBoxesSchema } from './flux31-layout';
 import { Flux31ImageError, flux31Endpoint, type Flux31ImageReceipt } from './models/flux31-image';
 import { createImageSubmissionJournal } from './models/image-submission-journal';
 import { createKlingImage4Journal } from './models/kling-image4-journal';
+import { resolveCodexImage } from './models/codex-image';
 import { createModelPriceTool } from './model-price-tool';
 import { validatePrimaryVideoFraming } from './composition-video-framing';
 import { mediaContentTypeOrBinary } from './media-content-type';
@@ -236,7 +237,7 @@ export interface AgentContext {
   /** Background contract for the most recently generated image. */
   lastImageBackground?: ImageBackground;
   /** Which model was used for the last image generation */
-  lastUsedModel?: ModelId;
+  lastUsedModel?: ModelId | 'gpt-image-2-codex';
   /** User's preferred model override */
   preferredModel?: ModelId;
   /** Supabase Storage URLs for animation (set when in animation mode) */
@@ -1685,7 +1686,8 @@ function createGenerateImageTool(
         }
         const imageInputCount = (imagePlan.request.image ? 1 : 0) + (imagePlan.request.references?.length ?? 0);
         const pricingInput = imagePricingInput(imagePlan.request);
-        if (ctx.userId && await isBillingEnabled()) {
+        const codexImage = await resolveCodexImage(ctx.userId, resolvedModel, imagePlan);
+        if (!codexImage && ctx.userId && await isBillingEnabled()) {
           let requiredCredits: number;
           try {
             requiredCredits = await imageAdmissionCredits(billingModel, pricingInput);
@@ -1738,7 +1740,7 @@ function createGenerateImageTool(
         const imageStartedAt = Date.now();
         const skillResult = await editImage(
           { editPrompt: artworkInstructions ? `${editPrompt}\n\n${artworkInstructions}` : editPrompt, ...klingJournal, flux31Journal, flux31BoundingBoxes, nanoBanana3Journal, maskImage, nanoBananaTask, onSeedream55Receipt, midjourney: mjOptions, onMidjourneyReceipt, skill: skill as 'enhance' | 'creative' | 'wild' | 'captions' | undefined, aspectRatio, imageResolution, background, imageQuality, imageReasoningEffort, outputFormat, frameCount, frameDurationMs, gifFrameSize, preferredModel: resolvedModel, isNsfw: ctx.isNsfw,
-            benignCharacterContent, signal: executionOptions?.abortSignal,
+            codexImage, benignCharacterContent, signal: executionOptions?.abortSignal,
             beforeImageRecovery: request => authorizeImageRecovery(ctx.userId, request),
           },
 
@@ -1747,6 +1749,7 @@ function createGenerateImageTool(
             referenceImages: resolvedRefs.length ? resolvedRefs : undefined,
           },
         );
+        if (codexImage && !skillResult.success) return { success: false, terminal: true, message: skillResult.message };
         if (skillResult.errorCode === 'image_provider_payment_required') return {
           success: false, terminal: true, errorCode: skillResult.errorCode, message: skillResult.message,
           userMessage: {
@@ -1791,7 +1794,15 @@ function createGenerateImageTool(
           batchImages = [original];
         }
         // Bill for image generation (separate from Agent LLM tokens)
-        if (skillResult.usage) {
+        if (codexImage) {
+          const usage = skillResult.usage;
+          if (usage?.provider !== 'codex-subscription' || usage.modelId !== codexImage.expected || !skillResult.image) {
+            return { success: false, terminal: true, message: 'Invalid Codex image receipt. Do not resubmit.' };
+          }
+          await recordSubscriptionUsage(codexImage.userId, 'codex-subscription', 'generate_image', usage.modelId, {
+            inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, durationMs: Date.now() - imageStartedAt,
+          });
+        } else if (skillResult.usage) {
           const { deductByTokens } = await import('./billing/credits');
           await deductByTokens(
               ctx.userId ?? '',
@@ -1865,6 +1876,7 @@ function createGenerateImageTool(
           prompt: mjGeneration?.prompt || editPrompt,
           model: skillResult.usedModel || billingModel,
           provider: skillResult.provider,
+          ...(codexImage ? { providerModel: skillResult.usedModel } : {}),
           ...(billingModel === NANO_BANANA_3_ID ? { providerModel: NANO_BANANA_3_MODEL } : {}),
           ...(billingModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
           ...(billingModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imagePlan.request.imageQuality) } : {}),
@@ -1926,6 +1938,7 @@ function createGenerateImageTool(
           ...(imageUrl?.startsWith('http') ? { imageUrl } : {}),
           provider: skillResult.provider,
           usedModel: skillResult.usedModel,
+          ...(codexImage ? { providerModel: skillResult.usedModel } : {}),
           ...(skillResult.usedModel === NANO_BANANA_3_ID ? { providerModel: NANO_BANANA_3_MODEL } : {}),
           ...(skillResult.usedModel === 'seedream-5.5' ? { providerModel: 'doubao-seedream-5.5' } : {}),
           ...(skillResult.usedModel === 'flux-3.1-image' ? { providerModel: flux31Endpoint(imagePlan.request.imageQuality) } : {}),
@@ -6215,7 +6228,7 @@ export function createTools(ctx: AgentContext, runtime: AgentModelRuntime, local
 
 const tools = preserveOptionalToolFields({
     ...getAgentProviderTools(runtime),
-    query_model_prices: createModelPriceTool(),
+    query_model_prices: createModelPriceTool(ctx.userId),
     generate_image: createGenerateImageTool(scope),
     decompose_image: createDecomposeImageTool(scope),
     separate_svg_layer: createSeparateSvgLayerTool(scope),
