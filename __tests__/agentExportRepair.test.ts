@@ -9,10 +9,10 @@ import type { RemotionExportJob } from '@/lib/remotion-export';
 
 const seams = vi.hoisted(() => ({
   after: vi.fn(), admin: vi.fn(), read: vi.fn(), worker: vi.fn(), model: vi.fn(), wait: vi.fn(),
-  list: vi.fn(), runNode: vi.fn(),
+  list: vi.fn(), write: vi.fn(), runNode: vi.fn(),
 }));
 vi.mock('@/lib/supabase/service', () => ({ getSupabaseAdmin: seams.admin }));
-vi.mock('@/lib/workspace', () => ({ readFile: seams.read, listFiles: seams.list }));
+vi.mock('@/lib/workspace', () => ({ readFile: seams.read, writeFile: seams.write, listFiles: seams.list }));
 vi.mock('@/lib/media-sandbox', () => ({ buildMediaItems: () => [], runNodeMediaCode: seams.runNode }));
 vi.mock('next/server', async original => ({ ...await original<typeof import('next/server')>(), after: seams.after }));
 vi.mock('node:timers/promises', async original => ({ ...await original<typeof import('node:timers/promises')>(), setTimeout: seams.wait }));
@@ -110,6 +110,7 @@ function fixture(options: { rendering?: boolean; failReceipt?: boolean } = {}) {
     const registry = createTools(ctx, { spec: { provider: 'test' } } as never);
     const paid = vi.fn();
     const tools = wrapDurableInputAwareTools(wrapDurableIdempotentTools({
+      run_code: registry.run_code, publish_draft: registry.publish_draft,
       materialize_media: registry.materialize_media, generate_audio: { execute: paid }, generate_animation: { execute: paid },
     }, ctx), ctx);
     return { ctx, paid, tools, exportVideo: (name = 'cut') => tools.materialize_media.execute({ design_path: path, name }) };
@@ -156,6 +157,122 @@ async function replay(ctx: AgentContext, steps: Call[][], reply: 'normal' | 'ign
   })) events.push(event);
   return { events, requests: model.doStreamCalls };
 }
+
+describe('automatic export repair audio', () => {
+  const tracks = Array.from({ length: 14 }, (_, i) => `<Audio src={p.track${i % 5}} />`).join('');
+  const design = (audio = tracks, image = 'missing') => ({
+    code: `function Composition(p) { return <AbsoluteFill><Img src={p.image} /><Video volume={0} src={p.clip} />${audio}</AbsoluteFill> }`,
+    props: { image, clip: 'clip.mp4', ...Object.fromEntries(Array.from({ length: 5 }, (_, i) => ['track' + i, i + '.wav'])) },
+    width: 320, height: 180, animation: { fps: 30, durationInFrames: 323 },
+  });
+  const draft = (audio?: string, image?: string) => seams.read.mockResolvedValue({ content: JSON.stringify(design(audio, image)) });
+  async function wake(audio = tracks) {
+    const f = fixture();
+    draft(audio);
+    const receipt = await f.attempt(1, 1, false).exportVideo();
+    Object.assign(f.jobs[0], { status: 'failed', error: 'Error loading image with src: https://private.invalid/audio' });
+    const resume = async (n: number) => {
+      const next = f.attempt(n);
+      Object.assign(next.ctx, { __lastDesignPayload: design('') }); // selected earlier draft
+      Object.assign(next.ctx.mediaRepair!, { fingerprint: receipt.fingerprint, snapshotId: receipt.publishSnapshotId });
+      expect(await resumeAgentExport(next.ctx)).toMatchObject({ status: 'failed' });
+      return next;
+    };
+    return { ...f, receipt, resume };
+  }
+
+  it('rejects removing all Audio before claim, publication or reuse, then accepts an image-only repair on the same card', async () => {
+    const { jobs, ledger, placeholder, receipt, resume } = await wake();
+    const next = await resume(2);
+    for (const image of ['missing', 'fixed']) {
+      draft('', image);
+      expect(await next.exportVideo()).toMatchObject({ success: false, errorCode: 'export_repair_audio_removed' });
+    }
+    expect(jobs).toHaveLength(1);
+    expect(ledger.size).toBe(1);
+    expect(placeholder).toHaveBeenCalledOnce();
+    expect(next.ctx.pendingVideoSnapshots).toBeUndefined();
+    expect(seams.worker).not.toHaveBeenCalled();
+    expect(await next.tools.generate_audio.execute({})).toMatchObject({ blocked: true });
+    expect(next.paid).not.toHaveBeenCalled();
+    draft(tracks, 'fixed');
+    expect(await next.exportVideo()).toMatchObject({ status: 'completed', publishSnapshotId: receipt.publishSnapshotId });
+    expect(next.ctx.pendingVideoSnapshots).toMatchObject([{ snapshotId: receipt.publishSnapshotId, videoMeta: { status: 'completed' } }]);
+    expect(jobs).toHaveLength(2);
+    expect(JSON.stringify([...ledger.values()])).not.toContain('track0');
+  });
+
+  it('protects the original failed job across a later render failure, handoff and mutable path overwrite', async () => {
+    const { jobs, resume } = await wake();
+    const next = await resume(2);
+    seams.worker.mockImplementationOnce(async () => Object.assign(jobs[1], { status: 'failed', error: 'Export timed out' }));
+    draft(tracks, 'second');
+    expect(await next.exportVideo()).toMatchObject({ status: 'failed' });
+    draft('', 'third');
+    const resumed = await resume(3);
+    expect(await resumed.exportVideo()).toMatchObject({ success: false, errorCode: 'export_repair_audio_removed' });
+    expect(jobs).toHaveLength(2);
+    expect(resumed.ctx.pendingVideoSnapshots).toBeUndefined();
+  });
+
+  it('rejects silent draft writes and promotion, and bases a pathless patch on the watched job', async () => {
+    const { resume } = await wake();
+    const { tools } = await resume(2);
+    seams.write.mockResolvedValue({ success: true });
+    const run = (result: object) => tools.run_code.execute({ runtime: 'composition', code: 'return ' + JSON.stringify(result) });
+    expect(await run({ type: 'render', ...design('') })).toMatchObject({ content: expect.stringMatching(/preserve.*audio/i) });
+    expect(await run({ type: 'patch', code_path: path, edits: [{ old: tracks, new: '' }] }))
+      .toMatchObject({ content: expect.stringMatching(/preserve.*audio/i) });
+    draft('');
+    expect(await tools.publish_draft.execute({ design_path: path })).toMatchObject({ success: false, error: expect.stringMatching(/preserve.*audio/i) });
+    expect(seams.write).not.toHaveBeenCalled();
+    expect(await run({ type: 'patch', props: { image: 'fixed' } })).toMatchObject({ code_path: expect.any(String) });
+    expect(await run({ type: 'patch', props: { clip: 'fixed.mp4' } })).toMatchObject({ code_path: expect.any(String) });
+    const saved = JSON.parse(seams.write.mock.calls[1][1]);
+    expect(saved).toMatchObject({ code: expect.stringContaining(tracks), props: { image: 'fixed', clip: 'fixed.mp4' } });
+
+    seams.read.mockResolvedValue({ content: JSON.stringify(saved) });
+    const resumed = await resume(3);
+    const patch = { runtime: 'composition', code: 'return {type:"patch", props:{clip:"next.mp4"}}' };
+    expect(await resumed.tools.run_code.execute(patch)).toMatchObject({ content: expect.stringContaining('Provide code_path') });
+    expect(seams.write).toHaveBeenCalledTimes(2);
+    await resumed.tools.run_code.execute({ ...patch, code_path: path });
+    expect(JSON.parse(seams.write.mock.calls[2][1])).toMatchObject({
+      code: expect.stringContaining(tracks), props: { image: 'fixed', clip: 'next.mp4' },
+    });
+  });
+
+  it.each([
+    '{/* <Audio src={p.track0} /> */}',
+    '<Audio src={p.track0} volume={0} />',
+    '<Audio src={p.track0} muted />',
+    '{React.createElement(Remotion.Audio, {src: p.track0, muted: true})}',
+  ])('does not accept an inactive replacement %s', async replacement => {
+    const { resume } = await wake();
+    const next = await resume(2);
+    draft(replacement);
+    expect(await next.exportVideo()).toMatchObject({ success: false, errorCode: 'export_repair_audio_removed' });
+  });
+
+  it('allows an active createElement binding without forcing the original source syntax', async () => {
+    const { resume } = await wake('<Remotion.Audio src={p.track0} />');
+    const next = await resume(2);
+    draft('{React.createElement(Audio, {src: p.track0, volume: 0.5})}', 'fixed');
+    expect(await next.exportVideo()).toMatchObject({ status: 'completed' });
+  });
+
+  it('permits a silent source and a new foreground instruction to remove audio', async () => {
+    const silent = await wake('<Audio src={p.track0} muted />');
+    const next = await silent.resume(2);
+    draft('', 'fixed');
+    expect(await next.exportVideo()).toMatchObject({ status: 'completed' });
+    const f = await wake();
+    await f.resume(2);
+    f.run.input_version++;
+    draft('', 'fixed');
+    expect(await f.attempt(3, 2, false).exportVideo()).toMatchObject({ status: 'queued' });
+  });
+});
 
 describe('materialize_media in the Agent run', () => {
   it.each(['queued', 'rendering'])('allows just a real acknowledgement after a new attempt-2 submission (%s)', async status => {

@@ -521,6 +521,7 @@ export async function prepareRemotionExportJob(input: CreateRemotionExportJobInp
   return {
     fingerprint,
     designPath: resolvedDesignPath,
+    pinnedCode: pinDesign ? design.code : undefined,
     enqueue: (operationId?: string) => enqueueRemotionExportJob(admin, {
       ...input, outputType, renderProfile, designPath: resolvedDesignPath,
       design: pinDesign ? design : input.design,

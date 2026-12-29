@@ -2,6 +2,7 @@ import { getSupabaseAdmin } from './supabase/service';
 import type { StepResult, ToolSet } from 'ai';
 import { after } from 'next/server';
 import { setTimeout as delay } from 'node:timers/promises';
+import { hasExplicitCompositionAudio } from './composition-audio-markers';
 import type { AgentContext } from './agent-tools';
 import { exportBlockedMessage, refreshMaterializeStatus } from './agent-materialize-status';
 import {
@@ -28,6 +29,7 @@ type Receipt = {
 };
 type Result = Record<string, unknown>;
 type Submission = {
+  pinnedCode?: string;
   fingerprint: string;
   designPath?: string;
   publishSnapshotId?: string;
@@ -43,6 +45,7 @@ export interface AgentExportState {
   handoff?: boolean;
   repairing?: boolean;
   repairSnapshotId?: string;
+  validateRepairAudio?: (code?: string) => string | undefined;
   blocked?: Result;
   requiresRevision?: Set<string>;
   failures: Map<string, number>;
@@ -51,6 +54,15 @@ export interface AgentExportState {
 
 function state(ctx: AgentContext): AgentExportState {
   return ctx.exportState ??= { failures: new Map(), inFlight: new Map() };
+}
+
+function validateRepairAudio(code?: string) {
+  try {
+    if (code && hasExplicitCompositionAudio(code)) return;
+  } catch {
+    // An unparseable revision cannot prove it retained the original audio.
+  }
+  return 'Preserve the original Audio tracks and timing. Patch only the failed source in the verified composition. Do not regenerate audio or deliver a silent replacement.';
 }
 
 function countFailures(current: AgentExportState) {
@@ -169,6 +181,27 @@ async function observe(ctx: AgentContext, receipt: Receipt, operationId?: string
         nextKick = Date.now() + 15_000;
       }
     } else {
+      if (job.status === 'failed' && ctx.mediaRepair?.kind === 'export' && ctx.mediaRepair.fingerprint
+        && operationId === ctx.mediaRepair.operationId) {
+        // This exact job passed owner, project, type and fingerprint checks above.
+        // Re-establish the invariant from its immutable input, never a draft path
+        // that another repair step may have overwritten.
+        const original = job.metadata?.design as { code?: string } | undefined;
+        if (typeof original?.code !== 'string') return defer(ctx, jobId, true);
+        try {
+          if (hasExplicitCompositionAudio(original.code)) current.validateRepairAudio = validateRepairAudio;
+        } catch {
+          return defer(ctx, jobId, true);
+        }
+        if (current.validateRepairAudio) {
+          // The user's selected composition may predate the export. After a
+          // handoff require an explicit saved path instead of undoing later edits.
+          Object.assign(ctx, {
+            __lastDesignPayload: receipt.status === 'failed' ? undefined : original,
+            currentDesignPath: receipt.designPath,
+          });
+        }
+      }
       const taskId = `remotion-export-${jobId}`;
       const infrastructureBlocked = result.errorCode === 'export_infrastructure';
       // A successful probe with no video stream is deterministic. Do not
@@ -293,6 +326,8 @@ export async function materializeAgentExport(ctx: AgentContext, input: Submissio
   if (current.repairing && countFailures(current) + inFlight.size >= MAX_EXPORT_FAILURES) {
     return { success: false, blocked: true, error: 'Other exports are pending. Wait for their results before another repair.' };
   }
+  const audioError = current.validateRepairAudio?.(input.pinnedCode);
+  if (audioError) return { success: false, blocked: true, errorCode: 'export_repair_audio_removed', error: audioError };
   const task = submit(ctx, input).catch(() => {
     console.warn('[agent] Could not verify MP4 export operation', ctx.execution?.runId);
     return defer(ctx);
@@ -361,9 +396,10 @@ export async function resumeAgentExport(ctx: AgentContext): Promise<Result | und
         if (receipt.requiresRevision) (current.requiresRevision ??= new Set()).add(receipt.fingerprint);
         rememberFailure(current, receipt.fingerprint, Boolean(receipt.infrastructureBlocked));
       }
-      if (row === data.at(-1) || receipt.status === 'queued' || receipt.status === 'rendering') {
+      if (row === data.at(-1) || receipt.status === 'queued' || receipt.status === 'rendering'
+        || row.id === ctx.mediaRepair?.operationId) {
         latest = await observe(ctx, receipt, row.id);
-        if (current.handoff) break;
+        if (current.handoff || latest.errorCode === 'export_unverified') break;
       }
     }
     return latest;
