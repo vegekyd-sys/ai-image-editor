@@ -1,16 +1,11 @@
 /** Wan tasks retain the existing Makaron prefixes for all polling and restore paths.
- * Only unmarked historical tasks still use the original MuleRouter credentials.
+ * Unmarked IDs belong to the retired provider. Saved videos use the project snapshot.
  */
 import { MIO_WAN_MODELS } from './miorouter-models'
 import { MioSubmissionRejected, queryMioTask, submitMioTask } from './miorouter'
-import { VideoProviderRejection } from './video-provider-error'
+import { VideoProviderRejection, VideoTaskLookupUnavailable } from './video-provider-error'
 
 const MIO_MARKER = 'mio-'
-const BASE_URL = 'https://api.mulerouter.ai'
-const STANDARD_PATH = '/vendors/carrothub/v1/w3.0-video/generation'
-const PRIME_PATH = '/vendors/carrothub/v1/w3.0-video-prime/generation'
-const PRO_PATH = '/vendors/carrothub/v1/w3.0-video-pro/generation'
-const PRIME_PRO_PATH = '/vendors/carrothub/v1/w3.0-video-prime-pro/generation'
 const STANDARD_TASK_PREFIX = 'mr-wan30-'
 const PRIME_TASK_PREFIX = 'mr-wan30-prime-'
 const PRO_TASK_PREFIX = 'mr-wan30-pro-'
@@ -39,19 +34,6 @@ export interface MuleRouterVideoTaskResult {
   error?: string
 }
 
-function legacyApiKey(): string {
-  const key = process.env.MULEROUTER_API_KEY
-  if (!key) throw new Error('MULEROUTER_API_KEY not configured')
-  return key
-}
-
-function legacyPath(model: MuleRouterWanModel): string {
-  if (model === 'prime') return PRIME_PATH
-  if (model === 'pro') return PRO_PATH
-  if (model === 'prime-pro') return PRIME_PRO_PATH
-  return STANDARD_PATH
-}
-
 function wrapTaskId(model: MuleRouterWanModel, providerTaskId: string): string {
   const prefix = model === 'prime-pro'
     ? PRIME_PRO_TASK_PREFIX
@@ -77,22 +59,6 @@ function parseTaskId(taskId: string): { model: MuleRouterWanModel; providerTaskI
     return { model: 'standard', providerTaskId: taskId.slice(STANDARD_TASK_PREFIX.length) }
   }
   throw new Error(`Unsupported MuleRouter task id: ${taskId}`)
-}
-
-function readError(data: any): string | undefined {
-  const error = data?.task_info?.error || data?.error
-  if (!error) return undefined
-  return error.detail || error.message || error.title || (typeof error === 'string' ? error : JSON.stringify(error))
-}
-
-async function readResponseData(response: Response): Promise<any> {
-  const raw = await response.text()
-  if (!raw) return {}
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return { error: raw }
-  }
 }
 
 export function isMuleRouterVideoTask(taskId?: string | null): boolean {
@@ -139,28 +105,10 @@ export async function createMuleRouterVideoTask(input: MuleRouterVideoTaskInput)
 
 export async function getMuleRouterVideoTask(taskId: string): Promise<MuleRouterVideoTaskResult> {
   const { model, providerTaskId } = parseTaskId(taskId)
-  if (providerTaskId.startsWith(MIO_MARKER)) {
-    const task = await queryMioTask(MIO_WAN_MODELS[model], providerTaskId.slice(MIO_MARKER.length))
-    return { taskId, status: task.status, videoUrl: task.url, error: task.error }
+  if (!providerTaskId.startsWith(MIO_MARKER)) {
+    // Lookup expiry is not a generation failure. Preserve existing billing and snapshots.
+    throw new VideoTaskLookupUnavailable('Legacy Wan task lookup has retired. Check the saved project or downloaded video. Do not resubmit automatically.')
   }
-  const response = await fetch(`${BASE_URL}${legacyPath(model)}/${encodeURIComponent(providerTaskId)}`, {
-    headers: { Authorization: `Bearer ${legacyApiKey()}` },
-  })
-  const data = await readResponseData(response)
-  if (!response.ok) {
-    throw new Error(`MuleRouter status query error ${response.status}: ${readError(data) || JSON.stringify(data)}`)
-  }
-
-  const providerStatus = data?.task_info?.status
-  const status: MuleRouterVideoTaskResult['status'] =
-    providerStatus === 'completed' ? 'completed'
-      : providerStatus === 'failed' ? 'failed'
-        : providerStatus === 'processing' ? 'processing'
-          : 'pending'
-  return {
-    taskId,
-    status,
-    videoUrl: Array.isArray(data?.videos) ? data.videos[0] : undefined,
-    error: readError(data),
-  }
+  const task = await queryMioTask(MIO_WAN_MODELS[model], providerTaskId.slice(MIO_MARKER.length))
+  return { taskId, status: task.status, videoUrl: task.url, error: task.error }
 }

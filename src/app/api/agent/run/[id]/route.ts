@@ -1,3 +1,4 @@
+import { downloadProviderVideo } from '@/lib/provider-video-download'
 import { pendingMediaRepairs } from '@/lib/agent-media-poll';
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
@@ -577,7 +578,7 @@ export async function GET(
                     const { probeMP4Dimensions } = await import('@/lib/mp4-probe');
                     const buffer = providerVideoUrl.startsWith('https://generativelanguage.googleapis.com/') || providerVideoUrl.startsWith('data:')
                       ? await (await import('@/lib/google-omni-video')).fetchGoogleOmniVideoBytes(providerVideoUrl)
-                      : new Uint8Array(await (await fetch(providerVideoUrl)).arrayBuffer());
+                      : await downloadProviderVideo(providerVideoUrl);
                     const dims = probeMP4Dimensions(buffer) || { width: 1080, height: 1920 };
                     const adminClient = getSupabaseAdmin();
                     const permanentUrl = await uploadVideo(adminClient, ownerUserId, projectId, snapshotId, buffer);
@@ -654,7 +655,7 @@ export async function GET(
                       const { probeMP4Dimensions } = await import('@/lib/mp4-probe');
                       const buffer = pollResult.videoUrl!.startsWith('https://generativelanguage.googleapis.com/') || pollResult.videoUrl!.startsWith('data:')
                         ? await (await import('@/lib/google-omni-video')).fetchGoogleOmniVideoBytes(pollResult.videoUrl!)
-                        : new Uint8Array(await (await fetch(pollResult.videoUrl!)).arrayBuffer());
+                        : await downloadProviderVideo(pollResult.videoUrl!);
                       const dims = probeMP4Dimensions(buffer) || { width: 1080, height: 1920 };
                       const adminClient = getSupabaseAdmin();
                       const permanentUrl = await uploadVideo(adminClient, ownerUserId, projectId, snapshotId, buffer);
