@@ -4,6 +4,7 @@ import {
   prepareRemotionFontCode,
   REMOTION_FONT_CATALOG,
   REMOTION_FONT_CATALOG_VERSION,
+  UnsupportedRemotionFontError,
 } from '@/remotion/font-catalog';
 
 let googleFontNames: Map<string, string> | null = null;
@@ -16,18 +17,16 @@ function googleFontName(candidate: string): string | undefined {
 }
 
 /**
- * Static font check for Agent tool results. It runs the same preparation as
- * Player, Sandbox preview and Lambda export against the pinned catalog plus
- * any Google Fonts family the composition names, without fetching a manifest.
- * The Agent sees the cause next to its draft instead of inferring it from a
- * Linux frame where CJK text is missing.
+ * Run the renderer's preparation against the pinned catalog and on-demand
+ * Google Fonts without fetching a manifest. The Agent sees all diagnostics.
+ * Only an explicit family rejection blocks a new export.
  */
-export function remotionFontWarnings(design: {
+export function checkRemotionFonts(design: {
   code?: unknown;
   props?: unknown;
   fontSubstitutions?: unknown;
-}): string[] {
-  if (typeof design.code !== 'string' || !design.code) return [];
+}): { warnings: string[]; unsupportedFont?: UnsupportedRemotionFontError } {
+  if (typeof design.code !== 'string' || !design.code) return { warnings: [] };
   const props = design.props && typeof design.props === 'object'
     ? design.props as Record<string, unknown>
     : undefined;
@@ -40,7 +39,7 @@ export function remotionFontWarnings(design: {
       const family = googleFontName(candidate);
       if (family) families.add(family);
     }
-    return prepareRemotionFontCode({
+    const { warnings } = prepareRemotionFontCode({
       code: design.code,
       props,
       substitutions,
@@ -48,13 +47,21 @@ export function remotionFontWarnings(design: {
         version: REMOTION_FONT_CATALOG_VERSION,
         faces: [...families].map((family) => ({ family })),
       },
-    }).warnings;
+    });
+    return { warnings };
   } catch (error) {
-    return [error instanceof Error ? error.message : String(error)];
+    return {
+      warnings: [error instanceof Error ? error.message : String(error)],
+      unsupportedFont: error instanceof UnsupportedRemotionFontError ? error : undefined,
+    };
   }
 }
 
-export function remotionFontWarningText(design: Parameters<typeof remotionFontWarnings>[0]): string {
+export function remotionFontWarnings(design: Parameters<typeof checkRemotionFonts>[0]): string[] {
+  return checkRemotionFonts(design).warnings;
+}
+
+export function remotionFontWarningText(design: Parameters<typeof checkRemotionFonts>[0]): string {
   const warnings = remotionFontWarnings(design);
   if (warnings.length === 0) return '';
   return `\n\nFont check (fix before publishing):\n${warnings.map((warning) => `- ${warning}`).join('\n')}`;
