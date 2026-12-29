@@ -17,6 +17,16 @@ export function exportInfrastructureError(raw?: string | null) {
 
 export const exportBlockedMessage = 'Stop export attempts for this instruction. Keep the saved draft and existing media unchanged. Report the blocker and do not claim delivery or substitute an earlier MP4.';
 
+// Remotion may collect several download failures. Require the 404 and
+// NoSuchKey in the same response, and only inspect the final key segment.
+function missingAudioMarker(error: string) {
+  return error.split(/\b(?:Received a status code of |HTTP )/).slice(1).some(response => {
+    if (!/^404\b/.test(response)) return false;
+    const key = response.match(/<Error>\s*<Code>NoSuchKey<\/Code>\s*(?:<Message>[^<]*<\/Message>\s*)?<Key>([^<]+)<\/Key>/)?.[1];
+    return !!key && /(?:^|\/)(?:&lt;){3}audio_\d+(?:&gt;){3}$/i.test(key);
+  });
+}
+
 /** Worker errors can include signed URLs, sandbox logs and arbitrary media metadata.
  * Return only known diagnostics, never raw substrings from the worker. */
 export function exportFailureReason(raw?: string | null) {
@@ -37,6 +47,9 @@ export function exportFailureReason(raw?: string | null) {
     return image
       ? 'Frame extraction failed on a still image. Check Video bindings and frozen frames. Use Img for a still image or restore the intended video reference, preserving timing.'
       : 'Frame extraction failed. Check the bound video stream, clip trims and Freeze frame against the source duration.' + hint;
+  }
+  if (missingAudioMarker(error)) {
+    return 'The renderer requested an unresolved audio marker as a file. Trace the actual Audio.src through saved code and props, including defaults and fallbacks. Before retrying, verify the original project track and replace the marker with its stable makaron-audio:UUID reference. Never guess from the current Audio Index or regenerate paid media. Report a blocker if the original track cannot be verified.';
   }
   if (/source unavailable|source HTTP|not found|404|403|failed to fetch|incomplete source download/i.test(error)) {
     return 'Source unavailable. Verify workspace files and repair missing, expired or incorrect media bindings.' + hint;
