@@ -1,3 +1,4 @@
+import { downloadProviderVideo } from '@/lib/provider-video-download'
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server'
@@ -153,7 +154,7 @@ export async function GET(
           try {
             const buffer = videoUrl.startsWith('https://generativelanguage.googleapis.com/') || videoUrl.startsWith('data:')
               ? await (await import('@/lib/google-omni-video')).fetchGoogleOmniVideoBytes(videoUrl)
-              : new Uint8Array(await (await fetch(videoUrl)).arrayBuffer())
+              : await downloadProviderVideo(videoUrl)
             const adminClient = getSupabaseAdmin()
             const permanentUrl = await uploadVideo(adminClient, ownerId, projectId, animId, buffer)
             if (permanentUrl) {

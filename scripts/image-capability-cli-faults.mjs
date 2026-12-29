@@ -30,7 +30,7 @@ globalThis.fetch=async function(input,options){
     }
   }
   // Guard other paid providers in negative cases: do not turn a failure into a real paid retry.
-  if(method==='POST'&&(['openrouter.ai','api.mulerouter.ai','dashscope-intl.aliyuncs.com','dashscope.aliyuncs.com','generativelanguage.googleapis.com'].includes(url.hostname)||url.hostname.endsWith('.maas.aliyuncs.com'))){
+  if(method==='POST'&&(['openrouter.ai','api.mulerouter.ai','api.miorouter.com','dashscope-intl.aliyuncs.com','dashscope.aliyuncs.com','generativelanguage.googleapis.com'].includes(url.hostname)||url.hostname.endsWith('.maas.aliyuncs.com'))){
     record(config.mode,'cross-provider-post-blocked');throw new Error('Acceptance guard: cross-provider paid submission blocked');
   }
   return nativeFetch(input,options);

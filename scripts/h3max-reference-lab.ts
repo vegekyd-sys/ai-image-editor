@@ -10,7 +10,7 @@ import { getVideoStatus } from '../src/lib/skills/get-video-status'
 
 const dir = resolve('artifacts/h3max-reference')
 const env = parse(readFileSync(process.env.LAB_ENV_FILE || '/Users/tianyicai/ai-image-editor/.env.local'))
-for (const key of ['FAL_KEY', 'MULEROUTER_API_KEY']) if (!process.env[key] && env[key]) process.env[key] = env[key].trim()
+for (const key of ['FAL_KEY', 'MIOROUTER_API_KEY']) if (!process.env[key] && env[key]) process.env[key] = env[key].trim()
 const imageUrls = ['https://v3b.fal.media/files/b/0aa84f02/bTd9qCmyLexG3xUYK1QbU_yubGxlAJ.jpg','https://v3b.fal.media/files/b/0aa84f18/B5MRRsOv259EL-RQ3x5Gf_ITIsghPc.jpg']
 const images = [1,2].map(n => `data:image/jpeg;base64,${readFileSync(`${dir}/person-${n}.jpg`).toString('base64')}`)
 const basePrompt = '<<<media_1>>> is the young curly-haired man in the olive green jacket. <<<media_2>>> is the older mustached man in the tan jacket. Preserve both identities and clothing. A single wide two-shot inside a warm, wood-paneled bookstore, completely different from the reference backgrounds. The young man stands on the left and passes a small red book to the older man on the right, who accepts it and smiles. Natural body motion, cinematic realistic lighting, static camera. Quiet bookstore ambience and soft footsteps, no dialogue, no music, no captions.'

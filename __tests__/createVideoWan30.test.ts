@@ -347,24 +347,15 @@ describe('Wan 3.0 MioRouter integration', () => {
       expect.objectContaining({ method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer mio-key' }) }))
   })
 
-  it('polls legacy native and FlashVSR task ids against their matching endpoint', async () => {
-    const urls: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      expect(init?.headers).toMatchObject({ Authorization: 'Bearer legacy-key' })
-      urls.push(String(url))
-      return new Response(JSON.stringify({
-        task_info: { id: 'x', status: 'completed', created_at: 'x', updated_at: 'x' },
-        videos: ['https://cdn.example.com/result.mp4'],
-      }), { status: 200 })
-    }))
-    const { getMuleRouterVideoTask } = await import('@/lib/mulerouter-video')
-    await expect(getMuleRouterVideoTask('mr-wan30-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')).resolves.toMatchObject({ status: 'completed' })
-    await expect(getMuleRouterVideoTask('mr-wan30-prime-cccccccc-cccc-4ccc-8ccc-cccccccccccc')).resolves.toMatchObject({ status: 'completed' })
-    await expect(getMuleRouterVideoTask('mr-wan30-prime-pro-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')).resolves.toMatchObject({ status: 'completed' })
-    await expect(getMuleRouterVideoTask('mr-wan30-pro-dddddddd-dddd-4ddd-8ddd-dddddddddddd')).resolves.toMatchObject({ status: 'completed' })
-    expect(urls[0]).toContain('/w3.0-video/generation/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
-    expect(urls[1]).toContain('/w3.0-video-prime/generation/cccccccc-cccc-4ccc-8ccc-cccccccccccc')
-    expect(urls[2]).toContain('/w3.0-video-prime-pro/generation/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')
-    expect(urls[3]).toContain('/w3.0-video-pro/generation/dddddddd-dddd-4ddd-8ddd-dddddddddddd')
+  it.each(['', 'prime-', 'pro-', 'prime-pro-'])('retires legacy Wan %s lookup without contacting either provider or reporting a generation failure', async tier => {
+    const fetcher = vi.fn()
+    vi.stubGlobal('fetch', fetcher)
+    const { getVideoStatus } = await import('@/lib/skills/get-video-status')
+    const taskId = `mr-wan30-${tier}aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa`
+    await expect(getVideoStatus({ taskId })).resolves.toMatchObject({
+      success: false, queryFailed: true, queryUnavailable: true,
+      message: expect.stringContaining('saved project'),
+    })
+    expect(fetcher).not.toHaveBeenCalled()
   })
 })
