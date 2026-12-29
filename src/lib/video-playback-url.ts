@@ -1,4 +1,24 @@
+import { isRemotionExportTaskId } from './remotion-export-flags'
+
 const GOOGLE_GENERATIVE_VIDEO_HOST = 'generativelanguage.googleapis.com'
+
+/** Match the public default Lambda output and its persisted export storage path. */
+export function isPublishedRemotionLambdaVideo(
+  videoUrl: string | null | undefined,
+  taskId: string | null | undefined,
+  videoPath: string | null | undefined,
+): boolean {
+  if (!videoUrl || !isRemotionExportTaskId(taskId) || !videoPath?.startsWith('s3://')) return false
+  try {
+    const { protocol, hostname, port, username, password, pathname, search } = new URL(videoUrl)
+    return protocol === 'https:' && !port && !username && !password && !search
+      && /^s3\.[a-z0-9-]+\.amazonaws\.com$/.test(hostname)
+      && /^\/[a-z0-9-]+\/renders\/[a-z0-9-]+\/out\.mp4$/.test(pathname)
+      && videoPath === `s3://${pathname.slice(1)}`
+  } catch {
+    return false
+  }
+}
 
 export function requiresAuthenticatedVideoProxy(videoUrl: string): boolean {
   try {

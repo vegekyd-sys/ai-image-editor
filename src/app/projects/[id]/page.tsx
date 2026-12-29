@@ -19,7 +19,8 @@ async function EarlyProjectMedia({ media, projectId }: { media: ReturnType<typeo
     ? `${resolveNativeVideoPlaybackUrl(videoSource).split('#')[0]}#t=${range?.start_sec || 0.001}${range ? `,${range.end_sec}` : ''}`
     : null
 
-  return <ProjectEntryPreview key={data?.id} projectId={projectId} snapshotId={data?.id} imageUrl={lcpUrl} videoUrl={videoUrl} />
+  return <ProjectEntryPreview key={data?.id} projectId={projectId} snapshotId={data?.id} imageUrl={lcpUrl}
+    videoUrl={videoUrl} videoTaskId={videoMeta?.taskId} videoPath={videoMeta?.videoPath} />
 }
 
 async function LayerPreloads({ entry }: { entry: ReturnType<typeof readOpeningDesign> }) {
