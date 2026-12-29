@@ -158,6 +158,7 @@ const manifest: ExportMediaManifest = {prepared:true,bytes:100,original:{codec:'
 function backend() {
   const cache = new Map<string,ExportMediaManifest>();
   const store: ExportMediaStore = {
+    storeImage:vi.fn(async()=> 'https://storage.example/image.png?signature=fresh'),
     read:vi.fn(async key=>cache.get(key)||null),
     uploadUrl:vi.fn(async()=> 'https://storage.example/upload?signature=private'),
     commit:vi.fn(async(key,m)=>{cache.set(key,m);}),

@@ -20,6 +20,7 @@ import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
 import { normalizeCompositionAnimation } from '@/lib/composition-duration'
 import { measureAudioLoudness } from '@/lib/ffmpeg-runtime'
+import { imageRenderFailure } from '@/lib/remotion-export-images'
 import { EXPORT_MEDIA_RECIPE, prepareRemotionExportMedia } from '@/lib/remotion-export-media'
 import {
   DEFAULT_REMOTION_EXPORT_LEGACY_JOB_SLOTS,
@@ -941,13 +942,16 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
       const lambdaStart = Date.now()
       let usedDirectOutputDestination = Boolean(directOutputDestination)
       let directOutputError: string | null = null
-      let lambdaResult: Awaited<ReturnType<typeof renderDesignVideoLambdaToUrl>>
-      try {
-        lambdaResult = await renderDesignVideoLambdaToUrl(renderDesign, {
+      // Redact while the private render bindings are still available to locate the source.
+      const render = (outputDestination?: RemotionLambdaOutputDestination) =>
+        renderDesignVideoLambdaToUrl(renderDesign, {
           scale: renderTarget.scale,
           onProgress: updateProgress,
-          outputDestination: directOutputDestination || undefined,
-        })
+          outputDestination,
+        }).catch(error => { throw imageRenderFailure(error, renderDesign) ?? error })
+      let lambdaResult: Awaited<ReturnType<typeof renderDesignVideoLambdaToUrl>>
+      try {
+        lambdaResult = await render(directOutputDestination || undefined)
       } catch (err) {
         if (!directOutputDestination) throw err
         directOutputError = exportErrorMessage(err)
@@ -961,10 +965,7 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
           },
         }).eq('id', job.id)
         const retryStart = Date.now()
-        lambdaResult = await renderDesignVideoLambdaToUrl(renderDesign, {
-          scale: renderTarget.scale,
-          onProgress: updateProgress,
-        })
+        lambdaResult = await render()
         stageTimings.lambdaDirectOutputRetryMs = Date.now() - retryStart
         usedDirectOutputDestination = false
       }

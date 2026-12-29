@@ -8,6 +8,7 @@ import {GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client} from '@
 import {getSignedUrl} from '@aws-sdk/s3-request-presigner';
 import type {DesignPayload} from '@/types';
 import {collectPreviewMediaSources, localizePreviewMedia} from './remotion-preview-media';
+import {collectHttpImageProps, stageHttpImages, type StoreExportImage} from './remotion-export-images';
 import {EXPORT_MEDIA_PREPARATION_SCRIPT} from './remotion-export-media-script';
 import {awaitPreviewOperation, runPreviewCommand} from './remotion-preview-command';
 
@@ -27,6 +28,7 @@ interface CacheManifest extends ExportMediaManifest {recipe: string; createdAt: 
 export interface ExportMediaSummary {
   sources: number; prepared: number; cacheHits: number; recipe: string;
   workersUsed: number; slowestSourceMs: number;
+  imageSources?: number; imagesPrepared?: number;
 }
 export interface ExportMediaRunner {
   prepare(url: string, fps: number): Promise<ExportMediaManifest>;
@@ -34,6 +36,7 @@ export interface ExportMediaRunner {
   stop(): Promise<void>;
 }
 export interface ExportMediaStore {
+  storeImage: StoreExportImage;
   read(key: string): Promise<ExportMediaManifest | null>;
   uploadUrl(key: string): Promise<string>;
   commit(key: string, manifest: ExportMediaManifest): Promise<void>;
@@ -70,6 +73,12 @@ function mediaStore(): ExportMediaStore {
     requestChecksumCalculation: 'WHEN_REQUIRED',
   });
   return {
+    async storeImage(key, bytes, type, signal) {
+      await client.send(new PutObjectCommand({
+        Bucket: bucket, Key: key, Body: bytes, ContentType: type, ACL: 'private',
+      }), {abortSignal: signal});
+      return getSignedUrl(client, new GetObjectCommand({Bucket: bucket, Key: key}), {expiresIn: 6 * 3600});
+    },
     async read(key) {
       try {
         const response = await client.send(new GetObjectCommand({Bucket: bucket, Key: `${key}/manifest.json`}));
@@ -156,8 +165,10 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
   createRunner?: (signal: AbortSignal) => Promise<ExportMediaRunner>;
 }): Promise<{design: DesignPayload; summary: ExportMediaSummary}> {
   const sources = collectPreviewMediaSources(design);
-  const summary = {sources: sources.length, prepared: 0, cacheHits: 0, recipe: EXPORT_MEDIA_RECIPE, workersUsed: 0, slowestSourceMs: 0};
-  if (!sources.length || env('REMOTION_EXPORT_PREPARE_MEDIA') === 'false') return {design, summary};
+  const summary: ExportMediaSummary = {sources: sources.length, prepared: 0, cacheHits: 0, recipe: EXPORT_MEDIA_RECIPE, workersUsed: 0, slowestSourceMs: 0};
+  if (env('REMOTION_EXPORT_PREPARE_MEDIA') === 'false') return {design, summary};
+  const images = env('REMOTION_RENDERER') === 'lambda' ? collectHttpImageProps(design) : new Map<string, string[]>();
+  if (!sources.length && !images.size) return {design, summary};
   const fps = design.animation?.fps || 30;
   const store = options.store || mediaStore();
   const signal = AbortSignal.timeout(12 * 60_000);
@@ -219,10 +230,13 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
     await options.onHeartbeat?.();
     // Separate scratch spaces keep prepare + upload atomic per runner. Drain active
     // sources on error: another export may already be awaiting their shared promise.
-    const concurrency = usesMediaSandbox() ? Math.min(MAX_PREPARATION_WORKERS, sources.length) : 1;
+    const concurrency = Math.min(usesMediaSandbox() ? MAX_PREPARATION_WORKERS : 1, sources.length);
     const results = await Promise.allSettled(Array.from({length: concurrency}, work));
     for (const result of results) if (result.status === 'rejected') throw result.reason;
-    return {design: localizePreviewMedia(design, replacements), summary};
+    const localized = replacements.length ? localizePreviewMedia(design, replacements) : design;
+    if (!images.size) return {design: localized, summary};
+    const staged = await stageHttpImages(localized, images, options.userId, store.storeImage);
+    return {design: staged.design, summary: {...summary, imageSources: images.size, imagesPrepared: staged.prepared}};
   } catch (error) {
     // Keep credentials and signed source/upload URLs out of persisted errors and progress.
     const message = error instanceof Error ? error.message : 'unknown preparation failure';

@@ -23,6 +23,11 @@ export function exportFailureReason(raw?: string | null) {
   const error = raw || '';
   const source = error.match(/\[video source #(\d{1,5})\]/)?.[1];
   const hint = source ? ` Check video source #${source} (unique video URLs sorted lexically in code and props).` : '';
+  if (/Error loading image with src:/i.test(error)) {
+    const ordinal = error.match(/\[image prop #(\d{1,5})\]/)?.[1];
+    const location = ordinal ? ` Check top-level prop #${ordinal} (1-based Object.keys(props).sort() in the saved design).` : '';
+    return `Image loading failed in Img.${location} Trace src through child components to the saved image binding. Verify the exact original image, especially HTTP URLs auto-upgraded by HTTPS renderers. Reuse its durable project HTTPS copy or import the original image via write_file(sourceRanges) with type=image and verify the returned HTTPS copy. If unavailable, report the blocker. Update the affected binding, save and preview it before export. Do not remove the image, change unrelated video sources, or regenerate media.`;
+  }
   if (/Video metadata unavailable/i.test(error)) {
     const detail = /Video metadata unavailable: audio stream only/i.test(error)
       ? 'The probe found audio but no video track.'
