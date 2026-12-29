@@ -4,6 +4,7 @@
  * reject valid compositions that call injected helpers such as noise2D.
  */
 
+import { validateMappedVideoSources } from './composition-video-sources';
 import { parse } from '@babel/parser';
 import traverse from '@babel/traverse';
 import { transform as sucraseTransform } from 'sucrase';
@@ -126,6 +127,8 @@ export function validateDesignReport(result: DesignResult): DesignValidationRepo
 
   // Check the Agent-authored source before editable instrumentation duplicates
   // or decorates JSX. Integrity belongs to the composition, not compiler output.
+  const videoSourceError = validateMappedVideoSources(authoredCode, result.animation);
+  if (videoSourceError) blocking.push(videoSourceError);
   const captionTextIntegrityError = validateCaptionTextIntegrity(authoredCode);
   if (captionTextIntegrityError) blocking.push(captionTextIntegrityError);
 

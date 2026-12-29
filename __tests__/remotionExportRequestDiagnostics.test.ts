@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CompositionVideoSourceError } from '@/lib/composition-video-sources'
 import { POST } from '@/app/api/remotion/export/route'
 
 const mocks = vi.hoisted(() => ({
@@ -46,6 +47,14 @@ describe('Remotion export POST diagnostics', () => {
     expect(vi.mocked(console.error).mock.calls).toEqual([
       ['[remotion/export] request failed', { stage: 'resolve_download', jobId: 'job' }],
     ])
+  })
+
+  it('reports invalid video sources as a client error before queueing', async () => {
+    mocks.create.mockRejectedValue(new CompositionVideoSourceError('Missing sources[8]'))
+    const response = await POST(request())
+    expect(response.status).toBe(422)
+    expect(await response.json()).toEqual({ error: 'Missing sources[8]', errorCode: 'missing_video_source' })
+    expect(console.error).not.toHaveBeenCalled()
   })
 
   it('keeps access denials out of the service error log', async () => {
