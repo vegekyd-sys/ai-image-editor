@@ -4201,6 +4201,7 @@ Only a completed result with a URL delivers this revision. If blocked by infrast
             name: name || 'materialized-composition',
             studioRunId: studioCheckpoint.studioRunId,
           }, { pinDesign: true });
+          if (prepared.admissionError) return { success: false, error: prepared.admissionError.message };
           return materializeAgentExport(ctx, { ...prepared, publishSnapshotId, name, studioRunId: studioCheckpoint.studioRunId });
         } catch {
           return { success: false, error: 'Could not load this composition for export. Verify the project design path and JSON before retrying. Reuse existing media.' };

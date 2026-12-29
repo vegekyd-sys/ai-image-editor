@@ -104,6 +104,41 @@ function makeTools(options: { audioAttachments?: AudioAttachmentContext[]; rows?
 describe('composition audio props', () => {
   beforeEach(() => files.clear());
 
+  it('keeps the last complete draft when a same-path revision omits required audio props', async () => {
+    const { run, write, publish } = makeTools();
+    const source = `function Design(props) {
+      return <AbsoluteFill>
+        <Audio src={props.narration} />
+        <Sequence from={24} durationInFrames={24}><Audio src={props.effect} /></Sequence>
+      </AbsoluteFill>;
+    }`;
+    const code_path = (await write(source)).path!;
+    const metadata = { width: 320, height: 180, animation: { fps: 24, durationInSeconds: 2 } };
+    const save = (props?: Record<string, string>) => run({
+      runtime: 'composition', code_path, composition: { ...metadata, ...(props && { props }) },
+    });
+    const tracks = { narration: speechUrl, effect: bedUrl };
+    const first = await save(tracks);
+    const revised = await save({ ...tracks, title: 'Revised' });
+    expect(revised.code_path).toBe(first.code_path);
+    const path = revised.code_path!;
+    const prior = files.get(path)!;
+    expect(JSON.parse(prior).props).toEqual({ ...tracks, title: 'Revised' });
+    const rejected = await save();
+    expect(rejected.code_path).toBeUndefined();
+    expect(rejected.content).toContain('composition.props: narration, effect');
+    expect(rejected.content).toContain('original audio mapping');
+    expect((await save({ narration: speechUrl })).content).toContain('composition.props: effect');
+    expect(files.get(path)).toEqual(prior);
+
+    // A stale draft may have been saved by an earlier version.
+    files.set(path, JSON.stringify({ ...metadata, code: source }));
+    expect(await publish(path)).toMatchObject({ success: false, error: expect.stringContaining('narration, effect') });
+    expect((await save(tracks)).code_path).toBe(path);
+    expect(await publish(path)).toMatchObject({ success: true, published: true });
+    expect(JSON.parse(files.get(path)!).props).toEqual(tracks);
+  });
+
   it('saves URLs selected from the active Audio Index and preserves ordinary text', async () => {
     const { run } = makeTools();
     const saved = await run({

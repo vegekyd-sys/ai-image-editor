@@ -1,6 +1,7 @@
 import { parse } from '@babel/parser'
 import traverse, { type Binding, type NodePath } from '@babel/traverse'
-import type { CallExpression, ConditionalExpression, JSXOpeningElement, MemberExpression, Node, StringLiteral } from '@babel/types'
+import type { CallExpression, ConditionalExpression, JSXOpeningElement, MemberExpression, Node, Program, StringLiteral } from '@babel/types'
+import { normalizeRemotionScopeDeclarations, pickRemotionComponentName } from './remotion-code-normalization'
 import { compositionAudioMarkerPattern, resolveCompositionAudioMarker, type ResolvableAudioReference } from './audio-reference-resolver'
 
 const audioComponents = new Set(['Audio', 'Html5Audio'])
@@ -232,6 +233,125 @@ function staticSectionMarkers(binding: Binding): Set<string> | undefined {
     }
   }
   return markers
+}
+
+type AudioDesign = {
+  code: string
+  props?: Record<string, unknown>
+  animation?: { fps?: number; durationInSeconds?: number; durationInFrames?: number }
+}
+
+function rootComponent(program: NodePath<Program>, code: string) {
+  // A module default wins over the named component in DynamicDesign.
+  const exported = program.get('body').find(statement => statement.isExportDefaultDeclaration())
+  if (exported?.isExportDefaultDeclaration()) return exported.get('declaration')
+  const binding = program.scope.getBinding(pickRemotionComponentName(normalizeRemotionScopeDeclarations(code)))
+  if (!binding?.constant) return
+  return binding.path.isVariableDeclarator() ? binding.path.get('init') : binding.path
+}
+
+function sequenceIsVisible(open: JSXOpeningElement, frames: number) {
+  let from = 0
+  for (const attr of open.attributes) {
+    if (attr.type === 'JSXSpreadAttribute') return false
+    const name = nameOf(attr.name)
+    if (name !== 'from' && name !== 'durationInFrames') return false
+    if (attr.value?.type !== 'JSXExpressionContainer' || attr.value.expression.type !== 'NumericLiteral') return false
+    const n = attr.value.expression.value
+    if (name === 'from') from = n
+    else if (n <= 0) return false
+  }
+  return from < frames
+}
+
+/** Only require direct root reads in unconditional JSX. No component execution,
+ * fallback prediction, or attempts to infer a track from another revision. */
+export function missingCompositionAudioProps({ code, props, animation }: AudioDesign): string[] {
+  const frames = animation?.durationInFrames ?? Math.round((animation?.fps || 30) * (animation?.durationInSeconds || 0))
+  if (!(frames > 1) || !/\b(?:Html5)?Audio\b/.test(code)) return []
+  const missing = new Set<string>()
+  try {
+    const tree = parse(code, { sourceType: 'unambiguous', plugins: ['jsx', 'typescript'] })
+    let ambiguous = false
+    traverse(tree, {
+      WithStatement() { ambiguous = true },
+      ReferencedIdentifier(path) {
+        if (['module', 'exports', 'arguments', 'eval'].includes(path.node.name)) ambiguous = true
+      },
+      MemberExpression(path) {
+        if (memberName(path.node) === 'defaultProps') ambiguous = true
+      },
+      ExportSpecifier(path) {
+        if (nameOf(path.node.exported) === 'default') ambiguous = true
+      },
+      Program(program) {
+        const root = rootComponent(program, code)
+        if (!root || (!root.isFunctionDeclaration() && !root.isArrowFunctionExpression() && !root.isFunctionExpression())) return
+        const [param] = root.node.params
+        if (param?.type !== 'Identifier' || root.node.params.length !== 1) return
+        const binding = root.scope.getOwnBinding(param.name)
+        // A constant binding can still be written through, aliased or passed to
+        // a helper that supplies defaults. Direct JSX prop forwarding is inert.
+        if (!binding?.constant || !binding.referencePaths.every(ref => staticPropertyRead(ref)
+          || (ref.parentPath?.isJSXExpressionContainer() && ref.parentPath.parentPath.isJSXAttribute()))) return
+        let output = root.get('body') as NodePath
+        if (output.isBlockStatement()) {
+          const statements = output.get('body')
+          const last = statements.pop()
+          if (!last?.isReturnStatement() || statements.some(s => !s.isVariableDeclaration()
+            && !s.isExpressionStatement() && !s.isFunctionDeclaration() && !s.isEmptyStatement())) return
+          const argument = last.get('argument')
+          if (!argument.isExpression()) return
+          output = argument
+        }
+
+        function visit(path: NodePath, inSequence = false) {
+          if (path.isJSXFragment()) {
+            for (const child of path.get('children')) visit(child, inSequence)
+            return
+          }
+          if (!path.isJSXElement()) return
+          const opening = path.get('openingElement')
+          const { name, attributes } = opening.node
+          if (hasShadowedJSXFactory(opening) || (name.type === 'JSXIdentifier' && /^[a-z]/.test(name.name))) return
+          if (isAudio(name, opening)) {
+            if (name.type === 'JSXMemberExpression' && opening.scope.getBinding(name.property.name)) return
+            const src = attributes.findLast(a => a.type === 'JSXSpreadAttribute' || nameOf(a.name) === 'src')
+            if (src?.type !== 'JSXAttribute' || src.value?.type !== 'JSXExpressionContainer') return
+            const expr = src.value.expression
+            if (expr.type !== 'MemberExpression' || expr.object.type !== 'Identifier'
+              || opening.scope.getBinding(expr.object.name) !== binding) return
+            const key = memberName(expr)
+            if (key && /^[a-zA-Z_$][\w$]*$/.test(key) && !(key in Object.prototype) && props?.[key] == null) missing.add(key)
+            return
+          }
+          if (name.type !== 'JSXIdentifier' || opening.scope.getBinding(name.name)) return
+          if (name.name === 'Sequence') {
+            if (inSequence || !sequenceIsVisible(opening.node, frames)) return
+            inSequence = true
+          } else if (name.name !== 'AbsoluteFill') return
+          for (const child of path.get('children')) visit(child, inSequence)
+        }
+        visit(output)
+      },
+    })
+    if (ambiguous) return []
+  } catch {
+    // Unsupported syntax is not evidence that a source is missing.
+    return []
+  }
+  return [...missing]
+}
+
+export class MissingCompositionAudioPropsError extends Error {
+  constructor(keys: string[]) {
+    super(`Missing required Audio src in composition.props: ${keys.join(', ')}. Restore the complete props from this revision's original audio mapping, including when reusing code_path. Do not regenerate or substitute tracks.`)
+  }
+}
+
+export function compositionAudioPropsError(design: AudioDesign) {
+  const missing = missingCompositionAudioProps(design)
+  if (missing.length) return new MissingCompositionAudioPropsError(missing)
 }
 
 type AudioMarkerSite = { start: number; end: number } & (
