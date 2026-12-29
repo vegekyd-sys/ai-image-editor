@@ -729,6 +729,10 @@ try {
     assert.deepEqual(requests.slice(firstRequest).map(r => r.pathname), ['/api/billing/model-prices']);
     assert.deepEqual(requests.at(-1).body.requests[1], { kind: 'video', image_count: 0, model: 'seedance-2.5-native', duration_seconds: 5, resolution: '720p' });
 
+    await expectSuccess(['price', 'video', '--model', 'kling-4.5', '--duration', '3', '--image-workflow', 'reference-to-video', '--image-count', '3', '--json']);
+    assert.equal(requests.at(-1).body.requests[0].image_workflow, 'reference-to-video');
+    assert.equal(requests.at(-1).body.requests[0].image_count, 3);
+
     const quoteFile = path.join(tmpHome, 'quotes.json');
     writeFileSync(quoteFile, JSON.stringify({ requests: [
       { kind: 'image', model: 'gpt-image-2.6-flare', image_count: 2 },
@@ -1580,6 +1584,16 @@ try {
     assert.equal(promotion.videoResolution, '1080p');
     assert.equal(promotion.draftTaskId, 'k45-preview-test');
     assert.ok(promotion.billingRequestId && promotion.billingRequestId !== end.billingRequestId);
+    const references = [...kling45, '--image-workflow', 'reference-to-video', '--script', 'In @Image3, @Image1 lifts @Image2'];
+    const ordered = Array.from({ length: 9 }, (_, i) => 'https://cdn.example/' + i + '.png');
+    const flags = ordered.flatMap(url => ['--image', url]);
+    await expectSuccess([...references, ...flags]);
+    const reference = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments;
+    assert.equal(reference.imageWorkflow, 'reference-to-video');
+    assert.deepEqual(reference.images, ordered);
+    await expectFailure([...references, ...flags, '--image', ordered[0]]);
+    await expectFailure([...references, ...flags.slice(0, 4)]);
+    await expectFailure([...references]);
     await expectFailure([...kling45, '--script', 'Wrong tier', '--resolution', '720p']);
     await expectFailure([...kling45, '--script', 'Too long', '--duration', '46']);
     for (const [duration, model] of [[20, 'kling-4-flash'], [21, 'seedance-2.5-eco'], [30, 'seedance-2.5-eco'], [31, 'happywan'], [45, 'happywan']]) {

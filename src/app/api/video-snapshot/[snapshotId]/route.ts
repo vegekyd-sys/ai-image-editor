@@ -176,7 +176,7 @@ export async function GET(
           videoUrl: videoMeta.videoUrl,
           currentImageUrl: snap.image_url,
         })
-        return NextResponse.json({ status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId, imageUrl: snap.image_url || undefined, stage: videoMeta.pipelineStage, baseVideoUrl: videoMeta.baseVideoUrl, enhancementStatus: videoMeta.enhancementStatus, actualResolution: videoMeta.resolution, requestedResolution: videoMeta.requestedResolution })
+        return NextResponse.json({ status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId, draftExpiresAt: videoMeta.draftExpiresAt, imageUrl: snap.image_url || undefined, stage: videoMeta.pipelineStage, baseVideoUrl: videoMeta.baseVideoUrl, enhancementStatus: videoMeta.enhancementStatus, actualResolution: videoMeta.resolution, requestedResolution: videoMeta.requestedResolution })
       }
       persistProviderVideoAfterResponse({
         admin,
@@ -189,7 +189,7 @@ export async function GET(
       })
       // The provider asset is already playable. Return it while Makaron Storage
       // persistence continues in after(), matching the provider-first App contract.
-      return NextResponse.json({ status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId, imageUrl: snap.image_url || undefined, stage: videoMeta.pipelineStage, baseVideoUrl: videoMeta.baseVideoUrl, enhancementStatus: videoMeta.enhancementStatus, actualResolution: videoMeta.resolution, requestedResolution: videoMeta.requestedResolution })
+      return NextResponse.json({ status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId, draftExpiresAt: videoMeta.draftExpiresAt, imageUrl: snap.image_url || undefined, stage: videoMeta.pipelineStage, baseVideoUrl: videoMeta.baseVideoUrl, enhancementStatus: videoMeta.enhancementStatus, actualResolution: videoMeta.resolution, requestedResolution: videoMeta.requestedResolution })
     }
     if (videoMeta.status === 'failed') return failedOrRepairing(videoMeta)
 

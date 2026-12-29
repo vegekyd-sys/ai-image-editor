@@ -1,6 +1,8 @@
 import type { VideoModel, VideoResolution } from '@/types'
 
 export interface AnimationState {
+  submittedMeta?: import('@/types').VideoMeta
+  referenceMode?: boolean
   imageUrls: string[]
   prompt: string
   userHint: string

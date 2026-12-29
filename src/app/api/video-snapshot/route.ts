@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
     if (selection.model === undefined) return NextResponse.json({ error: selection.error }, { status: 400 })
     const selectedVideoModel = selection.model
     const videoCapability = getVideoModelCapability(selectedVideoModel)
-    const videoRoute = resolveVideoGenerationRoute({ model: selectedVideoModel, resolution: videoResolution })
+    const videoRoute = resolveVideoGenerationRoute({ model: selectedVideoModel, resolution: videoResolution, imageWorkflow, draftTaskId })
     const native4k = isSeedance25Native4k(selectedVideoModel, videoRoute.resolution)
     const isMagi2 = selectedVideoModel === 'magi-2'
     const kling45 = selectedVideoModel === 'kling-4.5'
@@ -89,8 +89,8 @@ export async function POST(req: NextRequest) {
     const isSeed26 = (selectedVideoModel === 'seedance-2.6' || selectedVideoModel === 'seedance-2.6-flash')
     const isMuseOrSeed26 = isSeed26 || selectedVideoModel === 'muse-video-2'
     const usesReservation = usesMeasuredReferences || isMuseOrSeed26 || kling45
-    if (kling45 && (videoOperation && videoOperation !== 'generate' || imageWorkflow === 'reference-to-video')) {
-      return NextResponse.json({ error: 'Kling 4.5 accepts only generation with text or boundary frames.' }, { status: 400 })
+    if (kling45 && (videoOperation && videoOperation !== 'generate' || draftTaskId && imageWorkflow)) {
+      return NextResponse.json({ error: 'Kling 4.5 accepts generation only; promote a draft without additional inputs.' }, { status: 400 })
     }
     if (kling45 && videoUrls?.length) return NextResponse.json({ error: 'Kling 4.5 does not accept video references.' }, { status: 400 })
     if (usesReservation) {
@@ -216,11 +216,11 @@ export async function POST(req: NextRequest) {
     const { filteredImages } = filterAndRemapImages(prompt, inputImageUrls, videoCapability.maxImageReferences ?? 7)
     // Seedance 2.6 quotes once the reservation adapter measures all sources.
     let billingQuote = isSeed26 ? undefined : await quoteVideo({
-      draftTaskId: draftTaskId,
+      draftTaskId, imageWorkflow,
       model: selectedVideoModel,
       resolution: videoRoute.resolution,
       durationSec: videoSec,
-      imageCount: filteredImages.length,
+      imageCount: kling45 && !scriptRefs.length ? inputImageUrls.length : filteredImages.length,
       referenceVideoDurationSec: referenceVideoDuration,
       operation: videoOperation,
       contentFilter,
@@ -322,13 +322,13 @@ export async function POST(req: NextRequest) {
       const taskId = skillResult.taskId
       if (native4k || isMagi2 || usesReservation) acceptedProtectedTaskId = taskId
       const actualVideoModel = skillResult.videoModel || selectedVideoModel
-      const actualVideoRoute = resolveVideoGenerationRoute({ model: actualVideoModel, resolution: videoRoute.resolution })
+      const actualVideoRoute = resolveVideoGenerationRoute({ model: actualVideoModel, resolution: videoRoute.resolution, imageWorkflow, draftTaskId })
       const snapshotId = requestId ?? crypto.randomUUID()
       const referencedImageUrls = scriptRefs
         .filter(ref => !videoRefIndices.has(ref))
         .map(ref => originalImageUrlsByIndex[ref - 1])
         .filter((u): u is string => !!u && u.startsWith('http') && !u.endsWith('.mp4'))
-      const sourceImages = (kling45 || isMuseOrSeed26) && !scriptRefs.length ? inputImageUrls.filter(url => url.startsWith('https://')) : referencedImageUrls
+      const sourceImages = kling45 && scriptRefs.length ? filteredImages : (kling45 || isMuseOrSeed26) && !scriptRefs.length ? inputImageUrls.filter(url => url.startsWith('https://')) : referencedImageUrls
       const sourceUrls = [...sourceImages, ...originalVideoUrls].filter(Boolean)
       const providerCostUsd = skillResult.provider === 'grok-subscription' ? undefined : billingQuote?.supplierCostUsd
 
@@ -355,6 +355,7 @@ export async function POST(req: NextRequest) {
         providerMode: actualVideoRoute.providerMode,
         provider: skillResult.provider,
         operation: videoOperation || 'generate',
+        ...(kling45 ? { imageWorkflow, draftTaskId } : {}),
         ...(isSeed26 ? { generateAudio: generateAudio ?? true, imageWorkflow } : {}),
         contentFilter: seedanceContentFilter(actualVideoModel, contentFilter),
         createdAt: new Date().toISOString(),

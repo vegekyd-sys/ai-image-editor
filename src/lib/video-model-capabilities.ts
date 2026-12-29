@@ -1,3 +1,4 @@
+import { kling45ImageError, kling45ReferenceEndpoint, kling45Provider } from './kling45-contract'
 import { REDBERRY, REDBERRY_TURBO, REDBERRY_MODELS, REDBERRY_RATES, TURBO_INPUT, TURBO_OUTPUT, isRedberry } from './redberry-contract'
 import { MIO_WAN_MODELS } from './miorouter-models'
 import { HAPPYWAN_MODEL, HAPPYWAN_PROVIDER, HAPPYWAN_RATES } from './happywan-contract'
@@ -184,10 +185,11 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
     id: 'kling-4.5', label: 'Kling 4.5 Preview', minOutputDuration: 3, maxOutputDuration: 45,
     maxReferenceVideoDuration: 0, supportsVideoReference: false, supportsBaseVideoEdit: false,
     defaultImageWorkflow: 'image-to-video', supportsExplicitImageToVideo: true, longVideoChunkSeconds: 45, maxPromptCharacters: 52000,
-    maxImageReferences: 2, maxVideoReferences: 0, maxAudioReferences: 0, maxTotalReferences: 2,
+    maxImageReferences: 9, maxVideoReferences: 0, maxAudioReferences: 0, maxTotalReferences: 9,
     supportedResolutions: ['480p', '1080p'], defaultResolution: '480p',
     supportedAspectRatios: ['16:9','9:16','1:1','4:3','3:4','21:9'],
-    estimatedCostPerSecondUsdByResolution: { '480p': .0441, '1080p': .1773 },
+    estimatedCostPerSecondUsdByResolution: { '480p': .0594, '1080p': .2214 },
+    usagePolicy: 'Text or 1–2 boundary frames by default (EvoLink). Set imageWorkflow=reference-to-video for 1–9 ordered @ImageN references (fal). Quote that workflow separately.',
     provider: 'evolink-kling45', providerModel: 'kling-v4.5-preview-text-to-video',
   },
   'kling-4': {
@@ -937,17 +939,27 @@ export function resolveAgentVideoSelection(options: {
 export function resolveVideoGenerationRoute(options: {
   model?: string | null
   resolution?: VideoResolutionInput
+  imageWorkflow?: VideoImageWorkflow
+  draftTaskId?: string
 }): VideoGenerationRoute {
   const model = normalizeVideoModelId(options.model)
   const capability = getVideoModelCapability(model)
   const resolution = normalizeVideoResolution(model, options.resolution)
+  if (model === 'kling-4.5') {
+    const fal = options.draftTaskId ? kling45Provider(options.draftTaskId) === 'fal-kling45' : options.imageWorkflow === 'reference-to-video'
+    if (fal) return {
+      model, resolution, label: capability.label, provider: 'fal-kling45',
+      providerModel: options.draftTaskId ? 'kling/v4.5-preview/draft-to-video' : kling45ReferenceEndpoint,
+      estimatedCostPerSecondUsd: resolution === '480p' ? 0.066 : 0.246,
+    }
+  }
   const perSecond = capability.estimatedCostPerSecondUsdByResolution?.[resolution] ?? capability.estimatedCostPerSecondUsd
   const provider = capability.provider ?? model
   const providerModel = model === 'wan-3.0' && (resolution === '2k' || resolution === '4k')
     ? MIO_WAN_MODELS.pro
     : model === 'wan-3.0-prime' && (resolution === '2k' || resolution === '4k')
       ? MIO_WAN_MODELS['prime-pro']
-      : capability.providerModel
+      : model === 'kling-4.5' && options.draftTaskId ? 'kling-v4.5-preview-draft-to-video' : capability.providerModel
   const providerMode =
     provider === 'kling'
       ? resolution === '4k'
@@ -993,11 +1005,9 @@ export function resolveVideoProviderModel(options: {
   hasAudioReference?: boolean
   operation?: VideoGenerationOperation
   imageWorkflow?: VideoImageWorkflow
+  draftTaskId?: string
 }): string | undefined {
-  const route = resolveVideoGenerationRoute({
-    model: options.model,
-    resolution: options.resolution,
-  })
+  const route = resolveVideoGenerationRoute(options)
   const hasReferenceMedia =
     (options.imageReferenceCount ?? 0) > 0 ||
     options.hasVideoReference === true ||
@@ -1030,7 +1040,10 @@ export function resolveVideoProviderModel(options: {
       : hasReferenceMedia ? 'reference-to-video' : 'text-to-video'
     return 'meta/muse-video-2/' + mode
   }
-  if (route.model === 'kling-4.5') return hasReferenceMedia ? 'kling-v4.5-preview-image-to-video' : 'kling-v4.5-preview-text-to-video'
+  if (route.model === 'kling-4.5') {
+    if (options.draftTaskId || options.imageWorkflow === 'reference-to-video') return route.providerModel
+    return hasReferenceMedia ? 'kling-v4.5-preview-image-to-video' : 'kling-v4.5-preview-text-to-video'
+  }
   if (route.model === 'fal-h3-max') return hasReferenceMedia ? 'minimax/h3-max/reference-to-video' : 'minimax/h3-max/text-to-video'
 
   if (route.model === 'minimax-h3-max') {
@@ -1148,6 +1161,8 @@ export function seedance26BillableSeconds(output: number, reference: number) {
 
 /** Seed/migration estimate only. Live charging and UI quotes must use billing/quoteVideo. */
 export function estimateVideoProviderCostUsd(options: {
+  imageWorkflow?: VideoImageWorkflow
+  draftTaskId?: string
   model?: string | null
   durationSec: number
   imageCount?: number
@@ -1165,10 +1180,7 @@ export function estimateVideoProviderCostUsd(options: {
     return base != null && upscale != null ? base + upscale : undefined
   }
   const capability = getVideoModelCapability(options.model)
-  const route = resolveVideoGenerationRoute({
-    model: options.model,
-    resolution: options.resolution,
-  })
+  const route = resolveVideoGenerationRoute(options)
   const normalizedModel = normalizeVideoModelId(options.model)
   const isGrokVideoInput = normalizedModel === 'grok' && (options.operation === 'edit' || options.operation === 'extend')
   // xAI exposes editing/extension through the base grok-imagine-video model,
@@ -1244,6 +1256,8 @@ export function estimateVideoProviderCostUsd(options: {
 }
 
 export function estimateVideoCredits(options: {
+  imageWorkflow?: VideoImageWorkflow
+  draftTaskId?: string
   model?: string | null
   durationSec: number
   imageCount?: number
@@ -1405,8 +1419,10 @@ export function validateVideoModelRequest(options: {
     if (options.outputDuration != null && (!Number.isInteger(options.outputDuration) || options.outputDuration < 3 || options.outputDuration > 45))
       return 'Kling 4.5 requires 3–45 whole seconds.'
     if (options.operation && options.operation !== 'generate' || options.hasVideoReference || options.videoReferenceCount ||
-      options.audioReferenceCount || options.voiceReferenceCount || options.imageWorkflow === 'reference-to-video' || (options.imageReferenceCount ?? 0) > 2)
-      return 'Kling 4.5 accepts text or up to two boundary frames.'
+      options.audioReferenceCount || options.voiceReferenceCount)
+      return 'Kling 4.5 only supports generation with text or images.'
+    const error = kling45ImageError(options.imageWorkflow, options.imageReferenceCount ?? 0)
+    if (error) return error
   }
   if (isRedberry(normalizedModel)) {
     const videos = options.videoReferenceCount ?? Number(Boolean(options.hasVideoReference))

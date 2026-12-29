@@ -103,9 +103,11 @@ const result = await client.callTool({
 
 ### `makaron_create_video`
 
-显式选择 `videoModel="kling-4.5"` 使用 fal Kling 4.5 Preview。时长 3–45 整秒，默认 5 秒、480p 草稿。文生用空 images，图生按首尾顺序传一到两张图，仅尾帧传一张并设 `endFrameOnly=true`。图生比例跟随图片。直接出片选 1080p。
+显式选择 `videoModel="kling-4.5"` 使用 Kling 4.5 Preview。时长 3–45 整秒，默认 5 秒、480p 草稿。文生用空 images，首尾帧按顺序传一到两张图，均走 EvoLink，不支持单独尾帧。首尾帧比例跟随图片。
 
-用 `makaron_get_video_status` 回查草稿。续转时用原账号提交 `draftTaskId`（Makaron 任务号）、空 images、`videoResolution="1080p"`、原时长和说明性 script。以实际回执截止时间为准，最长 14 天。续转独立计费，使用新 billingRequestId；重试同一操作复用原 UUID。
+多图参考设 `imageWorkflow="reference-to-video"`，仅这一路新生成走 fal。开头可能显示参考图拼贴，会占用视频时长。images 传 1–9 张 JPG/PNG（每边至少 300px，比例 2:5–5:2，单张不超过 30 MB），按数组顺序用 `@Image1`、`@Image2` 等绑定，禁止视频或音频输入。询价传 `image_workflow` 和 `image_count`。直接出片选 1080p。
+
+用 `makaron_get_video_status` 回查草稿。续转时用原账号提交 `draftTaskId`（Makaron 任务号）、空 images、`videoResolution="1080p"`、原时长和说明性 script。以实际回执截止时间为准，续转不传 imageWorkflow，查询和续转均保留原供应商。续转独立计费，使用新 billingRequestId；重试同一操作复用原 UUID。
 
 提交视频渲染任务。**重要：images 必须是公开可访问的 URL**（不支持 base64）。
 

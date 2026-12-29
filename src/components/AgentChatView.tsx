@@ -597,6 +597,7 @@ interface AgentChatViewProps {
   videoAuto?: boolean;
   onVideoAutoChange?: (auto: boolean) => void;
   videoModel?: import('@/types').VideoModel;
+  onOpenKlingReferences?: () => void;
   onVideoModelChange?: (model: import('@/types').VideoModel) => void;
   videoResolution?: import('@/types').VideoResolution;
   onVideoResolutionChange?: (resolution: import('@/types').VideoResolution) => void;
@@ -659,6 +660,7 @@ export default function AgentChatView({
   videoAuto = true,
   onVideoAutoChange,
   videoModel = getDefaultVideoModelId(),
+  onOpenKlingReferences,
   onVideoModelChange,
   videoResolution = 'auto',
   onVideoResolutionChange,
@@ -1991,6 +1993,7 @@ export default function AgentChatView({
                     videoAuto={videoAuto}
                     onVideoAutoChange={onVideoAutoChange}
                     videoModel={videoModel}
+                    onOpenKlingReferences={onOpenKlingReferences}
                     onVideoModelChange={onVideoModelChange}
                     videoResolution={videoResolution}
                     onVideoResolutionChange={onVideoResolutionChange}

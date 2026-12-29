@@ -24,6 +24,7 @@ interface ModelSelectorProps {
   videoAuto?: boolean;
   onVideoAutoChange?: (auto: boolean) => void;
   videoModel?: VideoModel;
+  onOpenKlingReferences?: () => void;
   onVideoModelChange?: (model: VideoModel) => void;
   videoResolution?: VideoResolution;
   onVideoResolutionChange?: (resolution: VideoResolution) => void;
@@ -463,6 +464,7 @@ export default function ModelSelector({
   videoAuto = true,
   onVideoAutoChange,
   videoModel = getDefaultVideoModelId(),
+  onOpenKlingReferences,
   onVideoModelChange,
   videoResolution = 'auto',
   onVideoResolutionChange,
@@ -911,6 +913,12 @@ export default function ModelSelector({
                 paddingBottom: canScrollDown ? 24 : 0,
               }}
             >
+              {activeTab === 'video' && !videoAuto && videoModel === 'kling-4.5' && onOpenKlingReferences && (
+                <button type="button" className="rounded-lg bg-purple-400/15 px-3 py-2 text-left text-xs text-purple-200"
+                  onClick={() => { setOpen(false); onOpenKlingReferences(); }}>
+                  {t('model.kling45.name')} · {t('animate.k45.referenceMode')} →
+                </button>
+              )}
               {activeTab === 'video' && videoAuto && (
                 <p className="px-3 pb-2 text-[11px] leading-snug text-white/65" data-testid="video-auto-duration-hint">
                   {t('model.videoAutoDuration')}

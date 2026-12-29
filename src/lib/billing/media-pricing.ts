@@ -59,6 +59,7 @@ export interface MediaQuote {
 }
 
 export interface VideoQuoteInput {
+  imageWorkflow?: 'reference-to-video' | 'image-to-video'
   draftTaskId?: string
   model?: string | null
   resolution?: VideoResolutionInput
@@ -238,11 +239,11 @@ export function calculateMediaQuote(price: MediaPrice, input: Omit<VideoQuoteInp
   }
 }
 
-export function videoPriceId(input: Pick<VideoQuoteInput, 'model' | 'resolution' | 'operation' | 'draftTaskId'>): string {
+export function videoPriceId(input: Pick<VideoQuoteInput, 'model' | 'resolution' | 'operation' | 'draftTaskId' | 'imageWorkflow'>): string {
   const route = resolveVideoGenerationRoute(input)
   const model = normalizeVideoModelId(input.model)
-  if (input.draftTaskId && (model !== 'kling-4.5' || route.resolution !== '1080p')) throw new PricingUnavailableError('Invalid draft quote.')
-  return `video:${model === 'kling-4.5' ? kling45PriceModel(input.draftTaskId) : model}:${route.resolution}:${input.operation ?? 'generate'}`
+  if (input.draftTaskId && (input.imageWorkflow || model !== 'kling-4.5' || route.resolution !== '1080p')) throw new PricingUnavailableError('Invalid draft quote.')
+  return `video:${model === 'kling-4.5' ? kling45PriceModel(input.draftTaskId, input.imageWorkflow) : model}:${route.resolution}:${input.operation ?? 'generate'}`
 }
 
 export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: readonly MediaPrice[]): Promise<MediaQuote> {
@@ -263,6 +264,10 @@ export async function quoteVideo(input: VideoQuoteInput, pricingSnapshot?: reado
   const id = videoPriceId(input)
   let price = prices.find(row => row.id === id)
   if (!price) throw new PricingUnavailableError(`Video pricing is not configured: ${id}`)
+  // Do not open the new channel against the pre-reference fal tariff.
+  if ((id === 'video:kling-4.5:480p:generate' && price.output_usd_per_second === 0.049)
+    || (id === 'video:kling-4.5:1080p:generate' && price.output_usd_per_second === 0.197))
+    throw new PricingUnavailableError('Kling 4.5 fal reference pricing migration required.')
   if (normalizeVideoModelId(input.model) === 'bytedance-video-upscale') {
     const fps = input.outputFps ?? 30
     if (!Number.isFinite(fps) || fps < 1 || fps > 60) throw new PricingUnavailableError('Unsupported enhancement frame rate.')

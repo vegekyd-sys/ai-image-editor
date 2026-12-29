@@ -69,7 +69,7 @@ const capabilitySource = await readFile(
 )
 const kling45Block = capabilitySource.match(/'kling-4\.5':\s*\{[\s\S]*?\n  \},/)?.[0] ?? ''
 if (!["defaultImageWorkflow: 'image-to-video'", 'supportsExplicitImageToVideo: true',
-  'maxImageReferences: 2', 'supportsVideoReference: false'].every(field => kling45Block.includes(field))) {
+  'maxImageReferences: 9', 'supportsVideoReference: false'].every(field => kling45Block.includes(field))) {
   violations.push({ file: 'src/lib/video-model-capabilities.ts', line: 1,
     reason: 'Kling 4.5 requires an explicit boundary-frame contract', match: 'kling-4.5' })
 }

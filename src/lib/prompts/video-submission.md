@@ -44,7 +44,7 @@ For explicit Muse Video 2 requests keep the selected model, distinguish a locked
 
 ## Kling 4.5 Preview
 
-Only when explicitly selected, use `kling-4.5` Preview for 3–45 whole seconds. Use no markers for text, one JPG/PNG for a start frame, two for ordered start/end. No last frame alone. Frame aspect follows input. Default 480p is a draft. Promote only on a separate paid request with draft_task_id (owned Makaron task), original duration, 1080p and no media. Quote conversions with the same draft_task_id. Respect the returned expiry (up to 7 days for new drafts). Never regenerate or switch providers to recover a draft.
+Only when explicitly selected, use `kling-4.5` Preview for 3–45 whole seconds. Use no markers for text, one JPG/PNG for a start frame, two for ordered start/end. No last frame alone. Frame aspect follows input. For characters, props or settings rather than locked frames, set image_workflow=reference-to-video and use 1–9 JPG/PNG timeline markers <<<media_N>>>. They become @Image1, @Image2 etc. in selected timeline order, not mention order. Include image_workflow and image_count in a requested reference quote. Omit image_workflow for promotion. Default 480p is a draft. Promote only on a separate paid request with draft_task_id (owned Makaron task), original duration, 1080p and no media. Quote conversions with the same draft_task_id. Respect the returned expiry. Never regenerate or switch providers to recover a draft. With multiple references, an opening collage may take up part of the video duration. Keep the full original unless asked to trim.
 
 ## Seedance selection
 
