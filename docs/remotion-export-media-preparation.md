@@ -10,6 +10,14 @@ Full source timing is deliberate: arbitrary generated JSX may reuse a source wit
 
 Before accepting a rendition the worker checks codec, displayed dimensions, audio stream count and duration, then decodes the entire file. It never silently falls back to the problematic original after preparation fails.
 
+## HTTP image props on Lambda
+
+The HTTPS render page can auto-upgrade an HTTP image to HTTPS even with browser web security disabled. A server that only speaks HTTP then fails to load. For Lambda MP4 exports, prepare direct HTTP PNG, JPEG, WebP and GIF values bound to top-level image props in the saved editable manifest. For older designs without image fields, use static component provenance when it resolves an exact top-level prop. Do not fetch arbitrary strings, scan JSX for URLs, or modify HTTPS, local or inline sources.
+
+Use the external image import reader with its socket DNS and redirect checks. Process distinct URLs serially, up to 20 per export, with a 30 MiB per-image limit, 60 MiB total accepted bytes, 15 seconds per request and a 60-second batch deadline. Verify raster format and decode before uploading the original bytes under the existing private 7-day prefix, keyed by owner, full URL and content. Sign for six hours and substitute only those image props on the disposable render copy. The export summary records only image counts. The video recipe, completed-job reuse and authored design are unchanged.
+
+If staging fails or a limit is reached, retain the authored binding so an unused layer or an origin supporting automatic upgrade can still render. On an actual image error, match the rendered source before redacting it. Only an unambiguous prop ordinal survives into the failure receipt. Agent recovery should locate the exact original, verify a durable project HTTPS copy and update that binding before retrying. Never omit the image or migrate unrelated videos to repair an image failure.
+
 ## Runtime, cache, and recovery
 
 - Use the existing `MEDIA_SANDBOX_SNAPSHOT_ID` and its FFmpeg/FFprobe packages. This does not modify or promote either shared snapshot. If absent, a fresh disposable Node VM installs the same pinned binary packages. Local media workers may execute the same preparation script locally.
