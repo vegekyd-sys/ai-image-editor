@@ -510,3 +510,64 @@ describe('materialize_media in the Agent run', () => {
     expect(first.ctx.exportState?.handoff).toBe(true);
   });
 });
+
+describe('automatic export repair publication', () => {
+  function draft(src: string, durationInSeconds: number, audio: boolean) {
+    seams.read.mockResolvedValue({ content: JSON.stringify({
+      code: audio ? 'function Design({ src }) { return <div><Audio src={src} /></div>; }'
+        : 'function Design() { return <div />; }',
+      props: { src }, width: 320, height: 180, animation: { fps: 30, durationInSeconds },
+    }) });
+  }
+
+  async function wake(publish: boolean, audio: boolean) {
+    const f = fixture();
+    draft('broken', 12.6, audio);
+    const first = f.attempt(1, 1, false);
+    const receipt = await first.tools.materialize_media.execute({ design_path: path, publish, final_delivery: true });
+    expect(receipt).toMatchObject({ success: true, status: 'queued' });
+    expect(f.jobs[0].publish).toBe(publish);
+    await seams.after.mock.calls[0][0]();
+    const next = f.attempt(2);
+    const snapshotId = receipt.publishSnapshotId;
+    Object.assign(next.ctx.mediaRepair!, { fingerprint: receipt.fingerprint, snapshotId });
+    expect(await resumeAgentExport(next.ctx)).toMatchObject({ status: 'failed', jobId: 'job-0' });
+    return { ...f, ...next, snapshotId };
+  }
+
+  it.each([true, false])('keeps private tests off a published card and reserves the real repair (audio=%s)', async audio => {
+    const { ctx, jobs, ledger, tools, snapshotId, placeholder } = await wake(true, audio);
+    expect(snapshotId).toBeTruthy();
+    for (const seconds of [3, 2]) {
+      draft('trial', seconds, audio);
+      const result = await tools.materialize_media.execute({ design_path: path, publish: false, final_delivery: false });
+      expect(result).toMatchObject({ success: false, errorCode: 'export_repair_publish_mismatch' });
+      expect(result.url).toBeUndefined();
+    }
+    expect(jobs).toHaveLength(1);
+    expect(ledger.size).toBe(1);
+    expect(placeholder).toHaveBeenCalledOnce();
+    expect(seams.worker).toHaveBeenCalledOnce();
+    expect(ctx.pendingVideoSnapshots).toBeUndefined();
+    expect(ctx.exportState?.repairing).toBe(true);
+    expect([...ctx.exportState!.failures.values()]).toEqual([1]);
+
+    draft('fixed', 12.6, audio);
+    const final = await tools.materialize_media.execute({ design_path: path, publish: true, final_delivery: true });
+    expect(final).toMatchObject({ success: true, status: 'completed', publishSnapshotId: snapshotId });
+    expect(jobs).toHaveLength(2);
+    expect(jobs[1]).toMatchObject({ publish: true, metadata: { publishSnapshotIds: [snapshotId] } });
+    expect(ctx.pendingVideoSnapshots).toMatchObject([{ snapshotId, videoMeta: { videoUrl: 'https://cdn.test/fixed.mp4' } }]);
+  });
+
+  it.each([true, false, undefined])('keeps file-only recovery off the timeline with publish=%s', async publish => {
+    const { ctx, jobs, tools, placeholder } = await wake(false, false);
+    draft('fixed', 12.6, false);
+    const final = await tools.materialize_media.execute({ design_path: path, publish, final_delivery: true });
+    expect(final).toMatchObject({ success: true, status: 'completed', url: 'https://cdn.test/fixed.mp4' });
+    expect(jobs[1].publish).toBe(false);
+    expect(jobs[1].metadata?.publishSnapshotId).toBeUndefined();
+    expect(placeholder).not.toHaveBeenCalled();
+    expect(ctx.pendingVideoSnapshots).toBeUndefined();
+  });
+});
