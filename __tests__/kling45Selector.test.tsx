@@ -101,3 +101,12 @@ it.each(['zh', 'zh-Hant', 'ja', 'en'] as const)('warns only for multiple referen
     expect(screen.getByRole('note')).toBeTruthy();
   } finally { vi.unstubAllGlobals(); }
 });
+
+it.each(['zh', 'zh-Hant', 'ja', 'en'] as const)('explains reference roles, opening collage and separate HD conversion in %s', locale => {
+  render(<Changelog locale={locale} onClose={vi.fn()} />);
+  const title = screen.getByText(translate(locale, 'changelog.kling45References.title'));
+  expect(title.parentElement?.textContent).toContain('2026-12-30');
+  expect(screen.getByText(translate(locale, 'changelog.kling45References.item1')).textContent).toMatch(/@Image1.*@Image2.*@Image3/);
+  expect(screen.getByText(translate(locale, 'changelog.kling45References.item2')).textContent).toMatch(/拼貼|拼贴|コラージュ|collage/);
+  expect(screen.getByText(translate(locale, 'changelog.kling45References.item3')).textContent).toMatch(/480p.*1080p/);
+});
