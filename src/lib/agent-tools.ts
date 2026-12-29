@@ -4163,12 +4163,20 @@ Only a completed result with a URL delivers this revision. If blocked by infrast
         snapshot_id: z.string().optional().describe('Snapshot ID of an editable Remotion composition.'),
         design_path: z.string().optional().describe('Workspace design JSON path, e.g. code/<snapshotId>.json.'),
         name: z.string().optional().describe('Short output slug/name.'),
-        publish: z.boolean().optional().describe('Default true. Publish exported MP4 into the project timeline.'),
+        publish: z.boolean().optional().describe('Default true. Publish exported MP4 into the project timeline. Automatic recovery keeps the original publication setting. Do not submit test exports during recovery.'),
         final_delivery: z.boolean().optional().describe('True only when this submission finishes all requested work, including other exports. Ends tool use after a successful handoff.'),
       }),
       execute: async ({ media_index, snapshot_id, design_path, name, publish }) => {
         if (!ctx.supabase || !ctx.userId) {
           return { success: false, error: 'materialize_media requires an authenticated project workspace.' };
+        }
+        // Any successful repair export is treated as delivery, even a file-only
+        // result. Reject a private test before it can claim an operation or reuse a job.
+        if (ctx.exportState?.repairSnapshotId && publish === false) {
+          return {
+            success: false, errorCode: 'export_repair_publish_mismatch',
+            error: 'No export started. This repair targets the original timeline card. Use preview_frame for checks. Only export the full corrected composition with publish=true. Never publish a test clip.',
+          };
         }
         const studioCheckpoint = await getStudioRunCheckpoint(ctx);
         const latestDraftPath = (ctx as any).__lastSavedDraftPath as string | undefined;
