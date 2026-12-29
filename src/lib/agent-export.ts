@@ -29,6 +29,7 @@ type Receipt = {
 type Result = Record<string, unknown>;
 type Submission = {
   fingerprint: string;
+  videoSourceError?: string | null;
   designPath?: string;
   publishSnapshotId?: string;
   studioRunId?: string;
@@ -208,6 +209,9 @@ async function observe(ctx: AgentContext, receipt: Receipt, operationId?: string
 async function submit(ctx: AgentContext, input: Submission): Promise<Result> {
   const { fingerprint, publishSnapshotId, designPath } = input;
   const current = state(ctx);
+  if (input.videoSourceError) {
+    return { success: false, errorCode: 'missing_video_source', error: input.videoSourceError };
+  }
   if (current.requiresRevision?.has(fingerprint)) {
     return { success: false, blocked: true, errorCode: 'unchanged_export_source',
       error: 'No new job was started. The saved composition still binds the same audio-only MP4. Verify the saved JSON, replace the source with the remuxed audio, then submit the changed revision. Do not regenerate media.' };
