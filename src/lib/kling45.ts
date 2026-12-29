@@ -1,4 +1,4 @@
-import { kling45Provider, kling45PriceModel, kling45TaskPattern as taskPattern } from './kling45-contract'
+import { kling45ImageError, kling45ReferenceEndpoint, kling45ReferencePrompt, kling45Provider, kling45PriceModel, kling45TaskPattern as taskPattern } from './kling45-contract'
 import { getEvolinkVideoApiKey, getEvolinkTask } from './evolink'
 import sharp from 'sharp'
 import { getSupabaseAdmin } from './supabase/service'
@@ -36,9 +36,9 @@ export async function submitKling45(input: CreateVideoInput): Promise<CreateVide
   try {
     if (!input.userId || !input.onBeforeProviderSubmit || !input.billingRequestId) throw new Error('Authenticated video reservation required.')
     if (input.previousInteractionId || input.keepOriginalSound || input.videoUrl || input.videoUrls?.length || input.audioUrls?.length || input.referenceVoiceIds?.length ||
-      input.retake || input.videoOperation && input.videoOperation !== 'generate' || input.imageWorkflow === 'reference-to-video' ||
+      input.retake || input.videoOperation && input.videoOperation !== 'generate' ||
       input.generateAudio === false || input.contentFilter != null || input.outputFormat === 'mov' || input.webSearch || input.videoExtendDirection)
-      throw new Error('Kling 4.5 accepts text, boundary frames or an owned draft only.')
+      throw new Error('Kling 4.5 accepts text, ordered references, boundary frames or an owned draft only.')
     const resolution = input.videoResolution && input.videoResolution !== 'auto' ? input.videoResolution : '480p'
     if (resolution !== '480p' && resolution !== '1080p') throw new Error('Choose 480p or 1080p.')
     let duration = input.duration ?? 5
@@ -47,15 +47,18 @@ export async function submitKling45(input: CreateVideoInput): Promise<CreateVide
     if (input.draftTaskId != null && (typeof input.draftTaskId !== 'string' || !taskPattern.test(input.draftTaskId)))
       throw new Error('Invalid Kling draft task.')
     if (input.endFrameOnly != null && input.endFrameOnly !== false) throw new Error('A last frame requires a first frame.')
-    const fal = kling45Provider(input.draftTaskId) === 'fal-kling45'
+    const reference = input.imageWorkflow === 'reference-to-video'
+    const fal = input.draftTaskId ? kling45Provider(input.draftTaskId) === 'fal-kling45' : reference
+    if (reference && input.images.filter(Boolean).length > 9) throw new Error('At most 9 reference images.')
     const marked = /<<<(?:media|image)_\d+>>>/.test(input.script)
+    if (reference && marked && /@image_?\d+/i.test(input.script)) throw new Error('Invalid Kling @ImageN reference. Use either timeline markers or @ImageN.')
     const { filteredImages: images, finalPrompt } = marked
       ? filterAndRemapImages(input.script, input.images, Infinity)
       : { filteredImages: input.images.filter(Boolean), finalPrompt: input.script }
     if (marked && Array.from(input.script.matchAll(/<<<(?:media|image)_(\d+)>>>/g)).some(m => !input.images[Number(m[1]) - 1]))
-      throw new Error('Missing boundary frame.')
+      throw new Error(reference ? 'Missing reference image.' : 'Missing boundary frame.')
     if (input.draftTaskId) {
-      if (input.images.some(Boolean) || input.endFrameOnly || resolution !== '1080p') throw new Error('Promote a draft alone at 1080p.')
+      if (input.imageWorkflow || input.images.some(Boolean) || input.endFrameOnly || resolution !== '1080p') throw new Error('Promote a draft alone at 1080p.')
       const source = await receipt(input.draftTaskId, input.userId)
       const draft = source.kling_draft
       if (source.status !== 'completed' || source.quote.priceId !== `video:${kling45PriceModel(input.draftTaskId)}:480p:generate` || !draft?.id ||
@@ -67,32 +70,36 @@ export async function submitKling45(input: CreateVideoInput): Promise<CreateVide
       endpoint = fal ? falBase + '/draft-to-video' : evoBase + 'draft-to-video'
       payload = fal ? { draft_id: draft.id } : { model: endpoint, source_task_id: draft.id }
     } else {
-      if (images.length > 2 || marked && !images.length)
-        throw new Error('Provide a start frame or ordered start/end pair.')
-      const prompt = finalPrompt.trim().replace(/<<<(?:media|image)_(\d+)>>>/g, (_, index) => {
+      const imageError = kling45ImageError(input.imageWorkflow, images.length)
+      if (imageError) throw new Error(imageError)
+      if (reference && !marked && images.length !== input.images.length) throw new Error('Missing reference image.')
+      const prompt = reference ? kling45ReferencePrompt(finalPrompt.trim(), images.length) : finalPrompt.trim().replace(/<<<(?:media|image)_(\d+)>>>/g, (_, index) => {
         if (!images[Number(index)-1]) throw new Error('Missing boundary frame.')
         return '@image_' + index
       })
       const chars = Array.from(prompt)
       const ascii = chars.filter(c => c.charCodeAt(0) < 128).length
-      if (!prompt || Buffer.byteLength(prompt) > 60000 || ascii / 52000 + (chars.length - ascii) / 22000 > 1) throw new Error('Missing or oversized Kling prompt.')
-      endpoint = evoBase + (images.length ? 'image-to-video' : 'text-to-video')
-      payload = { model: endpoint, prompt, duration, quality: resolution }
-      if (images.length) {
-        const frames = await Promise.all(images.map(frame))
-        payload.image_start = frames[0]
-        if (frames.length === 2) payload.image_end = frames[1]
+      if (!prompt || (!reference && Buffer.byteLength(prompt) > 60000) || ascii / 52000 + (chars.length - ascii) / 22000 > 1) throw new Error('Missing or oversized Kling prompt.')
+      const ratio = input.aspectRatio ?? '16:9'
+      if ((reference || !images.length) && ratio !== 'auto' && !getVideoModelCapability(model).supportedAspectRatios?.includes(ratio)) throw new Error('Unsupported Kling ratio.')
+      if (reference) {
+        endpoint = kling45ReferenceEndpoint
+        payload = { prompt, duration, resolution, aspect_ratio: ratio, image_urls: await Promise.all(images.map(frame)) }
       } else {
-        const ratio = input.aspectRatio ?? '16:9'
-        if (ratio !== 'auto' && !getVideoModelCapability(model).supportedAspectRatios?.includes(ratio)) throw new Error('Unsupported Kling ratio.')
-        payload.aspect_ratio = ratio === 'auto' ? 'adaptive' : ratio
+        endpoint = evoBase + (images.length ? 'image-to-video' : 'text-to-video')
+        payload = { model: endpoint, prompt, duration, quality: resolution }
+        if (images.length) {
+          const frames = await Promise.all(images.map(frame))
+          payload.image_start = frames[0]
+          if (frames.length === 2) payload.image_end = frames[1]
+        } else payload.aspect_ratio = ratio === 'auto' ? 'adaptive' : ratio
       }
     }
     if (!Number.isInteger(duration) || duration < 3 || duration > 45) throw new Error('Kling requires 3–45 whole seconds.')
     const headers = fal ? falQueueHeaders() : {
       Authorization: 'Bearer ' + getEvolinkVideoApiKey(), 'Content-Type': 'application/json',
     }
-    await input.onBeforeProviderSubmit({ model, durationSec: duration, resolution, imageCount: images.length, draftTaskId: input.draftTaskId })
+    await input.onBeforeProviderSubmit({ model, durationSec: duration, resolution, imageCount: images.length, imageWorkflow: input.imageWorkflow, draftTaskId: input.draftTaskId })
     submitted = true
     const url = fal ? 'https://queue.fal.run/' + endpoint : 'https://api.evolink.ai/v1/videos/generations'
     const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(60000) })

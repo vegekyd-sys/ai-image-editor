@@ -516,7 +516,12 @@ npx makaron-cli video create --video-model muse-video-2 --video scene.mp4 --vide
 # Kling 4.5 Preview (3–45 whole seconds). Omit images for text. One image starts,
 # two images set ordered endpoints (JPG/PNG). The first frame sets aspect.
 npx makaron-cli video create --video-model kling-4.5 --resolution 480p --duration 5 --script "Wave twice"
-# Separate 1080p charge before reported expiry (new drafts up to 7 days). Same owner and channel.
+# For 1–9 references, number by --image order.
+# With multiple references, an opening collage may take up part of the video duration.
+# JPG/PNG, each ≥300px per side, 2:5–5:2, ≤30 MB. No video or audio inputs.
+npx makaron-cli video create --video-model kling-4.5 --image-workflow reference-to-video --image actor.jpg --image prop.png --image set.jpg --duration 5 --script "In @Image3, @Image1 lifts @Image2"
+npx makaron-cli price video --model kling-4.5 --image-workflow reference-to-video --image-count 3 --duration 5 --resolution 480p
+# Separate 1080p charge before reported expiry. Same owner and channel; omit images and workflow.
 # To quote, use the original task ID and original seconds.
 npx makaron-cli price video --model kling-4.5 --resolution 1080p --duration 5 --draft-task-id k45-evo-REPLACE
 npx makaron-cli video create --video-model kling-4.5 --draft-task-id k45-evo-REPLACE

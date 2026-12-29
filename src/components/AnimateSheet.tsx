@@ -54,6 +54,7 @@ export default function AnimateSheet({
   const usesReservation = kling45 || supportsSource;
   const [firstFrame, setFirstFrame] = useState(false);
   const [draftId, setDraftId] = useState('');
+  const [useReferences, setUseReferences] = useState(Boolean(animationState.referenceMode));
   const drafts = kling45 ? snapshots.filter(s => s.videoMeta?.taskId?.startsWith('k45-') &&
     s.videoMeta.resolution === '480p' && s.videoMeta.status === 'completed' && s.videoMeta.duration) : [];
   const draft = drafts.find(s => s.id === draftId)?.videoMeta;
@@ -98,14 +99,16 @@ export default function AnimateSheet({
   const activeSnapshots = allSnapshots.filter((_, i) => !excludedIndices.has(i));
   const activeUrls = happyWanExtend || draft ? [] : activeSnapshots.filter(s => !usesReservation || s.type !== 'video').map(s => s.imageUrl!);
   const imageCount = activeUrls.length;
+  const klingReference = kling45 && !draft && useReferences;
+  const imageWorkflow = klingReference ? 'reference-to-video' : undefined;
   const canLockFrames = happyWanOperation === 'generate' && (
     (isMuse && imageCount === 1) || ((isSeed26 || (redberry && !happyWanSource)) && (imageCount === 1 || imageCount === 2)));
   const lockFrames = canLockFrames && firstFrame;
   const isMagi2 = videoModel === 'magi-2';
-  const tooManyImages = (isMagi2 || usesReservation) && imageCount > (videoCapability.maxImageReferences ?? 10);
-  const validImageCount = !tooManyImages && (isMagi2 || usesReservation || imageCount > 0);
+  const tooManyImages = (isMagi2 || usesReservation) && imageCount > (kling45 && !klingReference ? 2 : videoCapability.maxImageReferences ?? 10);
+  const validImageCount = (!klingReference || imageCount > 0) && !tooManyImages && (isMagi2 || usesReservation || imageCount > 0);
   const [quote, setQuote] = useState<{ key: string; credits: number } | null>(null);
-  const quoteKey = JSON.stringify({ model: videoModel, resolution: draft ? '1080p' : videoResolution, durationSec: quoteDuration, imageCount, draftTaskId: draft?.taskId, ...(supportsSource ? { operation: happyWanOperation, referenceVideoDurationSec: happyWanSource?.videoMeta?.duration ?? undefined } : {}), ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
+  const quoteKey = JSON.stringify({ model: videoModel, resolution: draft ? '1080p' : videoResolution, durationSec: quoteDuration, imageCount, imageWorkflow, draftTaskId: draft?.taskId, ...(supportsSource ? { operation: happyWanOperation, referenceVideoDurationSec: happyWanSource?.videoMeta?.duration ?? undefined } : {}), ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
   useEffect(() => {
     if (isDetail || quoteDuration == null) return;
     const controller = new AbortController();
@@ -145,14 +148,14 @@ export default function AnimateSheet({
 
   const handleTouchEnd = useCallback(() => {
     if (dragStartY.current === null) return;
-    if (dragY > 120) {
+    if (dragY > 120 && status !== 'submitting') {
       onClose();
     } else {
       setDragY(0);
     }
     dragStartY.current = null;
     setIsDragging(false);
-  }, [dragY, onClose]);
+  }, [dragY, onClose, status]);
 
   // Auto-resize textarea
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -166,17 +169,17 @@ export default function AnimateSheet({
 
   const handleGenerateScript = useCallback(() => {
     if (!validImageCount || activeUrls.length < 1) return;
-    const urls = supportsSource || isMagi2 || activeUrls.length <= 7
+    const urls = usesReservation || isMagi2 || activeUrls.length <= 7
       ? activeUrls
       : [0, 1, 2, Math.floor(activeUrls.length / 2), activeUrls.length - 3, activeUrls.length - 2, activeUrls.length - 1]
         .map(i => activeUrls[Math.min(i, activeUrls.length - 1)]);
     onStateChange({ imageUrls: urls, error: null, prompt: '' });
     onGeneratePrompt?.(urls);
-  }, [activeUrls, supportsSource, isMagi2, validImageCount, onStateChange, onGeneratePrompt]);
+  }, [activeUrls, usesReservation, isMagi2, validImageCount, onStateChange, onGeneratePrompt]);
 
   const handleGenerate = useCallback(async () => {
     if (expired || (draftId && kling45 && !draft) || (!draft && !prompt.trim()) || !validImageCount || (usesReservation && (submittingVideo.current || quote?.key !== quoteKey))) return;
-    const urls = supportsSource || isMagi2 || activeUrls.length <= 7
+    const urls = usesReservation || isMagi2 || activeUrls.length <= 7
       ? activeUrls
       : [0, 1, 2, Math.floor(activeUrls.length / 2), activeUrls.length - 3, activeUrls.length - 2, activeUrls.length - 1]
         .map(i => activeUrls[Math.min(i, activeUrls.length - 1)]);
@@ -185,8 +188,8 @@ export default function AnimateSheet({
       const body = {
         projectId, imageUrls: urls, prompt: draft ? t('animate.k45.promote') : prompt.trim(),
         duration: usesReservation ? quoteDuration : duration, videoModel, videoResolution: draft ? '1080p' : videoResolution,
-        ...(kling45 ? { draftTaskId: draft?.taskId,
-          aspectRatio: imageCount || draft ? undefined : happyWanAspect } : {}),
+        ...(kling45 ? { imageWorkflow, draftTaskId: draft?.taskId,
+          aspectRatio: (imageCount && !klingReference) || draft ? undefined : happyWanAspect } : {}),
         ...(supportsSource ? { videoOperation: happyWanOperation, videoUrl: happyWanSource?.videoMeta?.videoUrl,
           aspectRatio: happyWanOperation === 'generate' && !(lockFrames && isSeed26) ? happyWanAspect : 'auto', generateAudio: isMuse || happyWanAudio,
           ...(lockFrames ? { imageWorkflow: 'image-to-video' } : {}) } : {}),
@@ -204,10 +207,11 @@ export default function AnimateSheet({
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to create task');
       videoRequest.current = null;
-      onStateChange({ taskId: json.taskId, snapshotId: json.snapshotId, status: 'polling', pollSeconds: 0 });
+      onStateChange({ submittedMeta: json.videoMeta, taskId: json.taskId, snapshotId: json.snapshotId, status: 'polling', pollSeconds: 0 });
     } catch (err) {
       const raw = String(err);
-      const friendly = raw.includes('Draft unavailable') ? t('animate.k45.expired') : raw.includes('523') || raw.includes('unreachable') ? t('animate.errUnavailable')
+      const friendly = klingReference && raw.includes('Invalid Kling @ImageN') ? t('animate.k45.references')
+        : raw.includes('Draft unavailable') ? t('animate.k45.expired') : raw.includes('523') || raw.includes('unreachable') ? t('animate.errUnavailable')
         : raw.includes('500') || raw.includes('502') || raw.includes('503') ? t('animate.errFailed')
         : raw.replace(/Error:\s*/g, '').replace(/<[^>]+>/g, '').slice(0, 100);
       onStateChange({ error: friendly, status: 'error' });
@@ -215,7 +219,7 @@ export default function AnimateSheet({
       submittingVideo.current = false;
     }
   }, [prompt, projectId, activeUrls, duration, videoModel, videoResolution, isMagi2, supportsSource, isMuse, isSeed26, lockFrames, quote, quoteKey,
-    happyWanOperation, happyWanSource, happyWanAspect, happyWanAudio, draft, draftId, expired, imageCount, kling45, usesReservation, quoteDuration, validImageCount, onStateChange, t]);
+    happyWanOperation, happyWanSource, happyWanAspect, happyWanAudio, draft, draftId, expired, imageCount, klingReference, imageWorkflow, kling45, usesReservation, quoteDuration, validImageCount, onStateChange, t]);
 
   const canGenerate = (!kling45 || !draftId || Boolean(draft)) && !expired && (draft ? status !== 'submitting' && status !== 'polling' : prompt.trim().length > 0 && status === 'ready') && validImageCount && (!kling45 || quote?.key === quoteKey)
     && (!supportsSource || (quote?.key === quoteKey && (happyWanOperation === 'generate' || Boolean(happyWanSource))));
@@ -304,7 +308,7 @@ export default function AnimateSheet({
       return { label: t('animate.aiWriting'), disabled: true, onClick: () => {} };
     }
     if (draft) return { label: t('animate.k45.promote'), disabled: !canGenerate, onClick: handleGenerate };
-    if (!prompt.trim()) {
+    if (!prompt.trim() && onGeneratePrompt) {
       return { label: t('animate.autoScript'), disabled: !canGenerateScript, onClick: handleGenerateScript };
     }
     return { label: t('animate.generateVideo'), disabled: !canGenerate, onClick: handleGenerate };
@@ -370,6 +374,7 @@ export default function AnimateSheet({
               {isDetail ? t('animate.detailTitle') : t('animate.title')}
             </div>
             <button
+              disabled={status === 'submitting'}
               onClick={onClose}
               style={{
                 background: 'rgba(255,255,255,0.06)', border: 'none', borderRadius: '50%',
@@ -555,7 +560,8 @@ export default function AnimateSheet({
                         fontSize: '0.55rem', color: 'rgba(255,255,255,0.8)',
                         background: 'rgba(0,0,0,0.6)', borderRadius: 3, padding: '0px 4px',
                         fontWeight: 600, letterSpacing: '0.02em', pointerEvents: 'none',
-                      }}>@{activeIdx}</div>
+                        // i18n-ignore: provider token @ImageN
+                      }}>{klingReference ? '@Image' : '@'}{activeIdx}</div>
                     </div>
                   );
                 })}
@@ -580,6 +586,11 @@ export default function AnimateSheet({
                     {t('animate.imageCount', activeSnapshots.length)}
                   </span>
                 )}
+                {kling45 && !draft && excludedIndices.size > 0 && (
+                  <button type="button" className="text-xs text-white/70 underline" onClick={() => setExcludedIndices(new Set())}>
+                    {t('animate.k45.restore')}
+                  </button>
+                )}
                 {onOpenCUI && !isDesktop && status !== 'idle' && (
                   <button
                     onClick={onOpenCUI}
@@ -603,7 +614,7 @@ export default function AnimateSheet({
                   }}>
                     {t('animate.aiWritingShort')}
                   </span>
-                ) : !draft && status !== 'submitting' && prompt.trim() ? (
+                ) : onGeneratePrompt && !draft && status !== 'submitting' && prompt.trim() ? (
                   <button
                     onClick={handleGenerateScript}
                     disabled={!canGenerateScript}
@@ -620,7 +631,7 @@ export default function AnimateSheet({
               </div>
 
               {/* User hint — optional requirements */}
-              <div style={{ marginBottom: 12 }}>
+              {onGeneratePrompt && <div style={{ marginBottom: 12 }}>
                 <div style={{
                   fontSize: '0.7rem', color: 'rgba(255,255,255,0.35)',
                   fontWeight: 600, marginBottom: 5, letterSpacing: '0.03em',
@@ -647,7 +658,7 @@ export default function AnimateSheet({
                   onFocus={e => (e.currentTarget.style.borderColor = 'rgba(217,70,239,0.4)')}
                   onBlur={e => (e.currentTarget.style.borderColor = 'rgba(255,255,255,0.08)')}
                 />
-              </div>
+              </div>}
 
               {/* Script textarea — auto-resizes */}
               <div style={{ marginBottom: 12 }}>
@@ -695,7 +706,7 @@ export default function AnimateSheet({
               </div>
 
               {/* Model selector */}
-              {status !== 'submitting' && (
+              {!animationState.referenceMode && status !== 'submitting' && (
                 <div style={{ marginBottom: 10 }}>
                   <div style={{
                     fontSize: '0.7rem', color: 'rgba(255,255,255,0.35)',
@@ -719,7 +730,7 @@ export default function AnimateSheet({
               )}
 
               {status !== 'submitting' && tooManyImages && (
-                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t(videoModel === 'seedance-2.6-flash' ? 'animate.seed26Flash.limit' : isSeed26 ? 'animate.seed26.limit' : isMuse ? 'animate.muse2.limit' : kling45 ? 'animate.k45.limit' : redberry ? 'animate.redberry.limit' : isHappyWan ? 'animate.happywan.referenceLimit' : 'animate.magi2.referenceLimit')}</p>
+                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t(videoModel === 'seedance-2.6-flash' ? 'animate.seed26Flash.limit' : isSeed26 ? 'animate.seed26.limit' : isMuse ? 'animate.muse2.limit' : klingReference ? 'animate.k45.references' : kling45 ? 'animate.k45.limit' : redberry ? 'animate.redberry.limit' : isHappyWan ? 'animate.happywan.referenceLimit' : 'animate.magi2.referenceLimit')}</p>
               )}
 
               {/* Resolution selector */}
@@ -765,8 +776,12 @@ export default function AnimateSheet({
                   </label>}
                   {draft?.draftExpiresAt && <p role="status">{expired ? t('animate.k45.expired') :
                     t('animate.k45.until', new Date(draft.draftExpiresAt).toLocaleString())}</p>}
-                  {imageCount > 0 && !draft && <p>{t('animate.k45.frames')}</p>}
-                  {!draft && !imageCount && <label>{t('animate.happywan.aspect')}
+                  {!draft && <label>
+                    <input type="checkbox" checked={useReferences} onChange={e => setUseReferences(e.target.checked)} /> {t('animate.k45.referenceMode')}
+                  </label>}
+                  {klingReference ? <p>{t('animate.k45.references')}</p> : imageCount > 0 && !draft && <p>{t('animate.k45.frames')}</p>}
+                  {klingReference && imageCount > 1 && <p role="note" className="text-amber-200">{t('animate.k45.collage')}</p>}
+                  {!draft && (!imageCount || klingReference) && <label>{t('animate.happywan.aspect')}
                     <select className="ml-2 bg-transparent" disabled={isSeed26 && lockFrames} value={isSeed26 && lockFrames ? 'auto' : happyWanAspect ?? 'auto'} onChange={e => setHappyWanAspect(e.target.value as VideoAspectRatioInput)}>
                       <option value="auto">{t('model.resolution.auto')}</option>
                       {videoCapability.supportedAspectRatios?.map(r => <option key={r}>{r}</option>)}

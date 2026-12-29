@@ -149,3 +149,66 @@ it('keeps an incomplete EvoLink result unsettled and refunds a confirmed failure
   expect((await getVideoStatus({taskId:evoTask,userId:'me'})).status).toBe('failed')
   expect(state.rpc).toHaveBeenCalledWith('settle_mcp_video',expect.objectContaining({p_failed:true,p_task_id:evoTask}))
 })
+
+const imageWorkflow = 'reference-to-video'
+const endpoint = 'kling/v4.5-preview/reference-to-video'
+async function fixture(color: string) {
+  const bytes = await sharp({ create: { width: 360, height: 360, channels: 3, background: color } }).png().toBuffer()
+  return 'data:image/png;base64,' + bytes.toString('base64')
+}
+
+it.each([1, 2, 9])('keeps all %i references in array order and charges fal', async count => {
+  const images = await Promise.all(Array.from({ length: count }, (_, i) => fixture('rgb(' + i + ',0,0)')))
+  const script = '@Image' + count + ' follows @Image1'
+  const result = await createVideo({ ...request, imageWorkflow, images, script, aspectRatio: '9:16' })
+  expect(result).toMatchObject({ provider: 'fal-kling45', providerModel: endpoint, taskId: 'k45-preview-job' })
+  expect(resolveVideoProviderModel({ model, imageWorkflow, imageReferenceCount: count })).toBe(endpoint)
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+    image_urls: images, prompt: script, duration: 5, resolution: '480p', aspect_ratio: '9:16',
+  })
+  expect(reserve).toHaveBeenCalledWith(expect.objectContaining({ imageWorkflow, imageCount: count }))
+})
+
+it('compacts sparse Agent timeline markers in selection order, including repeated subjects', async () => {
+  const images = [await fixture('blue'), '', await fixture('red')]
+  await createVideo({ ...request, images, imageWorkflow, script: '<<<media_3>>> then <<<image_1>>> then <<<media_3>>>' })
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+    image_urls: [images[0], images[2]], prompt: '@Image2 then @Image1 then @Image2',
+  })
+})
+
+it('rejects bad indices, invalid counts and draft mixing before billing', async () => {
+  for (const opts of [{images:[]}, {images:Array(10).fill('x')}, {script:'@Image0'}, {script:'@Image1 and <<<media_1>>>'}, {script:'@Image2'}, promotion]) {
+    expect((await createVideo({ ...request, images:['x'], imageWorkflow, ...opts })).success).toBe(false)
+  }
+  expect(reserve).not.toHaveBeenCalled()
+  expect(fetchMock).not.toHaveBeenCalled()
+})
+
+it.each([[422, 'refunded'], [502, 'uncertain']] as const)('never retries fal HTTP %i via EvoLink', async (status, p_state) => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status }))
+  await submitMcpVideo({ ...request, images:[await fixture('green')], imageWorkflow }, owner)
+  expect(fetchMock).toHaveBeenCalledOnce()
+  expect(fetchMock.mock.calls[0][0]).toBe('https://queue.fal.run/' + endpoint)
+  expect(state.rpc).toHaveBeenLastCalledWith('finish_mcp_video_submission', expect.objectContaining({ p_state }))
+})
+
+it('settles a confirmed fal failure but not a transport error', async () => {
+  fetchMock.mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce(Response.json({status:'FAILED'}))
+  expect((await getVideoStatus({taskId:task,userId:'me'})).queryFailed).toBe(true)
+  expect(state.rpc).not.toHaveBeenCalled()
+  expect((await getVideoStatus({taskId:task,userId:'me'})).status).toBe('failed')
+  expect(state.rpc).toHaveBeenCalledWith('settle_mcp_video', expect.objectContaining({p_failed:true,p_task_id:task}))
+})
+
+it('identifies HD endpoints from the original draft provider', () => {
+  expect(resolveVideoProviderModel({ model, draftTaskId: task })).toBe('kling/v4.5-preview/draft-to-video')
+  expect(resolveVideoProviderModel({ model, draftTaskId: evoTask })).toBe('kling-v4.5-preview-draft-to-video')
+})
+
+it('applies the fal character budget to non-ASCII reference prompts', async () => {
+  const input: CreateVideoInput = { ...request, images: [await fixture('blue')], imageWorkflow, script: '字'.repeat(22000) }
+  expect((await createVideo(input)).success).toBe(true)
+  expect((await createVideo({ ...input, script: input.script + '字' })).success).toBe(false)
+  expect(reserve).toHaveBeenCalledOnce()
+})

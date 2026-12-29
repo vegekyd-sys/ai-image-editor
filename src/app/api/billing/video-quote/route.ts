@@ -10,6 +10,7 @@ export async function POST(req: Request) {
   const auth = await authenticateRequest(req)
   if ('error' in auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const parsed = z.object({
+    imageWorkflow: z.enum(['reference-to-video', 'image-to-video']).optional(),
     draftTaskId: z.string().regex(kling45TaskPattern).optional(),
     model: z.string(), resolution: z.enum(['auto','360p','480p','720p','768p','1080p','2k','4k','4k-hdr']),
     imageUrls: z.array(z.string().url()).max(9).optional(),
@@ -25,12 +26,14 @@ export async function POST(req: Request) {
   const model = selection.model
   if (model === 'seedance-2.6-flash' && data.contentFilter === false)
     return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
-  const route = resolveVideoGenerationRoute({ model, resolution: data.resolution })
-  if (data.draftTaskId && (model !== 'kling-4.5' || route.resolution !== '1080p' || data.imageCount || data.imageUrls?.length))
+  if (model === 'kling-4.5' && data.imageUrls && data.imageCount !== data.imageUrls.length)
+    return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
+  const route = resolveVideoGenerationRoute({ model, resolution: data.resolution, imageWorkflow: data.imageWorkflow, draftTaskId: data.draftTaskId })
+  if (data.draftTaskId && (data.imageWorkflow || model !== 'kling-4.5' || route.resolution !== '1080p' || data.imageCount || data.imageUrls?.length))
     return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
   const error = isRedberry(model) || data.model === 'auto' || (model === 'seedance-2.6' || model === 'seedance-2.6-flash') || model === 'muse-video-2' || model === 'kling-4.5' ? validateVideoModelRequest({
     model, resolution: data.resolution, outputDuration: data.durationSec, operation: data.operation,
-    imageReferenceCount: data.imageCount, hasVideoReference: (data.referenceVideoDurationSec ?? 0) > 0,
+    imageWorkflow: data.imageWorkflow, imageReferenceCount: data.imageCount, hasVideoReference: (data.referenceVideoDurationSec ?? 0) > 0,
     referenceVideoDuration: data.referenceVideoDurationSec,
   }) : model === 'happywan' ? validateVideoResolutionRequest({ model, resolution: data.resolution }) : null
   if (error) return NextResponse.json({ error }, { status: 400 })

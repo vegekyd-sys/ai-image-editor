@@ -2787,7 +2787,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                 ...s,
                 image: data.imageUrl || s.image,
                 imageUrl: data.imageUrl || s.imageUrl,
-                videoMeta: { ...s.videoMeta!, status: 'completed' as const, videoUrl: data.videoUrl, pipelineStage: data.stage, baseVideoUrl: data.baseVideoUrl, enhancementStatus: data.enhancementStatus, resolution: data.actualResolution ?? s.videoMeta!.resolution, requestedResolution: data.requestedResolution },
+                videoMeta: { ...s.videoMeta!, status: 'completed' as const, videoUrl: data.videoUrl, draftExpiresAt: data.draftExpiresAt ?? s.videoMeta!.draftExpiresAt, pipelineStage: data.stage, baseVideoUrl: data.baseVideoUrl, enhancementStatus: data.enhancementStatus, resolution: data.actualResolution ?? s.videoMeta!.resolution, requestedResolution: data.requestedResolution },
               } : s
             ));
             // Reset animationState if this was the task being polled
@@ -2939,7 +2939,7 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
           tips: [],
           messageId: '',
           type: 'video',
-          videoMeta: {
+          videoMeta: animationState.submittedMeta ?? {
             taskId: animationState.taskId,
             videoUrl: null,
             prompt: animationState.prompt,
@@ -3724,6 +3724,14 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
     agentModel,
     onAgentModelChange: handleAgentModelChange,
     videoAuto,
+    onOpenKlingReferences: isV2 && projectId && !readOnly && !isAgentActive && !animationState ? () => {
+      if (!isDesktop) setViewMode('gui');
+      setAnimationState({
+        referenceMode: true, videoModel: 'kling-4.5', videoResolution, duration: 5,
+        imageUrls: [], prompt: '', userHint: '', taskId: null, videoUrl: null,
+        status: 'idle', error: null, pollSeconds: 0,
+      });
+    } : undefined,
     onVideoAutoChange: (auto: boolean) => {
       setVideoAuto(auto);
       if (auto) {
@@ -4315,12 +4323,19 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
                       }
                     }}
                     onRetry={async (anim) => {
-                      const images = anim.snapshotUrls?.length ? anim.snapshotUrls : snapshots.map(s => s.imageUrl).filter((u): u is string => !!u && u.startsWith('http')).slice(0, 7);
+                      const original = snapshots.find(s => s.id === anim.id)?.videoMeta;
+                      const kling = original?.model === 'kling-4.5';
+                      // Never turn a fal retry into an EvoLink frame/text submission.
+                      if (kling && original.taskId?.startsWith('k45-') && !original.taskId.startsWith('k45-evo-')
+                        && !original.draftTaskId && original.imageWorkflow !== 'reference-to-video') return;
+                      const images = kling ? original.sourceUrls ?? [] : anim.snapshotUrls?.length ? anim.snapshotUrls : snapshots.map(s => s.imageUrl).filter((u): u is string => !!u && u.startsWith('http')).slice(0, 7);
                       try {
                         const res = await fetch('/api/video-snapshot', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ projectId, imageUrls: images, prompt: anim.prompt, duration: anim.duration, videoModel: anim.videoModel || getDefaultVideoModelId(), videoResolution: anim.videoResolution || 'auto', aspectRatio: anim.videoAspectRatio }),
+                          body: JSON.stringify({ projectId, imageUrls: images,
+                            ...(kling ? { imageWorkflow: original.imageWorkflow, draftTaskId: original.draftTaskId } : {}),
+                            prompt: anim.prompt, duration: anim.duration, videoModel: anim.videoModel || getDefaultVideoModelId(), videoResolution: anim.videoResolution || 'auto', aspectRatio: anim.videoAspectRatio }),
                         });
                         const json = await res.json();
                         if (!res.ok) throw new Error(json.error || 'Retry failed');
@@ -4431,17 +4446,16 @@ Select the best 3-7 items for a compelling video. You do NOT need to use all or 
               </div>
           )}
 
-          {/* AnimateSheet — detail mode only (view video info, no creation) */}
-          {detailAnimation && projectId && animationState && (
+          {projectId && animationState && (detailAnimation || animationState.referenceMode) && (
             <AnimateSheet
               snapshots={snapshots.filter(s => s.imageUrl || s.image)}
               projectId={projectId}
               isDesktop={isDesktop}
               desktopWidth={cuiPanelWidth}
-              mode="detail"
-              detailAnimation={detailAnimation}
+              mode={detailAnimation ? 'detail' : 'create'}
+              detailAnimation={detailAnimation ?? undefined}
               onClose={() => { setDetailAnimation(null); setAnimationState(null); }}
-              onOpenCUI={() => { if (!isDesktop) setViewMode('cui'); }}
+              onOpenCUI={detailAnimation ? () => { if (!isDesktop) setViewMode('cui'); } : undefined}
               animationState={animationState}
               onStateChange={(update) => setAnimationState(prev => prev ? { ...prev, ...update } : prev)}
             />

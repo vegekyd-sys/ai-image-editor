@@ -2259,7 +2259,10 @@ Recent model choices:
                 --image-workflow image-to-video locks one image alone as first frame.
                 edit uses video input. extend continues one clip and returns new footage only.
   kling-4.5     Kling 4.5 Preview, 3–45s, 480p draft (default) or 1080p. Text, --image start,
-                or two ordered --image frames (JPG/PNG). To promote on the original channel
+                or two ordered --image frames (JPG/PNG). For 1–9 references use
+                --image-workflow reference-to-video and @Image1, @Image2 in --image order.
+                With multiple references, an opening collage may take up part of the video duration.
+                To promote on the original channel
                 before the reported expiry, use --draft-task-id k45-... (separate 1080p charge).
   kling-4       Kling 4.0 standard: native text/image/video references, 3–30s, 720p/1080p.
                  Native edit preserves source audio; default for video retake.
@@ -3851,11 +3854,15 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     const kling45 = selectedVideoModel === 'kling-4.5';
     if ((draftTaskId != null || endFrameOnly) && !kling45 || kling45 && (
       draftTaskId != null && (!/^k45-(evo|preview|root)-[a-zA-Z0-9_-]+$/.test(draftTaskId) || images.length || videoResolution && videoResolution !== '1080p') ||
-      images.length > 2 || endFrameOnly || videos.length || audios.length ||
+      draftTaskId && imageWorkflow ||
+      (imageWorkflow === 'reference-to-video'
+        ? !images.length || images.length > 9 || Array.from(script.matchAll(/@image_?(\d+)/gi)).some(([, n]) => !/^[1-9]$/.test(n) || Number(n) > images.length)
+        : images.length > 2 || imageWorkflow === 'image-to-video' && !images.length) ||
+      endFrameOnly || videos.length || audios.length ||
       duration != null && (!Number.isInteger(duration) || duration < 3 || duration > 45) ||
       videoResolution && !['auto', '480p', '1080p'].includes(videoResolution) ||
       videoOperation && videoOperation !== 'generate' || generateAudio === false || webSearch || extendDirection || outputFormat === 'mov'
-    )) { console.error('Kling 4.5 requires 3–45s, 480p/1080p, text, a first frame with optional last frame, or an owned draft for 1080p.'); process.exit(1); }
+    )) { console.error('Kling 4.5 requires 3–45s, 480p/1080p, text, a first frame with optional last frame, 1–9 references using --image-workflow reference-to-video and valid @ImageN indices, or an owned draft for 1080p.'); process.exit(1); }
     if (draftTaskId) { videoResolution = '1080p'; script ||= 'Kling 4.5 Preview → 1080p'; }
     const isHappyWan = selectedVideoModel === 'happywan';
     const redberry = ['redberry-1.0', 'redberry-1.0-turbo'].includes(selectedVideoModel);
@@ -3959,7 +3966,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     if (isFlash && duration != null && (!Number.isInteger(duration) || duration < 4 || duration > 30)) { console.error('Seedance 2.5 Flash duration must be an integer 4–30 seconds.'); process.exit(1); }
     if (isFlash && videoResolution && !['auto', '480p', '720p'].includes(videoResolution)) { console.error('Seedance 2.5 Flash supports only 480p/720p.'); process.exit(1); }
     if (isFlash && (videoOperation === 'extend' || extendDirection || outputFormat === 'mov' || webSearch || contentFilter === false)) { console.error('Flash has no extend, draft, MOV, web search or relaxed-filter mode.'); process.exit(1); }
-    if (imageWorkflow && !redberry && !isMagi2 && !isHappyWan && (!isFlash && !isSeed26 && !isMuse || !['reference-to-video', 'image-to-video'].includes(imageWorkflow))) { console.error('--image-workflow is supported for Seedance 2.6, Muse Video 2 and Seedance 2.5 Flash.'); process.exit(1); }
+    if (imageWorkflow && !redberry && !isMagi2 && !isHappyWan && (!kling45 && !isFlash && !isSeed26 && !isMuse || !['reference-to-video', 'image-to-video'].includes(imageWorkflow))) { console.error('--image-workflow is supported for Kling 4.5, Seedance 2.6, Muse Video 2 and Seedance 2.5 Flash.'); process.exit(1); }
     if (isFlash && imageWorkflow === 'image-to-video' && (!images.length || images.length > 2 || videos.length || audios.length)) { console.error('First/last frames need one or two images only.'); process.exit(1); }
     if (isSeedance25 && images.length > 30) { console.error('Seedance 2.5 supports at most 30 image references.'); process.exit(1); }
     if (isSeedance25 && videos.length > 10) { console.error('Seedance 2.5 supports at most 10 video references.'); process.exit(1); }
