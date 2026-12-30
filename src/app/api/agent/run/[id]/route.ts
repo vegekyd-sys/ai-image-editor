@@ -650,9 +650,10 @@ export async function GET(
                   }
                   const updatedMeta = { ...videoMeta, status: 'completed', videoUrl: pollResult.videoUrl, ...(pollResult.draftExpiresAt ? { draftExpiresAt: pollResult.draftExpiresAt } : {}), ...(pollResult.stage ? { pipelineStage: pollResult.stage, baseVideoUrl: pollResult.baseVideoUrl, enhancementStatus: pollResult.enhancementStatus, requestedResolution: pollResult.requestedResolution, resolution: pollResult.actualResolution ?? videoMeta.resolution } : {}) };
                   if (isEvolinkVideoSource(pollResult.videoUrl) && snap.project_id === run.project_id) {
-                    await deliverEvolinkSnapshot(admin, ownerUserId, snap.project_id, snap.id, updatedMeta, pollResult.videoUrl, after);
+                    const currentUrl = await deliverEvolinkSnapshot(admin, ownerUserId, snap.project_id, snap.id, updatedMeta, pollResult.videoUrl, after);
+                    if (!currentUrl) { v.status = 'rendering'; delete v.url; return; }
                     v.status = 'completed';
-                    v.url = pollResult.videoUrl;
+                    v.url = currentUrl;
                     if (videoMeta.completionActions?.length) v.completion_actions = videoMeta.completionActions;
                     return;
                   }

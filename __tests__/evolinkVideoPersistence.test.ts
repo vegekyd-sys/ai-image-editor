@@ -7,7 +7,9 @@ import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
 import { storeEvolinkVideo } from '@/lib/evolink-video-storage.server'
 import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
 import { prepareRemotionExportMedia, type ExportMediaManifest } from '@/lib/remotion-export-media'
-import { deliverEvolinkSnapshot, reconcileVideoOriginals } from '@/lib/video-original-transfer.server'
+import { deliverEvolinkSnapshot, reconcileVideoOriginals, queueVideoOriginal, storedVideoForTask, watchStandaloneTask } from '@/lib/video-original-transfer.server'
+const poll = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/evolink', () => ({ getEvolinkTask: poll }))
 vi.mock('@/lib/video-poster-repair', () => ({ ensureVideoPosterForSnapshot: async () => {} }))
 import type { DesignPayload, VideoMeta } from '@/types'
 
@@ -31,6 +33,10 @@ function storage() {
   const transport: typeof fetch = async (input, init) => {
     const url = new URL(String(input))
     if (url.pathname.startsWith('/rest/v1/video_original_transfers')) {
+      if (url.searchParams.has('task_id')) {
+        return Response.json(receipt?.stored_url && url.searchParams.get('user_id') === 'eq.' + receipt.user_id
+          && url.searchParams.get('task_id') === 'eq.' + receipt.task_id ? [receipt] : [])
+      }
       if (init?.method === 'POST') {
         if (receipt) return Response.json([])
         receipt = { ...JSON.parse(String(init.body)), id: 'receipt', attempts: 0 }
@@ -44,7 +50,7 @@ function storage() {
     if (url.pathname.startsWith('/rest/v1/snapshots')) {
       if (init?.method === 'GET') {
         if (url.searchParams.get('projects.user_id') === 'eq.other') return Response.json([])
-        expect(url.searchParams.get('projects.user_id')).toBe('eq.user')
+        if (url.searchParams.has('projects.user_id')) expect(url.searchParams.get('projects.user_id')).toBe('eq.user')
         if (url.searchParams.has('video_meta->>providerUrl')) {
           expect(url.searchParams.get('video_meta->>providerUrl')).toBe('eq.' + source)
           return Response.json(old ? [{ video_meta: { videoUrl: old } }] : [])
@@ -53,7 +59,7 @@ function storage() {
       }
       writes.push({ task: url.searchParams.get('video_meta->>taskId'), status: url.searchParams.get('video_meta->>status'),
         row: JSON.parse(String(init?.body)) })
-      return Response.json([{ id: 'snap' }])
+      return Response.json(url.searchParams.get('video_meta->>taskId') === 'eq.' + task ? [{ id: 'snap' }] : [])
     }
     if (init?.method === 'HEAD') return new Response(null, { status: objects.has(url.pathname) ? 200 : 404 })
     if (init?.method !== 'POST' || !(init.body instanceof FormData)) throw new Error('Unexpected storage request')
@@ -146,6 +152,40 @@ describe('EvoLink original delivery', () => {
     await expect(storeEvolinkVideo(admin, 'user', source)).rejects.toThrow('404')
     setOld(cdn.replace('/user/', '/other/'))
     await expect(storeEvolinkVideo(admin, 'user', source)).rejects.toThrow('404')
+  })
+
+  it('never returns a stale provider result when another task replaced the card', async () => {
+    const { admin, makeStale } = storage()
+    makeStale()
+    const meta = { taskId: 'task-unified-test' } as VideoMeta
+    expect(await deliverEvolinkSnapshot(admin, 'user', 'project', 'snap', meta, source, vi.fn())).toBeNull()
+  })
+
+  it('recovers a CLI or MCP task by owner and task ID without a project or a second provider fetch', async () => {
+    const { admin } = storage()
+    const origin = vi.fn(async () => new Response(new Uint8Array(bytes)))
+    vi.stubGlobal('fetch', origin)
+    const defer = vi.fn()
+    const task = 'task-unified-standalone'
+    await queueVideoOriginal(admin, 'user', source, defer, task)
+    expect(origin).not.toHaveBeenCalled()
+    await defer.mock.calls[0][0]()
+    expect(await storedVideoForTask(admin, 'user', task)).toContain('/user/originals/videos/')
+    expect(await storedVideoForTask(admin, 'other', task)).toBeUndefined()
+    expect(await storedVideoForTask(admin, 'user', task + '-other')).toBeUndefined()
+    expect(origin).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains an unpolled standalone submission using only its original provider task', async () => {
+    const { admin, getReceipt } = storage()
+    const task = 'task-unified-closed'
+    poll.mockResolvedValue({ status: 'completed', videoUrl: source })
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array(bytes)))
+    await watchStandaloneTask(admin, 'user', task)
+    expect(getReceipt()?.source_url).toBeNull()
+    expect(await reconcileVideoOriginals(admin)).toBe(1)
+    expect(poll).toHaveBeenCalledExactlyOnceWith(task)
+    expect(await storedVideoForTask(admin, 'user', task)).toContain('/user/originals/videos/')
   })
 
   it('rejects redirects, partial files, malformed input, signed links and lookalike domains', async () => {

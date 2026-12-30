@@ -350,8 +350,9 @@ export async function GET(
       const updatedMeta: VideoMeta = { ...videoMeta, status: 'completed', videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.draftExpiresAt ? { draftExpiresAt: result.draftExpiresAt } : {}), ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? videoMeta.resolution } : {}) }
 
       if (isEvolinkVideoSource(result.videoUrl)) {
-        await deliverEvolinkSnapshot(admin, ownerUserId, snap.project_id, snapshotId, updatedMeta, result.videoUrl, after)
-        return NextResponse.json({ ...result, status: 'completed', snapshotId, imageUrl: snap.image_url || undefined })
+        const videoUrl = await deliverEvolinkSnapshot(admin, ownerUserId, snap.project_id, snapshotId, updatedMeta, result.videoUrl, after)
+        if (!videoUrl) return NextResponse.json({ status: 'processing', snapshotId })
+        return NextResponse.json({ ...result, videoUrl, status: 'completed', snapshotId, imageUrl: snap.image_url || undefined })
       }
       // Keep the MAGI-2 snapshot eligible for background polling while its
       // provider URL is copied to permanent project storage.

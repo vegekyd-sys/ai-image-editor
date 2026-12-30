@@ -1,5 +1,5 @@
 import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
-import { queueVideoOriginal } from '@/lib/video-original-transfer.server'
+import { queueVideoOriginal, storedVideoForTask } from '@/lib/video-original-transfer.server'
 import { downloadProviderVideo } from '@/lib/provider-video-download'
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
@@ -35,6 +35,12 @@ export async function GET(
       const isPublic = Array.isArray(proj) ? proj[0]?.is_public : proj?.is_public
       if (!isPublic) return authResult.error
       publicOwnerUserId = Array.isArray(proj) ? proj[0]?.user_id : proj?.user_id
+    }
+
+    const requester = 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId
+    if (requester && 'auth' in authResult) {
+      const saved = await storedVideoForTask(getSupabaseAdmin(), requester, taskId)
+      if (saved) return NextResponse.json({ taskId, status: 'completed', videoUrl: saved })
     }
 
     // Poll task — route by taskId prefix or env var
@@ -148,7 +154,7 @@ export async function GET(
             .eq('id', anim.id).eq('piapi_task_id', taskId).eq('status', 'processing'),
           queueVideoOriginal(admin, userId, result.videoUrl, after, anim ? {
             target: 'animation', target_id: anim.id, project_id: anim.project_id, task_id: taskId,
-          } : undefined),
+          } : taskId),
         ])
         return NextResponse.json(result)
       }

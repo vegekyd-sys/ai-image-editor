@@ -15,11 +15,11 @@ import { submitMcpVideo, settleMcpVideoStatus } from '@/lib/billing/mcp-video';
 
 export const maxDuration = 360;
 
-async function recordOriginal(userId: string, status?: string, url?: string) {
-  if (status !== 'completed' || !url) return;
+async function recordOriginal(userId: string, taskId?: string, status?: string, url?: string) {
+  if (status !== 'completed' || !url || !taskId) return;
   const { getSupabaseAdmin } = await import('@/lib/supabase/service');
   const { queueVideoOriginal } = await import('@/lib/video-original-transfer.server');
-  await queueVideoOriginal(getSupabaseAdmin(), userId, url, after);
+  await queueVideoOriginal(getSupabaseAdmin(), userId, url, after, taskId);
 }
 
 interface AuthResult {
@@ -108,11 +108,22 @@ async function handleMcp(req: Request): Promise<Response> {
     } : undefined,
     submitVideo: auth.type === 'user' ? async (input, toolName) => {
       const result = await submitMcpVideo(input, { userId: auth.userId!, apiKeyId: auth.keyId!, toolName });
-      await recordOriginal(auth.userId!, result.status, result.videoUrl);
+      if (result.success && result.taskId?.startsWith('task-unified-') && !result.videoUrl) {
+        const { getSupabaseAdmin } = await import('@/lib/supabase/service');
+        const { watchStandaloneTask } = await import('@/lib/video-original-transfer.server');
+        await watchStandaloneTask(getSupabaseAdmin(), auth.userId!, result.taskId);
+      } else {
+        await recordOriginal(auth.userId!, result.taskId, result.status, result.videoUrl);
+      }
       return result;
     } : undefined,
+    storedVideo: auth.type === 'user' ? async taskId => {
+      const { getSupabaseAdmin } = await import('@/lib/supabase/service');
+      const { storedVideoForTask } = await import('@/lib/video-original-transfer.server');
+      return storedVideoForTask(getSupabaseAdmin(), auth.userId!, taskId);
+    } : undefined,
     onVideoStatus: auth.type === 'user' ? async (taskId, status, queryFailed, videoUrl) => {
-      await Promise.all([settleMcpVideoStatus(auth.userId!, taskId, status, queryFailed), recordOriginal(auth.userId!, status, videoUrl)]);
+      await Promise.all([settleMcpVideoStatus(auth.userId!, taskId, status, queryFailed), recordOriginal(auth.userId!, taskId, status, videoUrl)]);
     } : undefined,
     // Pre-check: ensure user has enough credits
     onToolStart: auth.type === 'user' ? async (toolName, model, meta) => {

@@ -7,17 +7,36 @@ import { probeVideoDimensionsFromUrl } from './video-dimensions'
 
 const table = 'video_original_transfers'
 type Target = { target: 'snapshot' | 'animation'; target_id: string; project_id: string; task_id: string | null }
-type Receipt = (Target | { target: 'standalone'; target_id: string; project_id: null; task_id: null }) & { user_id: string; source_url: string }
+type Receipt = (Target | { target: 'standalone'; target_id: string; project_id: null; task_id: string }) & { user_id: string; source_url: string }
 type Transfer = Receipt & { id: string; attempts: number }
+type Watch = Omit<Transfer, 'target' | 'source_url' | 'task_id'> & { target: 'standalone'; source_url: null; task_id: string }
 type Schedule = (work: () => Promise<void>) => void
+
+// Older standalone tasks can lack both a project and a billing reservation.
+// Leave a receipt at submission so closing the CLI cannot strand their result.
+export async function watchStandaloneTask(admin: SupabaseClient, userId: string, taskId: string) {
+  if (!/^task-unified-[a-zA-Z0-9_-]+$/.test(taskId)) return
+  try {
+    const { error } = await admin.from(table).upsert({
+      user_id: userId, task_id: taskId, target_id: taskId, target: 'standalone', source_url: null,
+      retry_at: new Date(Date.now() + 5 * 60_000).toISOString(),
+    }, { onConflict: 'user_id,source_url,target,target_id', ignoreDuplicates: true }).abortSignal(AbortSignal.timeout(1500))
+    if (error) throw error
+  } catch {
+    console.error('[video-original] standalone task receipt unavailable')
+  }
+}
 
 // Await only a small durable receipt, never video I/O. A killed after() leaves
 // the receipt eligible for cron. Polls never reset the retry count or lease.
 export async function queueVideoOriginal(
-  admin: SupabaseClient, userId: string, source: string, schedule: Schedule, target?: Target,
+  admin: SupabaseClient, userId: string, source: string, schedule: Schedule, target: Target | string,
 ) {
   if (!isEvolinkVideoSource(source)) return
-  const values: Receipt = { user_id: userId, source_url: source, ...(target ?? { target: 'standalone', target_id: userId, project_id: null, task_id: null }) }
+  const values: Receipt = {
+    user_id: userId, source_url: source,
+    ...(typeof target === 'string' ? { target: 'standalone', target_id: target, project_id: null, task_id: target } : target),
+  }
   try {
     const { data, error } = await admin.from(table).upsert<Receipt>(values, {
       onConflict: 'user_id,source_url,target,target_id', ignoreDuplicates: true,
@@ -43,9 +62,26 @@ export async function deliverEvolinkSnapshot(
   const write = meta.taskId ? admin.from('snapshots').update({
     video_meta: { ...meta, status: 'completed', videoUrl: source, providerUrl: source },
   }).eq('id', snapshotId).eq('project_id', projectId).eq('video_meta->>taskId', meta.taskId)
-    .eq('video_meta->>status', 'processing') : null
+    .eq('video_meta->>status', 'processing').select('id').maybeSingle() : null
   const [result] = await Promise.all([write, queueVideoOriginal(admin, userId, source, schedule, target)])
-  if (result?.error) console.error('[video-original] snapshot receipt update failed', snapshotId)
+  if (result?.data) return source
+  // An overlapping poll may already have published a CDN copy or replaced this task.
+  const { data } = await admin.from('snapshots').select('video_meta')
+    .eq('id', snapshotId).eq('project_id', projectId).maybeSingle()
+  const current = data?.video_meta
+  return current?.taskId === meta.taskId && current?.status === 'completed' ? current.videoUrl as string : null
+}
+
+// Standalone CLI/MCP receipts also work when the provider no longer recognizes a task.
+export async function storedVideoForTask(admin: SupabaseClient, userId: string, taskId: string) {
+  if (!/^(task-unified-|sd26-|k45-evo-)/.test(taskId)) return
+  try {
+    const { data } = await admin.from(table).select('stored_url').eq('user_id', userId).eq('task_id', taskId)
+      .not('stored_at', 'is', null).order('stored_at', { ascending: false }).limit(1)
+      .abortSignal(AbortSignal.timeout(350)).maybeSingle()
+    const url = data?.stored_url && parseOwnedStorageObject(data.stored_url)
+    if (url?.pathname.startsWith('/storage/v1/object/public/images/' + userId + '/')) return data.stored_url as string
+  } catch { /* A lookup failure must not block the original provider status check. */ }
 }
 
 async function copyAndBind(admin: SupabaseClient, row: Transfer) {
@@ -56,14 +92,14 @@ async function copyAndBind(admin: SupabaseClient, row: Transfer) {
       .eq('status', 'completed').eq('video_url', row.source_url)
     if (error) throw error
   }
-  if (row.target !== 'snapshot') return
+  if (row.target !== 'snapshot') return url
   const { data: snap, error } = await admin.from('snapshots').select('video_meta,image_url,projects!inner(user_id)')
     .eq('id', row.target_id).eq('project_id', row.project_id).eq('projects.user_id', row.user_id).maybeSingle()
   if (error) throw error
   const meta = snap?.video_meta as VideoMeta | undefined
-  if (!meta || (meta.taskId ?? null) !== row.task_id || meta.status === 'failed' || meta.status === 'abandoned') return
+  if (!meta || (meta.taskId ?? null) !== row.task_id || meta.status === 'failed' || meta.status === 'abandoned') return url
   if (meta.status === 'processing') throw new Error('Awaiting provider receipt')
-  if (meta.videoUrl !== row.source_url) return
+  if (meta.videoUrl !== row.source_url) return url
   const dimensions = await probeVideoDimensionsFromUrl(url)
   const videoPath = parseOwnedStorageObject(url)?.pathname.split('/object/public/images/')[1]
   const update = admin.from('snapshots').update({
@@ -79,9 +115,10 @@ async function copyAndBind(admin: SupabaseClient, row: Transfer) {
     await ensureVideoPosterForSnapshot({ admin, ownerUserId: row.user_id, projectId: row.project_id,
       snapshotId: row.target_id, videoUrl: url, currentImageUrl: snap?.image_url }).catch(() => undefined)
   }
+  return url
 }
 
-async function runTransfer(admin: SupabaseClient, row: Transfer) {
+async function runTransfer(admin: SupabaseClient, row: Transfer | Watch) {
   const attempt = row.attempts + 1
   const retry = Date.now() + Math.min(3600, 300 * 2 ** Math.min(row.attempts, 4)) * 1000
   try {
@@ -89,8 +126,25 @@ async function runTransfer(admin: SupabaseClient, row: Transfer) {
       .eq('id', row.id).eq('attempts', row.attempts).is('stored_at', null).select('id').maybeSingle()
     if (error) throw error
     if (!data) return false
-    await copyAndBind(admin, row)
-    const done = await admin.from(table).update({ stored_at: new Date().toISOString() }).eq('id', row.id)
+    let stored_url: string | undefined
+    if (row.source_url === null) {
+      stored_url = await storedVideoForTask(admin, row.user_id, row.task_id)
+      if (!stored_url) {
+        // Read only the existing task. Never submit, refund or charge from this worker.
+        const { getEvolinkTask } = await import('./evolink')
+        const result = await getEvolinkTask(row.task_id)
+        if (result.status === 'failed') {
+          await admin.from(table).update({ attempts: 48 }).eq('id', row.id)
+          return false
+        }
+        if (result.status !== 'completed') return false
+        if (!result.videoUrl) throw new Error('Missing original')
+        stored_url = await storeEvolinkVideo(admin, row.user_id, result.videoUrl)
+      }
+    } else {
+      stored_url = await copyAndBind(admin, row)
+    }
+    const done = await admin.from(table).update({ stored_at: new Date().toISOString(), stored_url }).eq('id', row.id)
     if (done.error) throw done.error
     return true
   } catch {
