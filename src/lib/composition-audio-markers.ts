@@ -104,7 +104,7 @@ function hasShadowedJSXFactory(path: NodePath): boolean {
   return !!react && !isModuleNamespace(react, 'react')
 }
 
-function localComponentProps(path: NodePath<JSXOpeningElement>) {
+function localComponent(path: NodePath<JSXOpeningElement>) {
   const { name } = path.node
   if (name.type !== 'JSXIdentifier' || !/^[A-Z]/.test(name.name) || hasShadowedJSXFactory(path)) return
   const binding = path.scope.getBinding(name.name)
@@ -112,17 +112,41 @@ function localComponentProps(path: NodePath<JSXOpeningElement>) {
   const fn = binding.kind === 'const' && binding.path.isVariableDeclarator() && binding.path.node.id.type === 'Identifier'
     ? binding.path.get('init') : binding.path
   if (!fn.isFunctionDeclaration() && !fn.isFunctionExpression() && !fn.isArrowFunctionExpression()) return
-  const [param] = fn.node.params
-  if (param?.type !== 'Identifier' || fn.node.params.length !== 1 || fn.node.generator || fn.node.async) return
-  const props = fn.scope.getOwnBinding(param.name)
-  if (props?.kind === 'param' && props.constant) return props
+  if (fn.node.params.length === 1 && !fn.node.generator && !fn.node.async) return fn
 }
 
-// Changing the caller's input affects every read of the same prop. Only follow
-// direct audio reads, never a second forwarding layer or an escaped props object.
-function directAudioProps(props: Binding, audioSourceReads: Set<Node>) {
+type LocalComponent = NonNullable<ReturnType<typeof localComponent>>
+const reservedProps = new Set(['children', 'key', 'ref', '__self', '__source'])
+
+// For a destructured parameter, each local binding has its own set of reads.
+// Reject ambiguous keys and aliases that also serve a non-audio purpose.
+function directAudioProps(fn: LocalComponent, audioSourceReads: Set<Node>) {
+  const [param] = fn.node.params
+  if (param.type === 'Identifier') {
+    const props = fn.scope.getOwnBinding(param.name)
+    return props?.kind === 'param' && props.constant ? audioOnlyKeys(props, audioSourceReads) : undefined
+  }
+  if (param.type !== 'ObjectPattern') return
   const names = new Set<string>()
-  const excluded = new Set(['children', 'key', 'ref', '__self', '__source'])
+  const seen = new Set<string>()
+  for (const prop of param.properties) {
+    if (prop.type !== 'ObjectProperty' || prop.computed) return
+    const name = nameOf(prop.key)
+    if (!name || seen.has(name)) return
+    seen.add(name)
+    if (prop.value.type !== 'Identifier') continue
+    const local = fn.scope.getOwnBinding(prop.value.name)
+    if (local?.kind === 'param' && local.constant && local.referenced
+      && local.referencePaths.every(ref => audioSourceReads.has(ref.node))) names.add(name)
+  }
+  return names
+}
+
+// Changing an initializer or input affects every read of that property. An
+// escape, write or dynamic key invalidates the proof for the whole object.
+function audioOnlyKeys(props: Binding, audioSourceReads: Set<Node>) {
+  const names = new Set<string>()
+  const excluded = new Set<string>()
   for (const ref of props.referencePaths) {
     const read = staticPropertyRead(ref)
     if (!read) return
@@ -131,6 +155,29 @@ function directAudioProps(props: Binding, audioSourceReads: Set<Node>) {
   }
   for (const name of excluded) names.delete(name)
   return names
+}
+
+function tableMarkerSites(binding: Binding, reads: Set<Node>): AudioMarkerSite[] {
+  if (binding.kind !== 'const' || !binding.constant || !binding.path.isVariableDeclarator()
+    || !binding.path.parentPath.parentPath?.isProgram()) return []
+  const { id, init } = binding.path.node
+  if (id.type !== 'Identifier' || init?.type !== 'ObjectExpression') return []
+  const names = audioOnlyKeys(binding, reads)
+  if (!names?.size) return []
+  const sites: AudioMarkerSite[] = []
+  const seen = new Set<string>()
+  for (const prop of init.properties) {
+    if (prop.type !== 'ObjectProperty' || prop.computed) return []
+    const name = nameOf(prop.key)
+    if (!name || name === '__proto__' || seen.has(name)) return []
+    seen.add(name)
+    const value = prop.value
+    if (!names.has(name) || value.type !== 'StringLiteral' || !compositionAudioMarkerPattern.test(value.value)) continue
+    if (value.start != null && value.end != null) {
+      sites.push({ start: value.start, end: value.end, marker: value.value, jsxLiteral: false, projectOnly: true })
+    }
+  }
+  return sites
 }
 
 function mergedDefaults(node: CallExpression, path: NodePath) {
@@ -251,7 +298,8 @@ function audioMarkerSites(code: string) {
   const sectionRows = new Map<Binding, Set<string>>()
   const logicalFallbacks = new Map<Binding, StringLiteral>()
   const audioSourceReads = new Set<Node>()
-  const componentCalls = new Map<Binding, NodePath<JSXOpeningElement>[]>()
+  const componentCalls = new Map<LocalComponent, NodePath<JSXOpeningElement>[]>()
+  const tables = new Set<Binding>()
   const argumentsUsers = new Set<Node>()
   let hasDynamicScope = false
   let referencesEval = false
@@ -263,6 +311,10 @@ function audioMarkerSites(code: string) {
       sites.push({ start, end, marker, jsxLiteral })
     } else if (node.type === 'Identifier') {
       if (hasShadowedJSXFactory(path)) return
+      if (path.scope.getBinding(node.name)?.kind === 'param') {
+        audioSourceReads.add(node)
+        return
+      }
       const init = constInitializer(node, path)
       const expression = init?.node
       if (!init || expression?.type !== 'LogicalExpression' || (expression.operator !== '||' && expression.operator !== '??')) return
@@ -278,6 +330,7 @@ function audioMarkerSites(code: string) {
       } else {
         if (hasShadowedJSXFactory(path)) return
         audioSourceReads.add(node)
+        if (binding) tables.add(binding)
         const fallback = defaultObjectMarker(node, path)
         if (fallback) sites.push({
           start, end, ...fallback,
@@ -312,11 +365,11 @@ function audioMarkerSites(code: string) {
       // Lowercase JSX tags are intrinsic, even when an import shares their name.
       if (path.node.name.type === 'JSXIdentifier' && /^[a-z]/.test(path.node.name.name)) return
       if (!isAudio(path.node.name, path)) {
-        const props = localComponentProps(path)
-        if (props) {
-          const calls = componentCalls.get(props) ?? []
+        const fn = localComponent(path)
+        if (fn) {
+          const calls = componentCalls.get(fn) ?? []
           calls.push(path)
-          componentCalls.set(props, calls)
+          componentCalls.set(fn, calls)
         }
         return
       }
@@ -339,9 +392,11 @@ function audioMarkerSites(code: string) {
   })
   if (hasDynamicScope) return sites.filter(site => 'jsxLiteral' in site)
   if (referencesEval) return sites.filter(site => !('defaultMarker' in site))
-  for (const [props, calls] of componentCalls) {
-    if (argumentsUsers.has(props.scope.path.node)) continue
-    const names = directAudioProps(props, audioSourceReads)
+  // Keep forwarded reads separate so component order cannot enable a second hop.
+  const tableReads = new Set(audioSourceReads)
+  for (const [fn, calls] of componentCalls) {
+    if (argumentsUsers.has(fn.node)) continue
+    const names = directAudioProps(fn, audioSourceReads)
     if (!names?.size) continue
     for (const call of calls) {
       // Resolve only the final explicit value after any spread.
@@ -351,10 +406,15 @@ function audioMarkerSites(code: string) {
         const attr = attrs[i]
         if (attr.type === 'JSXSpreadAttribute') break
         const name = nameOf(attr.name)
-        if (!name || !names.has(name) || seen.has(name)) continue
+        if (!name || reservedProps.has(name) || !names.has(name) || seen.has(name)) continue
         seen.add(name)
         const value = attr.value?.type === 'JSXExpressionContainer' ? attr.value.expression : attr.value
         if (value?.start == null || value.end == null) continue
+        if (value.type === 'MemberExpression' && value.object.type === 'Identifier') {
+          const binding = call.scope.getBinding(value.object.name)
+          if (binding) tables.add(binding)
+          tableReads.add(value)
+        }
         const marker = staticString(value, call)
         if (marker && compositionAudioMarkerPattern.test(marker)) {
           sites.push({ start: value.start, end: value.end, marker, jsxLiteral: attr.value === value, projectOnly: true })
@@ -368,6 +428,7 @@ function audioMarkerSites(code: string) {
     if (fallback.start == null || fallback.end == null || !binding.referencePaths.every(ref => audioSourceReads.has(ref.node))) continue
     sites.push({ start: fallback.start, end: fallback.end, marker: fallback.value, jsxLiteral: false, projectOnly: true })
   }
+  for (const binding of tables) sites.push(...tableMarkerSites(binding, tableReads))
   return sites
 }
 

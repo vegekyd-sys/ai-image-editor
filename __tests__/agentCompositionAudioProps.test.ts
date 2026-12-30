@@ -218,6 +218,98 @@ describe('composition audio props', () => {
     expect(Audio.mock.calls.at(-1)?.[0].src).toBe(managedBed);
   });
 
+  it('persists eight table tracks through local destructured audio components and reopens with a reordered index', async () => {
+    const keys = ['narration', 'fx', 'a', 'b', 'c', 'd', 'e', 'music'];
+    const rows = keys.map((key, i) => ({
+      ...managedRows[0], id: voiceId.slice(0, -1) + i, audio_url: projectRoot + 'owner/project/audio/' + key + '.wav',
+    }));
+    const tracks = rows.map(({ id, audio_url }, i) => ({ compositionAudioId: id, audioUrl: audio_url, trackIndex: i }));
+    const cues = [7, 0, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6];
+    const source = `const tracks = {${keys.map((key, i) => `${key}: '<<<audio_${i + 1}>>>'`).join(', ')}};
+      const defaults = { duration: 12 };
+      function Music({src}) {
+        const f = useCurrentFrame();
+        return <Audio src={src} trimBefore={0} trimAfter={349} volume={f < 10 ? 1 : 0.2} />;
+      }
+      function Narration({src, trimBefore, trimAfter, duration}) {
+        return <Sequence from={0} durationInFrames={duration}><Audio src={src} trimBefore={trimBefore} trimAfter={trimAfter} /></Sequence>;
+      }
+      const Effect = ({src: clip}) => <Audio src={clip} />;
+      export default function Composition(props) {
+        const config = Object.assign({}, defaults, props || {});
+        return <AbsoluteFill>
+          <Sequence from={0}><Music src={tracks.music} /></Sequence>
+          <Narration src={tracks.narration} trimBefore={1} trimAfter={12} duration={config.duration} />
+          ${cues.slice(2).map(i => `<Effect src={tracks.${keys[i]}} />`).join('\n')}
+        </AbsoluteFill>;
+      }`;
+    const { write, run, scope } = makeTools({ audioAttachments: tracks, rows });
+    const written = await write(source);
+    const input = { runtime: 'composition' as const, code_path: written.path, composition: { width: 320, height: 180 } };
+    expect((await run(input)).content).toContain('Composition ready');
+    const { draft } = (await loadCompositionDraft(scope))!;
+    const expected = source.replace(/'<<<audio_(\d+)>>>'/g, (_, n) => JSON.stringify(projectAudioRef(rows[n - 1].id)));
+    expect(files.get(written.path!)).toBe(expected);
+    expect(draft.code).toBe(expected);
+    const reopened = makeTools({ audioAttachments: [...tracks].reverse(), rows });
+    expect((await reopened.run(input)).content).toContain('Composition ready');
+    const restored = (await loadCompositionDraft(reopened.scope))!.draft;
+    expect(restored.code).toBe(expected);
+    const render = await resolveCompositionAudioForRender(restored, reopened.scope);
+    const Audio = vi.fn((_props: { src: string }) => null);
+    const Layout = ({ children }: React.PropsWithChildren) => children;
+    const Component = compileDynamicDesignComponent(render.code, { React, Audio, AbsoluteFill: Layout, Sequence: Layout, useCurrentFrame: () => 0 })!;
+    renderToStaticMarkup(React.createElement(Component));
+    expect(Audio.mock.calls.map(([props]) => props.src)).toEqual(cues.map(i => rows[i].audio_url));
+  });
+
+  const tableSource = `const tracks = { music: '<<<audio_1>>>' };
+    function Inner({src}) { return <Audio src={src} />; }
+    function Composition() { return <Inner src={tracks.music} />; }`;
+  const tableTracks = [{ audioUrl: managedVoice, compositionAudioId: voiceId }];
+
+  it.each([
+    ['mixed table use', 'function Inner', 'show(tracks.music); function Inner'],
+    ['mutation', 'function Inner', 'tracks.music = other; function Inner'],
+    ['escaped table', 'function Inner', 'change(tracks); function Inner'],
+    ['dynamic lookup', 'tracks.music', 'tracks[key]'],
+    ['duplicate key', 'music:', 'music: other, music:'],
+    ['spread', 'music:', '...other, music:'],
+    ['getter', "music: '<<<audio_1>>>'", "get music() { return '<<<audio_1>>>'; }"],
+    ['shadowed table', 'Composition()', 'Composition(tracks)'],
+    ['shadowed component', 'Composition()', 'Composition(Inner)'],
+    ['mixed parameter use', 'return <Audio', 'show(src); return <Audio'],
+    ['parameter mutation', 'return <Audio', 'src = other; return <Audio'],
+    ['arguments access', 'return <Audio', 'show(arguments[0]); return <Audio'],
+    ['duplicate parameter key', '({src})', '({src, src: second})'],
+    ['overridden input', 'tracks.music}', 'tracks.music} {...other}'],
+    ['overridden output', 'src={src}', 'src={src} {...other}'],
+    ['another component', 'return <Audio', 'return <Other'],
+    ['dynamic scope', 'return <Audio', 'eval(code); return <Audio'],
+    ['exported table', 'function Inner', 'export { tracks }; function Inner'],
+    ['indirect forwarding', 'return <Audio', 'const Nested = ({src}) => <Audio src={src}/>; return <Nested'],
+    ['a computed parameter', '({src})', '({[key]: src})'],
+  ])('leaves the audio table untouched for %s', (_, from, to) => {
+    const source = tableSource.replace(from, to);
+    expect(bindCompositionAudioMarkers(source, tableTracks)).toBe(source);
+  });
+
+  it('leaves inherited and URL-only table inputs untouched', () => {
+    expect(bindCompositionAudioMarkers(tableSource, tableTracks, 'const old = "<<<audio_1>>>";')).toBe(tableSource);
+    expect(bindCompositionAudioMarkers(tableSource, attachments)).toBe(tableSource);
+  });
+
+  it('only rewrites table keys whose uses are all effective audio sources', () => {
+    const source = `const tracks = { music: '<<<audio_1>>>', caption: '<<<audio_1>>>', unused: '<<<audio_1>>>' };
+      const Inner = ({src}) => <Audio src={src} />;
+      function Composition() {
+        return <><Inner src={tracks.music} /><Audio src={tracks['music']} />
+          <Inner src={tracks.caption} /><div>{tracks.caption}</div></>;
+      }`;
+    expect(bindCompositionAudioMarkers(source, tableTracks))
+      .toBe(source.replace("'<<<audio_1>>>'", JSON.stringify(projectAudioRef(voiceId))));
+  });
+
   it('follows lexical props through multiple direct audio reads and only binds effective static inputs', () => {
     const source = `const label = '<<<audio_1>>>';
       const Root = props => <>
