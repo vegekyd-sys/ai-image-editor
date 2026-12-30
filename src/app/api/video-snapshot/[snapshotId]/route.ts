@@ -1,3 +1,5 @@
+import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
+import { deliverEvolinkSnapshot, queueVideoOriginal } from '@/lib/video-original-transfer.server'
 import { pendingMediaRepairs } from '@/lib/agent-media-poll'
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
@@ -160,6 +162,15 @@ export async function GET(
           status: 'failed', snapshotId, imageUrl: snap.image_url || undefined,
           error: failed.error, completionActions: buildVideoFailureActions(failed, locale),
         })
+    }
+
+    if (videoMeta.status === 'completed' && videoMeta.videoUrl && isEvolinkVideoSource(videoMeta.videoUrl)) {
+      await queueVideoOriginal(admin, ownerUserId, videoMeta.videoUrl, after, {
+        target: 'snapshot', project_id: snap.project_id, target_id: snapshotId, task_id: videoMeta.taskId,
+      })
+      return NextResponse.json({ status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId, draftExpiresAt: videoMeta.draftExpiresAt,
+        imageUrl: snap.image_url || undefined, stage: videoMeta.pipelineStage, baseVideoUrl: videoMeta.baseVideoUrl,
+        enhancementStatus: videoMeta.enhancementStatus, actualResolution: videoMeta.resolution, requestedResolution: videoMeta.requestedResolution })
     }
 
     // If already completed with permanent URL, return immediately (no provider call)
@@ -338,6 +349,10 @@ export async function GET(
     if (result.status === 'completed' && result.videoUrl) {
       const updatedMeta: VideoMeta = { ...videoMeta, status: 'completed', videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.draftExpiresAt ? { draftExpiresAt: result.draftExpiresAt } : {}), ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? videoMeta.resolution } : {}) }
 
+      if (isEvolinkVideoSource(result.videoUrl)) {
+        await deliverEvolinkSnapshot(admin, ownerUserId, snap.project_id, snapshotId, updatedMeta, result.videoUrl, after)
+        return NextResponse.json({ ...result, status: 'completed', snapshotId, imageUrl: snap.image_url || undefined })
+      }
       // Keep the MAGI-2 snapshot eligible for background polling while its
       // provider URL is copied to permanent project storage.
       if (!needsPermanentSource) {

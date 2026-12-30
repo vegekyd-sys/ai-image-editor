@@ -1,3 +1,5 @@
+import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
+import { deliverEvolinkSnapshot, reconcileVideoOriginals } from '@/lib/video-original-transfer.server'
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
 import { NextRequest, NextResponse } from 'next/server'
@@ -40,6 +42,10 @@ export async function GET(req: NextRequest) {
   }
 
   const admin = getSupabaseAdmin()
+  const originalReconciliation = reconcileVideoOriginals(admin).catch(() => {
+    console.error('[video-original] reconciliation unavailable')
+    return 0
+  })
   const pipelineReconciliation = import('@/lib/video-upscale-pipeline').then(m => m.reconcileVideoPipelines()).catch(() => 0)
   const retakeReconciliation = import('@/lib/video-retake').then(m => m.reconcileVideoRetakes()).catch(() => 0)
   const audioReconciliation = import('@/lib/seed-audio15-jobs').then(m => m.reconcileSeedAudioTasks()).catch(error => {
@@ -99,7 +105,7 @@ export async function GET(req: NextRequest) {
       continue
     }
     const isHappyWan = happyWanTaskProvider(vm.taskId)
-    const needsPermanentSource = redberryTaskModel(vm.taskId) || vm.taskId.startsWith('sd26-') || vm.taskId.startsWith('muse2-') || vm.model === 'magi-2' || isHappyWan
+    let needsPermanentSource = redberryTaskModel(vm.taskId) || vm.taskId.startsWith('sd26-') || vm.taskId.startsWith('muse2-') || vm.model === 'magi-2' || isHappyWan
     const createdAt = vm.createdAt || snap.created_at
     const createdAtMs = new Date(createdAt).getTime()
     const age = Number.isFinite(createdAtMs) ? Date.now() - createdAtMs : 0
@@ -166,6 +172,15 @@ export async function GET(req: NextRequest) {
         else if (await tryHandleVideoFailure(snap.id, result.error)) processed++
       } else if (result.status === 'completed' && result.videoUrl) {
         const updatedMeta = { ...vm, status: 'completed' as const, videoUrl: result.videoUrl, providerUrl: result.videoUrl, ...(result.draftExpiresAt ? { draftExpiresAt: result.draftExpiresAt } : {}), ...(result.stage ? { pipelineStage: result.stage, baseVideoUrl: result.baseVideoUrl, enhancementStatus: result.enhancementStatus, requestedResolution: result.requestedResolution, resolution: result.actualResolution ?? vm.resolution } : {}) }
+        if (isEvolinkVideoSource(result.videoUrl)) {
+          needsPermanentSource = true
+          if (!ownerUserId) continue
+          const work: Promise<void>[] = []
+          await deliverEvolinkSnapshot(admin, ownerUserId, snap.project_id, snap.id, updatedMeta, result.videoUrl, fn => { work.push(fn()) })
+          await Promise.all(work)
+          processed++
+          continue
+        }
         if (needsPermanentSource && ownerUserId) {
           const { uploadVideo } = await import('@/lib/supabase/storage')
           const response = await fetch(result.videoUrl, { signal: AbortSignal.timeout(90_000) })
@@ -247,6 +262,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     processed,
+    originalsProcessed: await originalReconciliation,
     audioProcessed: await audioReconciliation,
     mcpProcessed: await mcpReconciliation,
     pipelineProcessed: await pipelineReconciliation,

@@ -164,10 +164,10 @@ export function useProject(projectId: string, userId: string) {
         if (!snap.design?.code) continue
         try {
           let { code, changed } = await resolveAudioUrlsInCode(snap.design.code, projectId, supabase)
-          const video = await resolveVideoUrlsInCode(code, projectId, supabase)
+          const video = await resolveVideoUrlsInCode(code, projectId, supabase, snap.design.props)
           if (video.changed) { code = video.code; changed = true }
           if (!changed) continue
-          snap.design = { ...snap.design, code }
+          snap.design = { ...snap.design, code, props: video.props ?? snap.design.props }
           const dp = snap.designPath
           if (dp && resolvedUserId) {
             const designJson = JSON.stringify(snap.design)

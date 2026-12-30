@@ -1,0 +1,181 @@
+// @vitest-environment node
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { createClient } from '@supabase/supabase-js'
+import { findFfmpeg } from '@/lib/ffmpeg-runtime'
+import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
+import { storeEvolinkVideo } from '@/lib/evolink-video-storage.server'
+import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
+import { prepareRemotionExportMedia, type ExportMediaManifest } from '@/lib/remotion-export-media'
+import { deliverEvolinkSnapshot, reconcileVideoOriginals } from '@/lib/video-original-transfer.server'
+vi.mock('@/lib/video-poster-repair', () => ({ ensureVideoPosterForSnapshot: async () => {} }))
+import type { DesignPayload, VideoMeta } from '@/types'
+
+const source = 'https://files.evolink.ai/abc/videos/2026/12/29/clip.mp4'
+const cdn = 'https://cdn.makaron.app/storage/v1/object/public/images/user/project/videos/first.mp4'
+let bytes: Buffer
+beforeAll(async () => {
+  bytes = execFileSync(await findFfmpeg(), ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=96x64:duration=0.4',
+    '-f', 'lavfi', '-i', 'sine=duration=0.4', '-c:v', 'libx264', '-c:a', 'aac',
+    '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
+})
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+
+// Use the installed Supabase client with a local transport. No service credentials or outbound requests.
+function storage() {
+  const objects = new Map<string, Buffer>()
+  const writes: unknown[] = []
+  let task = 'task-unified-test'
+  let receipt: Record<string, unknown> | undefined
+  let old: string | undefined
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname.startsWith('/rest/v1/video_original_transfers')) {
+      if (init?.method === 'POST') {
+        if (receipt) return Response.json([])
+        receipt = { ...JSON.parse(String(init.body)), id: 'receipt', attempts: 0 }
+      }
+      if (init?.method === 'PATCH') {
+        if (url.searchParams.has('attempts') && url.searchParams.get('attempts') !== 'eq.' + receipt?.attempts) return Response.json([])
+        Object.assign(receipt!, JSON.parse(String(init.body)))
+      }
+      return Response.json(receipt && !receipt.stored_at ? [receipt] : [])
+    }
+    if (url.pathname.startsWith('/rest/v1/snapshots')) {
+      if (init?.method === 'GET') {
+        if (url.searchParams.get('projects.user_id') === 'eq.other') return Response.json([])
+        expect(url.searchParams.get('projects.user_id')).toBe('eq.user')
+        if (url.searchParams.has('video_meta->>providerUrl')) {
+          expect(url.searchParams.get('video_meta->>providerUrl')).toBe('eq.' + source)
+          return Response.json(old ? [{ video_meta: { videoUrl: old } }] : [])
+        }
+        return Response.json([{ video_meta: { taskId: task, status: 'completed', videoUrl: source } }])
+      }
+      writes.push({ task: url.searchParams.get('video_meta->>taskId'), status: url.searchParams.get('video_meta->>status'),
+        row: JSON.parse(String(init?.body)) })
+      return Response.json([{ id: 'snap' }])
+    }
+    if (init?.method === 'HEAD') return new Response(null, { status: objects.has(url.pathname) ? 200 : 404 })
+    if (init?.method !== 'POST' || !(init.body instanceof FormData)) throw new Error('Unexpected storage request')
+    expect(new Headers(init.headers).get('x-upsert')).toBe('false')
+    const file = init.body.get('') as Blob
+    expect(file.type).toBe('video/mp4')
+    objects.set(url.pathname, Buffer.from(await file.arrayBuffer()))
+    return Response.json({ Key: url.pathname })
+  }
+  const admin = createClient('https://cdn.makaron.app', 'offline', { global: { fetch: transport } })
+  return { admin, objects, writes, makeStale: () => { task = 'new-task' }, getReceipt: () => receipt,
+    setOld: (url: string) => { old = url; objects.set(new URL(url).pathname.replace('/public/', '/'), bytes) } }
+}
+
+describe('EvoLink original delivery', () => {
+  it('keeps identical bytes across concurrent polls, render-cache eviction, changed FPS and expired origins', async () => {
+    const { admin, objects } = storage()
+    const origin = vi.fn(async () => new Response(new Uint8Array(bytes)))
+    vi.stubGlobal('fetch', origin)
+    vi.stubEnv('MEDIA_SANDBOX_EXECUTOR', 'local')
+    vi.stubEnv('REMOTION_EXPORT_PREPARE_MEDIA', 'true')
+    const storeOriginal = (url: string) => storeEvolinkVideo(admin, 'user', url)
+    const [url, second] = await Promise.all([storeOriginal(source), storeOriginal(source)])
+    expect(url).toBe(second)
+    expect(url).toContain('/images/user/originals/videos/evolink-')
+    expect([...objects.values()]).toEqual([bytes])
+    origin.mockImplementation(async () => new Response(null, { status: 404 }))
+    const input = { code: '', props: { clips: [{ src: source, trim: 9 }, { src: source }] }, animation: { fps: 24 } } as unknown as DesignPayload
+    const prepare = vi.fn(async () => ({ prepared: false } as ExportMediaManifest))
+    const opts = { userId: 'user', storeOriginal,
+      store: { read: async () => null, uploadUrl: vi.fn(), commit: vi.fn(), renderUrl: vi.fn() },
+      createRunner: async () => ({ prepare, upload: vi.fn(), stop: async () => {} }) }
+    for (const fps of [24, 60]) {
+      const out = await prepareRemotionExportMedia({ ...input, animation: { ...input.animation!, fps } }, opts)
+      expect(prepare).toHaveBeenCalledWith(url, fps, false)
+      expect(out.design.props).toEqual({ clips: [{ src: url, trim: 9 }, { src: url }] })
+      expect(out.originals).toEqual([{ url: source, path: url }])
+    }
+    expect(JSON.stringify(input)).toContain(source)
+    expect(origin).toHaveBeenCalledTimes(1)
+    await expect(storeEvolinkVideo(admin, 'other', source)).rejects.toThrow('404')
+    await expect(prepareRemotionExportMedia(input, { ...opts, storeOriginal: async () => { throw new Error('404') } })).rejects.toThrow('404')
+    const old = await prepareRemotionExportMedia(input, { ...opts, storeOriginal: async () => { throw new Error('404') },
+      store: { ...opts.store, read: async () => ({ prepared: true } as ExportMediaManifest), renderUrl: async () => 'legacy' } })
+    expect(old.originals).toBeUndefined()
+    expect(JSON.stringify(old.design.props)).toContain('legacy')
+  })
+
+  it('returns provider playback before any video I/O, then cron recovers a lost after callback once', async () => {
+    const { admin, writes, getReceipt } = storage()
+    const origin = vi.fn(async () => new Response(new Uint8Array(bytes)))
+    vi.stubGlobal('fetch', origin)
+    const previous = { status: 'processing', taskId: 'task-unified-test' } as VideoMeta
+    const defer = vi.fn()
+    await deliverEvolinkSnapshot(admin, 'user', 'project', 'snap', previous, source, defer)
+    expect(defer).toHaveBeenCalledTimes(1)
+    expect(origin).not.toHaveBeenCalled()
+    expect(writes[0]).toMatchObject({ task: 'eq.task-unified-test', status: 'eq.processing',
+      row: { video_meta: { videoUrl: source, status: 'completed' } } })
+    expect(await reconcileVideoOriginals(admin)).toBe(1)
+    expect(writes[1]).toMatchObject({ task: 'eq.task-unified-test', status: 'eq.completed',
+      row: { video_meta: { providerUrl: source, videoUrl: expect.stringContaining('/videos/evolink-'), width: 96, height: 64 } } })
+    expect(getReceipt()?.stored_at).toBeTruthy()
+    expect(await reconcileVideoOriginals(admin)).toBe(0)
+    expect(writes).toHaveLength(2)
+  })
+
+  it('retries a failed transfer without replacing a newer task', async () => {
+    const { admin, writes, makeStale, getReceipt } = storage()
+    const defer = vi.fn()
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }))
+    await deliverEvolinkSnapshot(admin, 'user', 'project', 'snap', { taskId: 'task-unified-test' } as VideoMeta, source, defer)
+    await defer.mock.calls[0][0]()
+    expect(getReceipt()?.stored_at).toBeFalsy()
+    expect(getReceipt()?.attempts).toBe(1)
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array(bytes)))
+    makeStale()
+    expect(await reconcileVideoOriginals(admin)).toBe(1)
+    expect(writes).toHaveLength(1)
+  })
+
+  it('uses a verified same-owner copy across projects and ignores missing or unrelated objects', async () => {
+    const { admin, setOld, objects } = storage()
+    const origin = vi.fn(async () => new Response(null, { status: 404 }))
+    vi.stubGlobal('fetch', origin)
+    setOld(cdn)
+    expect(await storeEvolinkVideo(admin, 'user', source)).toBe(cdn)
+    expect(origin).not.toHaveBeenCalled()
+    objects.clear()
+    await expect(storeEvolinkVideo(admin, 'user', source)).rejects.toThrow('404')
+    setOld(cdn.replace('/user/', '/other/'))
+    await expect(storeEvolinkVideo(admin, 'user', source)).rejects.toThrow('404')
+  })
+
+  it('rejects redirects, partial files, malformed input, signed links and lookalike domains', async () => {
+    const { admin, objects } = storage()
+    for (const bad of [source + '?token=secret', source + '#fragment', source.replace('.ai/', '.ai.example/'), source.replace('https:', 'http:')]) {
+      expect(isEvolinkVideoSource(bad)).toBe(false)
+      await expect(storeEvolinkVideo(admin, 'user', bad)).rejects.toThrow('Unsupported')
+    }
+    for (const status of [302, 206, 200]) {
+      vi.stubGlobal('fetch', async () => new Response('invalid mp4', { status }))
+      await expect(storeEvolinkVideo(admin, 'user', source)).rejects.toThrow()
+    }
+    expect(objects.size).toBe(0)
+  })
+
+  it('resolves exact references in nested props and code without substituting unrelated exports by position', async () => {
+    const { admin } = storage()
+    const signed = source + '?token=test'
+    const other = source.replace('clip', 'missing')
+    const query = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), order: async () => ({ data: [
+      { video_meta: { videoUrl: cdn + 'wrong' } },
+      { video_meta: { videoUrl: cdn, providerUrl: source } },
+      { video_meta: { taskId: 'remotion-export-1', videoUrl: cdn, providerUrl: other } },
+    ] }) }
+    vi.spyOn(admin, 'from').mockReturnValue(query as never)
+    const props = { nested: [{ src: source }, { src: other }] }
+    const resolved = await resolveVideoUrlsInCode(JSON.stringify([source, signed]), 'project', admin, props)
+    expect(resolved.props).toEqual({ nested: [{ src: cdn }, { src: other }] })
+    expect(resolved.code).toBe(JSON.stringify([cdn, signed]))
+    expect(props.nested[0].src).toBe(source)
+    expect((await resolveVideoUrlsInCode(JSON.stringify(other), 'project', admin)).changed).toBe(false)
+  })
+})

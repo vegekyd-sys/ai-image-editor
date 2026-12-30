@@ -13,6 +13,8 @@ import {
   renderDesignFrame,
   renderDesignVideo,
 } from '@/lib/remotion-server'
+import { localizePreviewMedia } from './remotion-preview-media'
+import { storeEvolinkVideo } from './evolink-video-storage.server'
 import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
 import { resolveAudioUrlsInCode, resolveExportAudioProp, resolveExportProjectAudioProps } from '@/lib/audio-url-resolver'
 import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server'
@@ -769,11 +771,11 @@ async function normalizeDesignForServer(
   userId: string,
   supabase: SupabaseClient,
 ): Promise<DesignPayload> {
-  const videoResolved = await resolveVideoUrlsInCode(design.code, projectId, supabase)
+  const videoResolved = await resolveVideoUrlsInCode(design.code, projectId, supabase, design.props, true)
   const audioResolved = await resolveAudioUrlsInCode(videoResolved.code, projectId, supabase)
   // Legacy URL recovery applies to authored URLs. An ID must keep its exact
   // project track even if a different, same-named workspace file exists.
-  const props = await resolveExportAudioProp(design.props, projectId, userId, supabase)
+  const props = await resolveExportAudioProp(videoResolved.props ?? design.props, projectId, userId, supabase)
   return resolveCompositionAudioForRender({
     ...design,
     code: audioResolved.code,
@@ -920,6 +922,7 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
     const preparedMedia = job.output_type === 'video'
       ? await prepareRemotionExportMedia(resolvedDesign, {
           userId: job.user_id,
+          storeOriginal: (url, signal) => storeEvolinkVideo(admin, job.user_id, url, signal),
           onHeartbeat: async () => {
             const { error } = await admin.from('remotion_export_jobs').update({heartbeat_at: nowIso()}).eq('id', job.id)
             if (error) throw new Error(error.message)
@@ -929,6 +932,11 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
     const renderDesign = preparedMedia.design
     stageTimings.prepareMediaMs = Date.now() - preparationStart
     if (preparedMedia.summary) {
+      // Retain the pinned input and its idempotency fingerprint. Only bind
+      // original media, never temporary rendering URLs, in the job's design.
+      if (preparedMedia.originals && job.metadata?.design) {
+        outputMetadata.design = localizePreviewMedia(job.metadata.design as DesignPayload, preparedMedia.originals)
+      }
       outputMetadata.mediaPreparation = preparedMedia.summary
       job.metadata = { ...(job.metadata || {}), mediaPreparation: preparedMedia.summary }
       await admin.from('remotion_export_jobs').update({metadata: job.metadata, heartbeat_at: nowIso()}).eq('id', job.id)

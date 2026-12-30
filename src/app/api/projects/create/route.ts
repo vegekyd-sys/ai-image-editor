@@ -1,3 +1,5 @@
+import { isEvolinkVideoSource } from '@/lib/evolink-video-source';
+import { storeEvolinkVideo } from '@/lib/evolink-video-storage.server';
 import { convertHeicToJpeg, isHeicImage } from '@/lib/external-image';
 import { convertIcoToPng, isIcoImage, normalizeInlineIcon } from '@/lib/ico-image';
 import { after, NextRequest, NextResponse } from 'next/server';
@@ -193,6 +195,19 @@ function sendCustomizeProductCapiAfter(
   });
 }
 
+async function importTemporaryVideos(admin: SupabaseClient, userId: string, videos: string[]) {
+  const saved = new Map<string, string>();
+  for (const url of new Set(videos)) {
+    if (!isEvolinkVideoSource(url)) continue;
+    try {
+      saved.set(url, await storeEvolinkVideo(admin, userId, url));
+    } catch {
+      return NextResponse.json({ error: 'Could not save the video original. Check source availability and retry the import.' }, { status: 502 });
+    }
+  }
+  return saved;
+}
+
 /**
  * POST /api/projects/create — Create a new project with an initial image.
  *
@@ -247,6 +262,8 @@ export async function POST(req: NextRequest) {
       }
       const imageError = await checkStoredImages(urls);
       if (imageError) return imageError;
+      const savedVideos = await importTemporaryVideos(supabase, userId, videos);
+      if (savedVideos instanceof NextResponse) return savedVideos;
       // Atomic sort_order allocation
       const { data: startSort, error: sortError } = await supabase.rpc('next_sort_order', { p_project_id: existingProjectId });
       if (sortError) throw sortError;
@@ -282,13 +299,13 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: `Video resolution too high (${providedMeta.width}x${providedMeta.height}). Maximum is <=1080p.` }, { status: 400 });
         }
         const snapshotId = crypto.randomUUID();
-        let permanentUrl = videoUrl;
+        let permanentUrl = savedVideos.get(videoUrl) ?? videoUrl;
         let width: number | undefined = providedMeta?.width;
         let height: number | undefined = providedMeta?.height;
         let duration: number | undefined = providedMeta?.duration;
 
         // Fetch + upload to our Storage if external URL
-        if (!isPermanentUrl(videoUrl)) {
+        if (!savedVideos.has(videoUrl) && !isPermanentUrl(videoUrl)) {
           try {
             const res = await fetch(videoUrl);
             if (res.ok) {
@@ -321,7 +338,7 @@ export async function POST(req: NextRequest) {
 
         const videoMeta: VideoMeta = {
           origin: 'source-upload',
-          taskId: null, videoUrl: permanentUrl, prompt: '',
+          taskId: null, videoUrl: permanentUrl, ...(savedVideos.has(videoUrl) ? { providerUrl: videoUrl } : {}), prompt: '',
           sourceSnapshotIds: [], sourceUrls: [],
           status: 'completed', duration: duration ?? null, model: 'upload',
           createdAt: new Date().toISOString(), width, height,
@@ -387,6 +404,8 @@ export async function POST(req: NextRequest) {
 
     // Create project
     const projectId = clientProjectId || crypto.randomUUID();
+    const savedVideos = await importTemporaryVideos(supabase, userId, videos);
+    if (savedVideos instanceof NextResponse) return savedVideos;
     const { error: projectError } = await supabase.from('projects').insert({
       id: projectId,
       user_id: userId,
@@ -442,12 +461,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `Video resolution too high (${providedMeta.width}x${providedMeta.height}). Maximum is <=1080p.` }, { status: 400 });
       }
       const snapshotId = crypto.randomUUID();
-      let permanentUrl = videoUrl;
+      let permanentUrl = savedVideos.get(videoUrl) ?? videoUrl;
       let width: number | undefined = providedMeta?.width;
       let height: number | undefined = providedMeta?.height;
       let duration: number | undefined = providedMeta?.duration;
 
-      if (!isPermanentUrl(videoUrl)) {
+      if (!savedVideos.has(videoUrl) && !isPermanentUrl(videoUrl)) {
         try {
           const res = await fetch(videoUrl);
           if (res.ok) {
@@ -480,7 +499,7 @@ export async function POST(req: NextRequest) {
 
       const videoMeta: VideoMeta = {
         origin: 'source-upload',
-        taskId: null, videoUrl: permanentUrl, prompt: '',
+        taskId: null, videoUrl: permanentUrl, ...(savedVideos.has(videoUrl) ? { providerUrl: videoUrl } : {}), prompt: '',
         sourceSnapshotIds: [], sourceUrls: [],
         status: 'completed', duration: duration ?? null, model: 'upload',
         createdAt: new Date().toISOString(), width, height,

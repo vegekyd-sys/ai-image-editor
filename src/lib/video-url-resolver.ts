@@ -1,81 +1,50 @@
+import { isEvolinkVideoSource } from './evolink-video-source'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { VideoMeta } from '@/types'
+import type { DesignPayload, VideoMeta } from '@/types'
+import { parseOwnedStorageObject } from './supabase/storage'
 
-interface ResolveResult {
-  code: string
-  changed: boolean
-}
+type Props = DesignPayload['props']
+const token = /https?:\/\/[^\s"'`<>)}\]]+/g
 
-const PERMANENT_HOSTS = ['supabase.co', 'cdn.makaron.app']
-
-function isPermanentUrl(url: string): boolean {
-  return PERMANENT_HOSTS.some(h => url.includes(h))
-}
-
-function hasResolvableVideoUrl(code: string): boolean {
-  const videoUrlPattern = /https?:\/\/[^\s"'`<>)}\]]+\.(mp4|webm|mov)([^\s"'`<>)}\]]*)/gi
-  for (const match of code.matchAll(videoUrlPattern)) {
-    if (!isPermanentUrl(match[0])) return true
-  }
-  return false
-}
-
-/**
- * Replace temporary provider video URLs in design code with permanent Supabase URLs.
- * Two strategies:
- * 1. Exact match via providerUrl field (new videos)
- * 2. Fallback: match non-permanent .mp4 URLs in code order to video snapshots in timeline order (legacy)
- */
+// A render copy may have a completely different timeline, including earlier full exports.
+// Never infer media identity from the order of snapshots or replace a prefix of a signed URL.
 export async function resolveVideoUrlsInCode(
-  code: string,
-  projectId: string,
-  supabase: SupabaseClient,
-): Promise<ResolveResult> {
-  if (!hasResolvableVideoUrl(code)) return { code, changed: false }
-
-  const { data: videoSnaps } = await supabase
-    .from('snapshots')
-    .select('video_meta')
-    .eq('project_id', projectId)
-    .eq('type', 'video')
-    .order('sort_order', { ascending: true })
-
-  if (!videoSnaps?.length) return { code, changed: false }
-
-  let resolved = code
-  let changed = false
-
-  // Strategy 1: exact providerUrl → videoUrl mapping
-  for (const snap of videoSnaps) {
-    const meta = snap.video_meta as VideoMeta | null
-    if (!meta?.providerUrl || !meta.videoUrl) continue
-    if (meta.providerUrl === meta.videoUrl) continue
-    if (!resolved.includes(meta.providerUrl)) continue
-
-    resolved = resolved.split(meta.providerUrl).join(meta.videoUrl)
-    changed = true
-  }
-
-  // Strategy 2: fallback for legacy data without providerUrl
-  // Find non-permanent video URLs in code, match to video snapshots by occurrence order
-  if (!changed) {
-    const videoUrlPattern = /https?:\/\/[^\s"'`<>)}\]]+\.(mp4|webm|mov)([^\s"'`<>)}\]]*)/gi
-    const codeUrls: string[] = []
-    for (const m of code.matchAll(videoUrlPattern)) {
-      if (!isPermanentUrl(m[0]) && !codeUrls.includes(m[0])) codeUrls.push(m[0])
-    }
-
-    if (codeUrls.length > 0) {
-      const permanentUrls = videoSnaps
-        .map(s => (s.video_meta as VideoMeta | null)?.videoUrl)
-        .filter((u): u is string => !!u && isPermanentUrl(u))
-
-      for (let i = 0; i < codeUrls.length && i < permanentUrls.length; i++) {
-        resolved = resolved.split(codeUrls[i]).join(permanentUrls[i])
-        changed = true
+  code: string, projectId: string, supabase: SupabaseClient, props?: Props, verifyOriginals = false,
+): Promise<{code: string; props?: Props; changed: boolean}> {
+  const original = {code, props, changed: false}
+  const references = new Set<string>()
+  function collect(value: unknown): void {
+    if (typeof value === 'string') {
+      for (const [url] of value.matchAll(token)) {
+        // The export worker verifies storage existence before using even a matching alias.
+        if (verifyOriginals && isEvolinkVideoSource(url)) continue
+        if (/\.(mp4|mov|webm|m4v)(?:[?#]|$)/i.test(url) && !parseOwnedStorageObject(url)) references.add(url)
       }
+    } else if (value && typeof value === 'object') Object.values(value).forEach(collect)
+  }
+  collect(code)
+  collect(props)
+  if (!references.size) return original
+
+  const { data } = await supabase.from('snapshots').select('video_meta')
+    .eq('project_id', projectId).eq('type', 'video').order('sort_order', {ascending: true})
+  const matches = new Map<string, string>()
+  for (const snap of data || []) {
+    const meta = snap.video_meta as VideoMeta | null
+    if (!meta?.providerUrl || !meta.videoUrl || !references.has(meta.providerUrl)
+      || meta.taskId?.startsWith('remotion-export-') || meta.status === 'failed') continue
+    const object = parseOwnedStorageObject(meta.videoUrl)
+    if (object?.pathname.startsWith('/storage/v1/object/public/images/') && !object.search && !object.hash) {
+      matches.set(meta.providerUrl, meta.videoUrl)
     }
   }
+  if (!matches.size) return original
 
-  return { code: resolved, changed }
+  function replace(value: unknown): unknown {
+    if (typeof value === 'string') return value.replace(token, url => matches.get(url) ?? url)
+    if (Array.isArray(value)) return value.map(replace)
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k,v]) => [k, replace(v)]))
+    return value
+  }
+  return {code: replace(code) as string, props: replace(props) as Props, changed: true}
 }

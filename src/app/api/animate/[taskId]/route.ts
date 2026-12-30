@@ -1,3 +1,5 @@
+import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
+import { queueVideoOriginal } from '@/lib/video-original-transfer.server'
 import { downloadProviderVideo } from '@/lib/provider-video-download'
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
@@ -135,6 +137,21 @@ export async function GET(
         .select('id, project_id, projects(user_id)')
         .eq('piapi_task_id', taskId)
         .single()
+
+      if (isEvolinkVideoSource(result.videoUrl)) {
+        const userId = 'auth' in authResult ? authResult.auth.userId : publicOwnerUserId
+        const project = anim?.projects as { user_id: string } | Array<{ user_id: string }> | undefined
+        const owner = Array.isArray(project) ? project[0]?.user_id : project?.user_id
+        if (!userId || (anim && owner !== userId)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+        await Promise.all([
+          anim && admin.from('project_animations').update({ status: 'completed', video_url: result.videoUrl })
+            .eq('id', anim.id).eq('piapi_task_id', taskId).eq('status', 'processing'),
+          queueVideoOriginal(admin, userId, result.videoUrl, after, anim ? {
+            target: 'animation', target_id: anim.id, project_id: anim.project_id, task_id: taskId,
+          } : undefined),
+        ])
+        return NextResponse.json(result)
+      }
 
       await admin
         .from('project_animations')
