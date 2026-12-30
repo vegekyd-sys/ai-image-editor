@@ -1,5 +1,5 @@
 import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
-import { deliverEvolinkSnapshot, queueVideoOriginal } from '@/lib/video-original-transfer.server'
+import { deliverEvolinkSnapshot, deferVideoOriginal } from '@/lib/video-original-transfer.server'
 import { downloadProviderVideo } from '@/lib/provider-video-download'
 import { pendingMediaRepairs } from '@/lib/agent-media-poll';
 import { redberryTaskModel } from '@/lib/redberry-contract'
@@ -545,7 +545,7 @@ export async function GET(
             const videoMeta = snap.video_meta as any;
             if (videoMeta.status === 'completed' && videoMeta.videoUrl) {
               if (isEvolinkVideoSource(videoMeta.videoUrl) && snap.project_id === run.project_id) {
-                await queueVideoOriginal(admin, ownerUserId, videoMeta.videoUrl, after, {
+                deferVideoOriginal(admin, ownerUserId, videoMeta.videoUrl, after, {
                   target: 'snapshot', target_id: snap.id, project_id: snap.project_id, task_id: videoMeta.taskId,
                 });
                 v.status = 'completed';
@@ -754,7 +754,7 @@ export async function GET(
                   const projects = anim.projects as any;
                   const ownerUserId = Array.isArray(projects) ? projects[0]?.user_id : projects?.user_id;
                   if (ownerUserId && isEvolinkVideoSource(result.videoUrl)) {
-                    await queueVideoOriginal(admin, ownerUserId, result.videoUrl, after, {
+                    deferVideoOriginal(admin, ownerUserId, result.videoUrl, after, {
                       target: 'animation', target_id: anim.id, project_id: anim.project_id, task_id: taskId,
                     });
                     return;

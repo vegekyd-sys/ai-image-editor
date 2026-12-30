@@ -22,7 +22,18 @@ from projects cross join (values(''),('?token=private')) t(suffix);
 insert into project_animations(id, project_id, status, video_url, piapi_task_id)
 select gen_random_uuid(), id,'completed','https://files.evolink.ai/ab/videos/2026/12/29/a.mp4','job' from projects;
 \ir ../migrations/20261230170000_video_original_transfers.sql
+grant select on projects, snapshots, project_animations to service_role;
 set local role service_role;
+select recover_video_original_transfers();
+update video_original_transfers set stored_at = now(), attempts = 2 where target='snapshot';
+update video_original_transfers set attempts = 3 where target='animation';
+select recover_video_original_transfers();
+do $$ begin
+  if (select attempts from video_original_transfers where target='animation') <> 3
+    or exists(select from video_original_transfers where stored_at is not null)
+    or has_function_privilege('authenticated','public.recover_video_original_transfers()','EXECUTE')
+    then raise exception 'Invalid retry or permissions'; end if;
+end $$;
 insert into video_original_transfers(user_id,source_url,target,target_id,project_id,task_id)
 select user_id,source_url,target,target_id,project_id,task_id from video_original_transfers
 on conflict(user_id,source_url,target,target_id) do nothing;

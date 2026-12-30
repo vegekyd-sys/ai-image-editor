@@ -97,7 +97,7 @@ export interface McpServerOptions {
   /** HTTP clients receive original media bytes; stdio may save to disk. */
   returnImageContent?: boolean;
   submitVideo?: (input: CreateVideoInput, toolName: string) => Promise<CreateVideoResult>;
-  storedVideo?: (taskId: string) => Promise<string | undefined>;
+  storedVideo?: (taskId: string) => Promise<{ videoUrl: string; message: string } | undefined>;
   onVideoStatus?: (taskId: string, status: string, queryFailed?: boolean, videoUrl?: string) => Promise<void>;
   /** Authenticated Makaron owner for private subscription relay routing. */
   userId?: string;
@@ -723,9 +723,8 @@ Poll every 10-15 seconds. Do NOT poll in a tight loop.`,
     async (params) => {
       try {
         const stored = await options?.storedVideo?.(params.taskId);
-        const result = stored
-          ? { status: 'completed', videoUrl: stored, message: 'Video rendering completed!', queryFailed: false, error: undefined }
-          : await getVideoStatus({ taskId: params.taskId, userId: options?.userId });
+        if (stored) return { content: [{ type: 'text' as const, text: stored.message + '\n\nVideo URL: ' + stored.videoUrl }] };
+        const result = await getVideoStatus({ taskId: params.taskId, userId: options?.userId });
         await options?.onVideoStatus?.(params.taskId, result.status, result.queryFailed, result.videoUrl);
 
         let response = result.message;

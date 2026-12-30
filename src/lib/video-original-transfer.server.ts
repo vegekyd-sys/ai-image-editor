@@ -27,6 +27,27 @@ export async function watchStandaloneTask(admin: SupabaseClient, userId: string,
   }
 }
 
+// Completed cards are already durable. Keep receipt and transfer I/O off the playback path.
+// A standalone poll only proves knowledge of the task ID, never ownership.
+export function deferVideoOriginal(
+  admin: SupabaseClient, userId: string, source: string, schedule: Schedule, target: Target | string,
+) {
+  if (!isEvolinkVideoSource(source)) return
+  schedule(async () => {
+    if (typeof target === 'string') {
+      const [watch, reservation] = await Promise.all([
+        admin.from(table).select('id').eq('user_id', userId).eq('task_id', target)
+          .eq('target', 'standalone').is('source_url', null).maybeSingle(),
+        admin.from('mcp_video_reservations').select('task_id').eq('user_id', userId).eq('task_id', target).maybeSingle(),
+      ])
+      if (!watch.data && !reservation.data) return
+    }
+    const work: Promise<void>[] = []
+    await queueVideoOriginal(admin, userId, source, fn => { work.push(fn()) }, target)
+    await Promise.all(work)
+  })
+}
+
 // Await only a small durable receipt, never video I/O. A killed after() leaves
 // the receipt eligible for cron. Polls never reset the retry count or lease.
 export async function queueVideoOriginal(
@@ -43,6 +64,12 @@ export async function queueVideoOriginal(
     }).select('*').abortSignal(AbortSignal.timeout(1500)).maybeSingle()
     if (error) throw error
     if (data) schedule(async () => { await runTransfer(admin, data) })
+    else if (values.target !== 'standalone') schedule(async () => {
+      const { data: prior } = await admin.from(table).select('*').eq('user_id', userId)
+        .eq('project_id', values.project_id).eq('target', values.target).eq('target_id', values.target_id)
+        .eq('source_url', source).not('stored_at', 'is', null).maybeSingle()
+      if (prior && prior.task_id === (values.task_id ?? null)) await copyAndBind(admin, prior)
+    })
   } catch {
     // A bookkeeping outage cannot invalidate a provider delivery or cause another paid submission.
     console.error('[video-original] receipt unavailable')
@@ -76,7 +103,7 @@ export async function deliverEvolinkSnapshot(
 export async function storedVideoForTask(admin: SupabaseClient, userId: string, taskId: string) {
   if (!/^(task-unified-|sd26-|k45-evo-)/.test(taskId)) return
   try {
-    const { data } = await admin.from(table).select('stored_url').eq('user_id', userId).eq('task_id', taskId)
+    const { data } = await admin.from(table).select('stored_url').eq('target', 'standalone').eq('user_id', userId).eq('task_id', taskId)
       .not('stored_at', 'is', null).order('stored_at', { ascending: false }).limit(1)
       .abortSignal(AbortSignal.timeout(350)).maybeSingle()
     if (!data?.stored_url) return
@@ -85,13 +112,38 @@ export async function storedVideoForTask(admin: SupabaseClient, userId: string, 
   } catch { /* A lookup failure must not block the original provider status check. */ }
 }
 
+export async function storedVideoStatus(admin: SupabaseClient, userId: string, taskId: string) {
+  const videoUrl = await storedVideoForTask(admin, userId, taskId)
+  if (!videoUrl) return
+  let draftExpiresAt: number | undefined
+  if (taskId.startsWith('k45-evo-')) {
+    const { data } = await admin.from('mcp_video_reservations').select('kling_draft')
+      .eq('user_id', userId).eq('task_id', taskId).eq('model_id', 'kling-4.5').maybeSingle()
+    if (!data) return
+    draftExpiresAt = data.kling_draft?.expires
+  }
+  return { taskId, status: 'completed' as const, videoUrl, draftExpiresAt,
+    message: draftExpiresAt ? 'Kling draft ' + taskId + ' available until ' + new Date(draftExpiresAt).toISOString() +
+      '. 1080p is charged separately.' : 'Video rendering completed!' }
+}
+
 async function copyAndBind(admin: SupabaseClient, row: Transfer) {
   const url = await storeEvolinkVideo(admin, row.user_id, row.source_url)
   if (row.target === 'animation') {
-    const { error } = await admin.from('project_animations').update({ video_url: url })
+    const animation = () => admin.from('project_animations').update({ status: 'completed', video_url: url })
       .eq('id', row.target_id).eq('project_id', row.project_id).eq('piapi_task_id', row.task_id)
-      .eq('status', 'completed').eq('video_url', row.source_url)
-    if (error) throw error
+    const first = await animation().eq('status', 'processing').select('id').maybeSingle()
+    if (first.error) throw first.error
+    if (!first.data) {
+      const bound = await animation().eq('status', 'completed').eq('video_url', row.source_url).select('id').maybeSingle()
+      if (bound.error) throw bound.error
+      if (!bound.data) {
+        const current = await admin.from('project_animations').select('status,video_url')
+          .eq('id', row.target_id).eq('project_id', row.project_id).eq('piapi_task_id', row.task_id).maybeSingle()
+        if (current.error || current.data?.status === 'processing' || current.data?.video_url === row.source_url)
+          throw new Error('Animation binding incomplete')
+      }
+    }
   }
   if (row.target !== 'snapshot') return url
   const { data: snap, error } = await admin.from('snapshots').select('video_meta,image_url,projects!inner(user_id)')
@@ -107,10 +159,12 @@ async function copyAndBind(admin: SupabaseClient, row: Transfer) {
     video_meta: { ...meta, ...dimensions, videoUrl: url, videoPath, providerUrl: row.source_url },
   }).eq('id', row.target_id).eq('project_id', row.project_id).eq('video_meta->>status', 'completed')
     .eq('video_meta->>videoUrl', row.source_url)
+    .eq('video_meta', JSON.stringify(meta))
   if (row.task_id) update.eq('video_meta->>taskId', row.task_id)
   else update.is('video_meta->>taskId', null)
   const { data, error: updateError } = await update.select('id').maybeSingle()
   if (updateError) throw updateError
+  if (!data) throw new Error('Snapshot changed during transfer')
   if (data) {
     const { ensureVideoPosterForSnapshot } = await import('./video-poster-repair')
     await ensureVideoPosterForSnapshot({ admin, ownerUserId: row.user_id, projectId: row.project_id,

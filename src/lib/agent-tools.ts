@@ -789,7 +789,7 @@ async function validateCompositionMediaAspect(
             const { error } = await ctx.supabase
               .from('snapshots')
               .update({ video_meta: nextMeta })
-              .eq('id', row.id);
+              .eq('id', row.id).eq('video_meta->>videoUrl', url);
             if (error) console.warn('[composition-aspect] failed to cache probed dimensions:', error.message);
           }
         }
@@ -3189,10 +3189,11 @@ For timeline videos, pass media_index. For external audio/video URLs, pass media
 
           if (ctx.supabase && snapshotId && videoMeta) {
             const nextMeta = { ...videoMeta, transcript };
-            const { error: updateError } = await ctx.supabase
-              .from('snapshots')
-              .update({ video_meta: nextMeta })
-              .eq('id', snapshotId);
+            const cache = ctx.supabase.from('snapshots').update({ video_meta: nextMeta }).eq('id', snapshotId);
+            // Transcription can outlive a transfer. Never roll the card back to the provider URL.
+            if (typeof videoMeta.videoUrl === 'string') cache.eq('video_meta->>videoUrl', videoMeta.videoUrl);
+            else cache.is('video_meta->>videoUrl', null);
+            const { error: updateError } = await cache;
             if (updateError) console.error('[transcribe_audio] transcript cache update failed:', updateError.message);
           }
 

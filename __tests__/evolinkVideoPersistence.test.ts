@@ -7,7 +7,7 @@ import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
 import { storeEvolinkVideo } from '@/lib/evolink-video-storage.server'
 import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
 import { prepareRemotionExportMedia, type ExportMediaManifest } from '@/lib/remotion-export-media'
-import { deliverEvolinkSnapshot, reconcileVideoOriginals, queueVideoOriginal, storedVideoForTask, watchStandaloneTask } from '@/lib/video-original-transfer.server'
+import { deferVideoOriginal, deliverEvolinkSnapshot, reconcileVideoOriginals, queueVideoOriginal, storedVideoForTask, watchStandaloneTask } from '@/lib/video-original-transfer.server'
 const poll = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/evolink', () => ({ getEvolinkTask: poll }))
 vi.mock('@/lib/video-poster-repair', () => ({ ensureVideoPosterForSnapshot: async () => {} }))
@@ -32,7 +32,13 @@ function storage() {
   let old: string | undefined
   const transport: typeof fetch = async (input, init) => {
     const url = new URL(String(input))
+    if (url.pathname === '/rest/v1/mcp_video_reservations') return Response.json([])
+    if (url.pathname === '/rest/v1/project_animations') {
+      if (init?.method === 'GET') return Response.json([{ status: 'processing' }])
+      return Response.json([])
+    }
     if (url.pathname.startsWith('/rest/v1/video_original_transfers')) {
+      if (url.searchParams.has('target_id') && init?.method === 'GET') return Response.json(receipt ? [receipt] : [])
       if (url.searchParams.has('task_id')) {
         return Response.json(receipt?.stored_url && url.searchParams.get('user_id') === 'eq.' + receipt.user_id
           && url.searchParams.get('task_id') === 'eq.' + receipt.task_id ? [receipt] : [])
@@ -174,6 +180,42 @@ describe('EvoLink original delivery', () => {
     expect(await storedVideoForTask(admin, 'other', task)).toBeUndefined()
     expect(await storedVideoForTask(admin, 'user', task + '-other')).toBeUndefined()
     expect(origin).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not create permanent copies for an unowned poll and performs no synchronous storage work', async () => {
+    const { admin, getReceipt } = storage()
+    const defer = vi.fn()
+    const db = vi.spyOn(admin, 'from')
+    deferVideoOriginal(admin, 'other', source, defer, 'task-unified-unknown')
+    expect(db).not.toHaveBeenCalled()
+    await defer.mock.calls[0][0]()
+    expect(getReceipt()).toBeUndefined()
+  })
+
+  it('rebinds a stale snapshot after late metadata without downloading again', async () => {
+    const { admin, writes } = storage()
+    const origin = vi.fn(async () => new Response(new Uint8Array(bytes)))
+    vi.stubGlobal('fetch', origin)
+    const defer = vi.fn()
+    const target = { target: 'snapshot' as const, target_id: 'snap', project_id: 'project', task_id: 'task-unified-test' }
+    for (let i = 0; i < 2; i++) {
+      deferVideoOriginal(admin, 'user', source, defer, target)
+      await defer.mock.calls[i][0]()
+    }
+    expect(writes).toHaveLength(2)
+    expect(origin.mock.calls.filter(args => String((args as unknown[])[0]) === source)).toHaveLength(1)
+  })
+
+  it('keeps an unfinished animation retryable when no row was bound', async () => {
+    const { admin, getReceipt } = storage()
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array(bytes)))
+    const defer = vi.fn()
+    deferVideoOriginal(admin, 'user', source, defer, {
+      target: 'animation', target_id: 'anim', project_id: 'project', task_id: 'task-unified-test',
+    })
+    await defer.mock.calls[0][0]()
+    expect(getReceipt()?.attempts).toBe(1)
+    expect(getReceipt()?.stored_at).toBeUndefined()
   })
 
   it('retains an unpolled standalone submission using only its original provider task', async () => {

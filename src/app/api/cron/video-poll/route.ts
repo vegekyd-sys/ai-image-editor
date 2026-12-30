@@ -42,7 +42,11 @@ export async function GET(req: NextRequest) {
   }
 
   const admin = getSupabaseAdmin()
-  const originalReconciliation = reconcileVideoOriginals(admin).catch(() => {
+  const originalReconciliation = (async () => {
+    const { error } = await admin.rpc('recover_video_original_transfers')
+    if (error) console.error('[video-original] catch-up unavailable')
+    return reconcileVideoOriginals(admin)
+  })().catch(() => {
     console.error('[video-original] reconciliation unavailable')
     return 0
   })

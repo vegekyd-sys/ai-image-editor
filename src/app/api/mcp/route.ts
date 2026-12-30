@@ -18,8 +18,8 @@ export const maxDuration = 360;
 async function recordOriginal(userId: string, taskId?: string, status?: string, url?: string) {
   if (status !== 'completed' || !url || !taskId) return;
   const { getSupabaseAdmin } = await import('@/lib/supabase/service');
-  const { queueVideoOriginal } = await import('@/lib/video-original-transfer.server');
-  await queueVideoOriginal(getSupabaseAdmin(), userId, url, after, taskId);
+  const { deferVideoOriginal } = await import('@/lib/video-original-transfer.server');
+  deferVideoOriginal(getSupabaseAdmin(), userId, url, after, taskId);
 }
 
 interface AuthResult {
@@ -108,7 +108,7 @@ async function handleMcp(req: Request): Promise<Response> {
     } : undefined,
     submitVideo: auth.type === 'user' ? async (input, toolName) => {
       const result = await submitMcpVideo(input, { userId: auth.userId!, apiKeyId: auth.keyId!, toolName });
-      if (result.success && result.taskId?.startsWith('task-unified-') && !result.videoUrl) {
+      if (result.success && result.taskId?.startsWith('task-unified-')) {
         const { getSupabaseAdmin } = await import('@/lib/supabase/service');
         const { watchStandaloneTask } = await import('@/lib/video-original-transfer.server');
         await watchStandaloneTask(getSupabaseAdmin(), auth.userId!, result.taskId);
@@ -119,8 +119,8 @@ async function handleMcp(req: Request): Promise<Response> {
     } : undefined,
     storedVideo: auth.type === 'user' ? async taskId => {
       const { getSupabaseAdmin } = await import('@/lib/supabase/service');
-      const { storedVideoForTask } = await import('@/lib/video-original-transfer.server');
-      return storedVideoForTask(getSupabaseAdmin(), auth.userId!, taskId);
+      const { storedVideoStatus } = await import('@/lib/video-original-transfer.server');
+      return storedVideoStatus(getSupabaseAdmin(), auth.userId!, taskId);
     } : undefined,
     onVideoStatus: auth.type === 'user' ? async (taskId, status, queryFailed, videoUrl) => {
       await Promise.all([settleMcpVideoStatus(auth.userId!, taskId, status, queryFailed), recordOriginal(auth.userId!, taskId, status, videoUrl)]);

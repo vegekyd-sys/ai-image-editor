@@ -770,8 +770,9 @@ async function normalizeDesignForServer(
   projectId: string,
   userId: string,
   supabase: SupabaseClient,
+  prepareVideo: boolean,
 ): Promise<DesignPayload> {
-  const videoResolved = await resolveVideoUrlsInCode(design.code, projectId, supabase, design.props, true)
+  const videoResolved = await resolveVideoUrlsInCode(design.code, projectId, supabase, design.props, prepareVideo)
   const audioResolved = await resolveAudioUrlsInCode(videoResolved.code, projectId, supabase)
   // Legacy URL recovery applies to authored URLs. An ID must keep its exact
   // project track even if a different, same-named workspace file exists.
@@ -875,7 +876,8 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
   try {
     const loadStart = Date.now()
     const { design, designPath } = await loadJobDesign(job, admin)
-    const resolvedDesign = await normalizeDesignForServer(design, job.project_id, job.user_id, admin)
+    const resolvedDesign = await normalizeDesignForServer(design, job.project_id, job.user_id, admin,
+      job.output_type === 'video' && readEnv('REMOTION_EXPORT_PREPARE_MEDIA') !== 'false')
     stageTimings.resolveDesignMs = Date.now() - loadStart
     // Jobs queued before the source-resolution default may have no profile metadata.
     const renderProfile = job.metadata?.renderProfile === 'source' ? 'source' : 'fast_720p'

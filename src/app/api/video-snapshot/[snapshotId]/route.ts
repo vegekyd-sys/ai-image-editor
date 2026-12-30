@@ -1,5 +1,5 @@
 import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
-import { deliverEvolinkSnapshot, queueVideoOriginal } from '@/lib/video-original-transfer.server'
+import { deliverEvolinkSnapshot, deferVideoOriginal } from '@/lib/video-original-transfer.server'
 import { pendingMediaRepairs } from '@/lib/agent-media-poll'
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
@@ -165,7 +165,7 @@ export async function GET(
     }
 
     if (videoMeta.status === 'completed' && videoMeta.videoUrl && isEvolinkVideoSource(videoMeta.videoUrl)) {
-      await queueVideoOriginal(admin, ownerUserId, videoMeta.videoUrl, after, {
+      deferVideoOriginal(admin, ownerUserId, videoMeta.videoUrl, after, {
         target: 'snapshot', project_id: snap.project_id, target_id: snapshotId, task_id: videoMeta.taskId,
       })
       return NextResponse.json({ status: 'completed', videoUrl: videoMeta.videoUrl, snapshotId, draftExpiresAt: videoMeta.draftExpiresAt,

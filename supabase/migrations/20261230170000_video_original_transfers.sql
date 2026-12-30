@@ -24,8 +24,10 @@ create index video_original_transfers_due on public.video_original_transfers (re
 create index video_original_transfers_task on public.video_original_transfers (user_id, task_id)
   where stored_at is not null;
 
--- Seed recent known unsigned, completed provider receipts. No changes to the
--- source cards here. The same guarded worker handles old and new receipts.
+-- Bounded catch-up for old instances and a lost response callback. The service
+-- role runs this on the regular poll only. Reopen a stale card, never reset a live lease.
+create function public.recover_video_original_transfers() returns void
+language sql security invoker set search_path = '' as $$
 insert into public.video_original_transfers (user_id, source_url, target, target_id, project_id, task_id)
 select p.user_id, v.url, v.kind, v.id, v.project_id, v.task_id
 from (
@@ -37,5 +39,15 @@ from (
 ) v join public.projects p on p.id = v.project_id
 where p.user_id is not null and length(v.url) <= 1500
   and v.url ~ '^https://files[.]evolink[.]ai/[A-Za-z0-9_-]+/videos/[0-9]+/[0-9]+/[0-9]+/[A-Za-z0-9._-]+[.]mp4$'
-order by v.id
-on conflict do nothing;
+  and not exists (
+    select 1 from public.video_original_transfers t where t.user_id = p.user_id
+      and t.source_url = v.url and t.target = v.kind and t.target_id = v.id and t.stored_at is null
+  )
+order by v.id limit 16
+on conflict (user_id, source_url, target, target_id) do update
+  set stored_at = null, stored_url = null, retry_at = now(), attempts = 0, task_id = excluded.task_id
+  where video_original_transfers.stored_at is not null
+    and video_original_transfers.project_id = excluded.project_id;
+$$;
+revoke all on function public.recover_video_original_transfers() from public, anon, authenticated;
+grant execute on function public.recover_video_original_transfers() to service_role;
