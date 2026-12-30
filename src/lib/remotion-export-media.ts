@@ -29,7 +29,7 @@ export interface ExportMediaSummary {
   workersUsed: number; slowestSourceMs: number;
 }
 export interface ExportMediaRunner {
-  prepare(url: string, fps: number): Promise<ExportMediaManifest>;
+  prepare(url: string, fps: number, retainSource: boolean): Promise<ExportMediaManifest>;
   upload(url: string): Promise<void>;
   stop(): Promise<void>;
 }
@@ -53,6 +53,9 @@ export function exportMediaCacheKey(userId: string, sourceUrl: string, fps: numb
   // Reuse the existing Remotion 7-day bucket lifecycle, without changing bucket configuration.
   return `renders/7-days-media-${hash}`;
 }
+// Only direct, unsigned EvoLink generation URLs. Never extend access to signed or user-authenticated links.
+const TEMPORARY_EVOLINK_VIDEO = /^https:\/\/files\.evolink\.ai\/[A-Za-z0-9_-]+\/videos\/\d+\/\d+\/\d+\/[A-Za-z0-9._-]+\.mp4$/;
+
 function notFound(error: unknown): boolean {
   const e = error as {name?: string; $metadata?: {httpStatusCode?: number}};
   return e.name === 'NoSuchKey' || e.name === 'NotFound' || e.$metadata?.httpStatusCode === 404;
@@ -108,7 +111,7 @@ export async function createExportMediaRunner(signal: AbortSignal): Promise<Expo
       await exec(process.execPath, [script], {cwd: root, signal, timeout: 250_000, maxBuffer: 1024 ** 2});
     };
     return {
-      async prepare(url, fps) { await run({action: 'prepare', url, fps}); return JSON.parse(await readFile(path.join(root, 'result.json'), 'utf8')); },
+      async prepare(url, fps, retainSource) { await run({action: 'prepare', url, fps, retainSource}); return JSON.parse(await readFile(path.join(root, 'result.json'), 'utf8')); },
       upload: uploadUrl => run({action: 'upload', uploadUrl}),
       stop: () => rm(root, {recursive: true, force: true}),
     };
@@ -135,8 +138,8 @@ export async function createExportMediaRunner(signal: AbortSignal): Promise<Expo
       await runPreviewCommand(sandbox, ['-e', `process.chdir(${JSON.stringify(root)});require(${JSON.stringify(script)})`], signal);
     };
     return {
-      async prepare(url, fps) {
-        await run({action: 'prepare', url, fps});
+      async prepare(url, fps, retainSource) {
+        await run({action: 'prepare', url, fps, retainSource});
         const result = await awaitPreviewOperation(sandbox.readFileToBuffer({path: `${root}/result.json`}), signal);
         if (!result) throw new Error('Export media worker returned no manifest');
         return JSON.parse(result.toString());
@@ -178,7 +181,10 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
         sourceIndex = sources.indexOf(source);
         const startedAt = Date.now();
         const key = exportMediaCacheKey(options.userId, source.url, fps);
+        const retainSource = TEMPORARY_EVOLINK_VIDEO.test(source.url);
         let manifest = await store.read(key);
+        // Upgrade metadata-only decisions in place. An existing rendition can outlive the origin.
+        if (retainSource && manifest && !manifest.prepared && !manifest.original?.alpha) manifest = null;
         if (manifest) summary.cacheHits++;
         else {
           let preparation = pending.get(key);
@@ -188,7 +194,10 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
                 runner = await (options.createRunner || createExportMediaRunner)(signal);
                 summary.workersUsed++;
               }
-              const value = await runner.prepare(source.url, fps);
+              const value = await runner.prepare(source.url, fps, retainSource);
+              if (retainSource && !value.prepared && !value.original?.alpha) {
+                throw new Error('Temporary export video was not cached');
+              }
               if (value.prepared) await runner.upload(await store.uploadUrl(key));
               await store.commit(key, value);
               return value;
