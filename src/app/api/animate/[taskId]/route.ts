@@ -1,3 +1,5 @@
+import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
+import { deferVideoOriginal, storedVideoStatus } from '@/lib/video-original-transfer.server'
 import { downloadProviderVideo } from '@/lib/provider-video-download'
 import { redberryTaskModel } from '@/lib/redberry-contract'
 import { happyWanTaskProvider } from '@/lib/happywan-contract'
@@ -21,19 +23,29 @@ export async function GET(
     // Allow anonymous access for public projects; require auth otherwise
     const authResult = await authenticateRequest(req)
     let publicOwnerUserId: string | undefined
-    if ('error' in authResult) {
-      const adminCheck = getSupabaseAdmin()
-      const { data: animCheck } = await adminCheck
-        .from('project_animations')
-        .select('project_id, projects(is_public, user_id)')
-        .eq('piapi_task_id', taskId)
-        .single()
-
-      const proj = animCheck?.projects as any
-      const isPublic = Array.isArray(proj) ? proj[0]?.is_public : proj?.is_public
-      if (!isPublic) return authResult.error
-      publicOwnerUserId = Array.isArray(proj) ? proj[0]?.user_id : proj?.user_id
+    const evoTask = /^(task-unified-|sd26-|k45-evo-)/.test(taskId)
+    const adminCheck = getSupabaseAdmin()
+    const [linked, saved] = await Promise.all([
+      'error' in authResult || evoTask ? adminCheck.from('project_animations')
+        .select('id,project_id,status,video_url,projects(is_public,user_id)')
+        .eq('piapi_task_id', taskId).maybeSingle() : null,
+      evoTask && 'auth' in authResult ? storedVideoStatus(adminCheck, authResult.auth.userId, taskId) : undefined,
+    ])
+    if (linked?.error) throw linked.error
+    const project = linked?.data?.projects
+    const owner = Array.isArray(project) ? project[0] : project
+    if ('error' in authResult && !owner?.is_public) return authResult.error
+    if (linked?.data && (!owner?.user_id || (!owner.is_public && 'auth' in authResult && owner.user_id !== authResult.auth.userId)))
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    publicOwnerUserId = owner?.user_id
+    if (evoTask && linked?.data?.status === 'completed' && linked.data.video_url) {
+      const { id, project_id, video_url } = linked.data
+      if (publicOwnerUserId) deferVideoOriginal(adminCheck, publicOwnerUserId, video_url, after, {
+        target: 'animation', target_id: id, project_id, task_id: taskId,
+      })
+      return NextResponse.json({ taskId, status: 'completed', videoUrl: video_url })
     }
+    if (!linked?.data && saved) return NextResponse.json(saved)
 
     // Poll task — route by taskId prefix or env var
     // task-unified-* = Evolink SeeDance, mr-wan30-* = MuleRouter Wan, cgt-* = SeeDance (Volcengine), mc-* = Motion Control, xai-* = Grok, google-omni-* = Gemini Omni, minimax-h3-* = MiniMax H3, else = Kling
@@ -130,11 +142,23 @@ export async function GET(
     if (result.status === 'completed' && result.videoUrl) {
       const admin = getSupabaseAdmin()
 
-      const { data: anim } = await admin
+      const { data: anim, error: animError } = linked ?? await admin
         .from('project_animations')
         .select('id, project_id, projects(user_id)')
         .eq('piapi_task_id', taskId)
         .single()
+
+      if (isEvolinkVideoSource(result.videoUrl)) {
+        if (animError) throw animError
+        const userId = publicOwnerUserId ?? ('auth' in authResult ? authResult.auth.userId : undefined)
+        if (!userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+        if (anim) await admin.from('project_animations').update({ status: 'completed', video_url: result.videoUrl })
+          .eq('id', anim.id).eq('piapi_task_id', taskId).eq('status', 'processing')
+        deferVideoOriginal(admin, userId, result.videoUrl, after, anim ? {
+          target: 'animation', target_id: anim.id, project_id: anim.project_id, task_id: taskId,
+        } : taskId)
+        return NextResponse.json(result)
+      }
 
       await admin
         .from('project_animations')

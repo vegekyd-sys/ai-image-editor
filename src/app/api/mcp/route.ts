@@ -1,3 +1,4 @@
+import { after } from 'next/server';
 import { fixedImageBillingSku, imageAdmissionCredits } from '@/lib/billing/image-pricing';
 import { normalizeImageModelId } from '@/lib/image-model-capabilities';
 import { getPublicOrigin } from '@/lib/auth/public-origin';
@@ -13,6 +14,13 @@ import { getAudioModelCapability } from '@/lib/audio-model-capabilities';
 import { submitMcpVideo, settleMcpVideoStatus } from '@/lib/billing/mcp-video';
 
 export const maxDuration = 360;
+
+async function recordOriginal(userId: string, taskId?: string, status?: string, url?: string) {
+  if (status !== 'completed' || !url || !taskId) return;
+  const { getSupabaseAdmin } = await import('@/lib/supabase/service');
+  const { deferVideoOriginal } = await import('@/lib/video-original-transfer.server');
+  deferVideoOriginal(getSupabaseAdmin(), userId, url, after, taskId);
+}
 
 interface AuthResult {
   type: 'user' | 'legacy' | 'none';
@@ -98,8 +106,24 @@ async function handleMcp(req: Request): Promise<Response> {
       const saved = await writeFile(`seedream55/${receipt.taskId}.json`, JSON.stringify({ ...receipt, updatedAt: new Date().toISOString() }), getSupabaseAdmin(), auth.userId!, 'application/json');
       if (!saved.success) throw new Error('Seedream receipt persistence failed');
     } : undefined,
-    submitVideo: auth.type === 'user' ? (input, toolName) => submitMcpVideo(input, { userId: auth.userId!, apiKeyId: auth.keyId!, toolName }) : undefined,
-    onVideoStatus: auth.type === 'user' ? (taskId, status, queryFailed) => settleMcpVideoStatus(auth.userId!, taskId, status, queryFailed) : undefined,
+    submitVideo: auth.type === 'user' ? async (input, toolName) => {
+      const result = await submitMcpVideo(input, { userId: auth.userId!, apiKeyId: auth.keyId!, toolName });
+      if (result.success && result.taskId && /^(?:sd26-(?:f-)?|k45-evo-)?task-unified-/.test(result.taskId)) {
+        const { getSupabaseAdmin } = await import('@/lib/supabase/service');
+        const { watchStandaloneTask } = await import('@/lib/video-original-transfer.server');
+        await watchStandaloneTask(getSupabaseAdmin(), auth.userId!, result.taskId);
+      }
+      await recordOriginal(auth.userId!, result.taskId, result.status, result.videoUrl);
+      return result;
+    } : undefined,
+    storedVideo: auth.type === 'user' ? async taskId => {
+      const { getSupabaseAdmin } = await import('@/lib/supabase/service');
+      const { storedVideoStatus } = await import('@/lib/video-original-transfer.server');
+      return storedVideoStatus(getSupabaseAdmin(), auth.userId!, taskId);
+    } : undefined,
+    onVideoStatus: auth.type === 'user' ? async (taskId, status, queryFailed, videoUrl) => {
+      await Promise.all([settleMcpVideoStatus(auth.userId!, taskId, status, queryFailed), recordOriginal(auth.userId!, taskId, status, videoUrl)]);
+    } : undefined,
     // Pre-check: ensure user has enough credits
     onToolStart: auth.type === 'user' ? async (toolName, model, meta) => {
       if (!(await isBillingEnabled())) return { allowed: true };

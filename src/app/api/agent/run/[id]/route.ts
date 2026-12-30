@@ -1,3 +1,5 @@
+import { isEvolinkVideoSource } from '@/lib/evolink-video-source'
+import { deliverEvolinkSnapshot, deferVideoOriginal } from '@/lib/video-original-transfer.server'
 import { downloadProviderVideo } from '@/lib/provider-video-download'
 import { pendingMediaRepairs } from '@/lib/agent-media-poll';
 import { redberryTaskModel } from '@/lib/redberry-contract'
@@ -542,6 +544,15 @@ export async function GET(
 
             const videoMeta = snap.video_meta as any;
             if (videoMeta.status === 'completed' && videoMeta.videoUrl) {
+              if (isEvolinkVideoSource(videoMeta.videoUrl) && snap.project_id === run.project_id) {
+                deferVideoOriginal(admin, ownerUserId, videoMeta.videoUrl, after, {
+                  target: 'snapshot', target_id: snap.id, project_id: snap.project_id, task_id: videoMeta.taskId,
+                });
+                v.status = 'completed';
+                v.url = videoMeta.videoUrl;
+                if (videoMeta.completionActions?.length) v.completion_actions = videoMeta.completionActions;
+                return;
+              }
               // Only return completed if URL is our Storage (not provider URL)
               const isPermanent = isPermanentUrl(videoMeta.videoUrl);
               if (isPermanent) {
@@ -638,6 +649,14 @@ export async function GET(
                     return;
                   }
                   const updatedMeta = { ...videoMeta, status: 'completed', videoUrl: pollResult.videoUrl, ...(pollResult.draftExpiresAt ? { draftExpiresAt: pollResult.draftExpiresAt } : {}), ...(pollResult.stage ? { pipelineStage: pollResult.stage, baseVideoUrl: pollResult.baseVideoUrl, enhancementStatus: pollResult.enhancementStatus, requestedResolution: pollResult.requestedResolution, resolution: pollResult.actualResolution ?? videoMeta.resolution } : {}) };
+                  if (isEvolinkVideoSource(pollResult.videoUrl) && snap.project_id === run.project_id) {
+                    const currentUrl = await deliverEvolinkSnapshot(admin, ownerUserId, snap.project_id, snap.id, updatedMeta, pollResult.videoUrl, after);
+                    if (!currentUrl) { v.status = 'rendering'; delete v.url; return; }
+                    v.status = 'completed';
+                    v.url = currentUrl;
+                    if (videoMeta.completionActions?.length) v.completion_actions = videoMeta.completionActions;
+                    return;
+                  }
                   await admin.from('snapshots')
                     .update({ video_meta: updatedMeta })
                     .eq('id', v.snapshot_id);
@@ -728,12 +747,18 @@ export async function GET(
                   const admin = getSupabaseAdmin();
                   await admin.from('project_animations')
                     .update({ status: 'completed', video_url: result.videoUrl })
-                    .eq('piapi_task_id', taskId);
+                    .eq('piapi_task_id', taskId).eq('status', 'processing');
                   v.status = 'completed';
                   v.url = result.videoUrl;
 
                   const projects = anim.projects as any;
                   const ownerUserId = Array.isArray(projects) ? projects[0]?.user_id : projects?.user_id;
+                  if (ownerUserId && isEvolinkVideoSource(result.videoUrl)) {
+                    deferVideoOriginal(admin, ownerUserId, result.videoUrl, after, {
+                      target: 'animation', target_id: anim.id, project_id: anim.project_id, task_id: taskId,
+                    });
+                    return;
+                  }
                   if (anim.project_id && ownerUserId) {
                     const videoUrl = result.videoUrl;
                     const animId = anim.id;

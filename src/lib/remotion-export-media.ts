@@ -1,3 +1,4 @@
+import {isEvolinkVideoSource} from './evolink-video-source';
 import {createHash} from 'node:crypto';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -53,9 +54,6 @@ export function exportMediaCacheKey(userId: string, sourceUrl: string, fps: numb
   // Reuse the existing Remotion 7-day bucket lifecycle, without changing bucket configuration.
   return `renders/7-days-media-${hash}`;
 }
-// Only direct, unsigned EvoLink generation URLs. Never extend access to signed or user-authenticated links.
-const TEMPORARY_EVOLINK_VIDEO = /^https:\/\/files\.evolink\.ai\/[A-Za-z0-9_-]+\/videos\/\d+\/\d+\/\d+\/[A-Za-z0-9._-]+\.mp4$/;
-
 function notFound(error: unknown): boolean {
   const e = error as {name?: string; $metadata?: {httpStatusCode?: number}};
   return e.name === 'NoSuchKey' || e.name === 'NotFound' || e.$metadata?.httpStatusCode === 404;
@@ -153,11 +151,12 @@ export async function createExportMediaRunner(signal: AbortSignal): Promise<Expo
 const pending = new Map<string, Promise<ExportMediaManifest>>();
 export async function prepareRemotionExportMedia(design: DesignPayload, options: {
   userId: string;
+  storeOriginal?: (url: string, signal: AbortSignal) => Promise<string>;
   onHeartbeat?: () => Promise<void>;
   // Internal seams for real local-runtime and cache/ownership regression tests.
   store?: ExportMediaStore;
   createRunner?: (signal: AbortSignal) => Promise<ExportMediaRunner>;
-}): Promise<{design: DesignPayload; summary: ExportMediaSummary}> {
+}): Promise<{design: DesignPayload; summary: ExportMediaSummary; originals?: Array<{url: string; path: string}>}> {
   const sources = collectPreviewMediaSources(design);
   const summary = {sources: sources.length, prepared: 0, cacheHits: 0, recipe: EXPORT_MEDIA_RECIPE, workersUsed: 0, slowestSourceMs: 0};
   if (!sources.length || env('REMOTION_EXPORT_PREPARE_MEDIA') === 'false') return {design, summary};
@@ -168,6 +167,7 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
   const heartbeat = setInterval(() => { if (!stoppedHeartbeat) void options.onHeartbeat?.().catch(() => undefined); }, 15_000);
   heartbeat.unref?.();
   const replacements: Array<{url: string; path: string}> = [];
+  const originals: Array<{url: string; path: string}> = [];
   const queue = sources.values();
   let failed = false;
   async function work() {
@@ -180,8 +180,24 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
         const source = next.value;
         sourceIndex = sources.indexOf(source);
         const startedAt = Date.now();
-        const key = exportMediaCacheKey(options.userId, source.url, fps);
-        const retainSource = TEMPORARY_EVOLINK_VIDEO.test(source.url);
+        let url = source.url;
+        if (options.storeOriginal && isEvolinkVideoSource(url)) {
+          try {
+            url = await options.storeOriginal(source.url, signal);
+            originals.push({url: source.url, path: url});
+          } catch (error) {
+            // A pre-migration rendition can still deliver this render. It may be
+            // transcoded, so never promote it to the project's original.
+            const oldKey = exportMediaCacheKey(options.userId, source.url, fps);
+            if (!(await store.read(oldKey))?.prepared) throw error;
+            replacements.push({url: source.url, path: await store.renderUrl(oldKey)});
+            summary.cacheHits++;
+            summary.prepared++;
+            continue;
+          }
+        }
+        const key = exportMediaCacheKey(options.userId, url, fps);
+        const retainSource = isEvolinkVideoSource(url);
         let manifest = await store.read(key);
         // Upgrade metadata-only decisions in place. An existing rendition can outlive the origin.
         if (retainSource && manifest && !manifest.prepared && !manifest.original?.alpha) manifest = null;
@@ -194,7 +210,7 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
                 runner = await (options.createRunner || createExportMediaRunner)(signal);
                 summary.workersUsed++;
               }
-              const value = await runner.prepare(source.url, fps, retainSource);
+              const value = await runner.prepare(url, fps, retainSource);
               if (retainSource && !value.prepared && !value.original?.alpha) {
                 throw new Error('Temporary export video was not cached');
               }
@@ -210,6 +226,8 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
         if (manifest.prepared) {
           summary.prepared++;
           replacements.push({url: source.url, path: await store.renderUrl(key)});
+        } else if (url !== source.url) {
+          replacements.push({url: source.url, path: url});
         }
         summary.slowestSourceMs = Math.max(summary.slowestSourceMs, Date.now() - startedAt);
       }
@@ -231,7 +249,7 @@ export async function prepareRemotionExportMedia(design: DesignPayload, options:
     const concurrency = usesMediaSandbox() ? Math.min(MAX_PREPARATION_WORKERS, sources.length) : 1;
     const results = await Promise.allSettled(Array.from({length: concurrency}, work));
     for (const result of results) if (result.status === 'rejected') throw result.reason;
-    return {design: localizePreviewMedia(design, replacements), summary};
+    return {design: localizePreviewMedia(design, replacements), summary, ...(originals.length ? {originals} : {})};
   } catch (error) {
     // Keep credentials and signed source/upload URLs out of persisted errors and progress.
     const message = error instanceof Error ? error.message : 'unknown preparation failure';

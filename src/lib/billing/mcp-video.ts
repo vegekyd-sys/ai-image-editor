@@ -178,7 +178,13 @@ export async function reconcileMcpVideos(): Promise<number> {
   const results = await Promise.all((data ?? []).map(async row => {
     try {
       const result = await getVideoStatus({ taskId: row.task_id, userId: row.user_id })
+      const work: Promise<void>[] = []
+      if (result.status === 'completed' && result.videoUrl) {
+        const { queueVideoOriginal } = await import('../video-original-transfer.server')
+        await queueVideoOriginal(admin, row.user_id, result.videoUrl, fn => { work.push(fn()) }, row.task_id)
+      }
       await settleMcpVideoStatus(row.user_id, row.task_id, result.status, result.queryFailed)
+      await Promise.all(work)
       // Old IDs can disappear from the provider's query API. Keep the receipt
       // and credits for manual reconciliation; never infer failure or resubmit.
       // Fresh jobs and transient/auth errors remain eligible for later polling.
