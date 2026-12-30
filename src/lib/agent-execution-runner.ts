@@ -760,10 +760,14 @@ export async function runAgentExecutionAttempt(
       currentSnapshotIndex: request.currentSnapshotIndex,
       hasAnnotation: request.hasAnnotation,
       isDraft: request.isDraft,
-      referenceImageCount: request.referenceImageCount,
-      uploadedVideoCount: request.uploadedVideoCount,
-      turnMediaCount: request.turnMediaCount,
-      turnMediaSnapshotIds: request.turnMediaSnapshotIds,
+      // A repair has no new uploads. Replaying the original batch can select
+      // newer outputs and run billable analysis before tool guards apply.
+      ...(!mediaRepair && {
+        referenceImageCount: request.referenceImageCount,
+        uploadedVideoCount: request.uploadedVideoCount,
+        turnMediaCount: request.turnMediaCount,
+        turnMediaSnapshotIds: request.turnMediaSnapshotIds,
+      }),
       audioAttachments: request.audioAttachments,
       currentRunId: runId,
       // Attempt 1 already has the original objective in userMessage. Keep the
