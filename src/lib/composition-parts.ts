@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { assertCompositionPartAudioSources } from './composition-audio-markers';
 
 export const COMPOSITION_PART_MAX_CHARS = 12_000;
 export const COMPOSITION_PART_FILENAME_PATTERN = /^\d{2,}-[a-z0-9-]+\.js$/;
@@ -57,8 +58,10 @@ export function assembleCompositionParts(input: {
     return leftOrder - rightOrder || leftFilename.localeCompare(rightFilename);
   });
 
+  const code = ordered.map(part => part.content.trim()).join('\n\n');
+  assertCompositionPartAudioSources(code);
   return {
-    code: ordered.map(part => part.content.trim()).join('\n\n'),
+    code,
     paths: ordered.map(part => part.path),
     totalChars,
   };
