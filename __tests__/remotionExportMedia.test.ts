@@ -7,13 +7,13 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {EXPORT_MEDIA_PREPARATION_SCRIPT} from '@/lib/remotion-export-media-script';
-import {exportMediaCacheKey, prepareRemotionExportMedia, type ExportMediaManifest, type ExportMediaStore} from '@/lib/remotion-export-media';
+import {createExportMediaRunner, exportMediaCacheKey, prepareRemotionExportMedia, type ExportMediaManifest, type ExportMediaStore} from '@/lib/remotion-export-media';
 import {findFfmpeg, findFfprobe} from '@/lib/ffmpeg-runtime';
 const exec = promisify(execFile);
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {vi.unstubAllEnvs(); await Promise.all(cleanups.splice(0).map(fn => fn()));});
 
-async function fixture(options: {audioOnly?: boolean; hevc?: boolean; fullRange?: boolean; rotate4k?: boolean; fps?: number; undecodableAudio?: boolean; rejectRange?: boolean} = {}) {
+async function fixture(options: {auxiliaryVideo?: boolean; audioOnly?: boolean; hevc?: boolean; fullRange?: boolean; rotate4k?: boolean; fps?: number; undecodableAudio?: boolean; rejectRange?: boolean} = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'export-media-test-'));
   cleanups.push(() => rm(root, {recursive: true, force: true}));
   const ffmpeg = await findFfmpeg(), ffprobe = await findFfprobe();
@@ -29,11 +29,35 @@ async function fixture(options: {audioOnly?: boolean; hevc?: boolean; fullRange?
     '-threads','2','-pix_fmt',options.fullRange?'yuv422p10le':'yuv420p',
     ...(options.fullRange?['-vf','scale=out_range=full','-color_range','pc','-color_primaries','bt709','-colorspace','bt709']:[]),'-c:a','aac','-movflags','+faststart',encoded]);
   const modernRotation = options.rotate4k && (await exec(ffmpeg,['-h','full'],{maxBuffer:8*1024**2})).stdout.includes('-display_rotation');
-  await exec(ffmpeg, ['-v','error',...(modernRotation?['-display_rotation','90']:[]),'-i',encoded,'-map',options.audioOnly?'0:a':'0','-c','copy',
+  await exec(ffmpeg, ['-v','error',...(modernRotation?['-display_rotation','90']:[]),'-i',encoded,'-map',options.audioOnly?'0:a':'0',...(options.auxiliaryVideo?['-map','0:v']:[]),'-c','copy',
     ...(options.rotate4k && !modernRotation?['-metadata:s:v:0','rotate=90']:[]),source]);
   const bytes = await readFile(source);
   let fullDownloads = 0;
-  const server = createServer((req, res) => {
+  let expired = false;
+  let cached: Buffer | undefined;
+  const server = createServer(async (req, res) => {
+    if (req.url === '/cached.mp4') {
+      if (req.method === 'PUT') {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk);
+        cached = Buffer.concat(chunks);
+        res.writeHead(200).end();
+      } else if (cached) res.writeHead(200, {'Content-Type':'video/mp4'}).end(cached);
+      else res.writeHead(404).end();
+      return;
+    }
+    if (req.url === '/redirect.mp4') {
+      res.writeHead(302, {Location:'/video.mp4'}).end();
+      return;
+    }
+    if (req.url === '/html.mp4') {
+      res.writeHead(200, {'Content-Type':'video/mp4'}).end('<html>not a video</html>');
+      return;
+    }
+    if (expired) {
+      res.writeHead(404, {'Content-Type':'text/html'}).end('<html>expired</html>');
+      return;
+    }
     const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
     if (options.rejectRange && range) {
       res.writeHead(400).end();
@@ -74,7 +98,7 @@ process.stdout.write(JSON.stringify(json));
     await writeFile(path.join(work,'request.json'),JSON.stringify({action:'prepare',url,fps:30,timeoutMs:20000,...extra}));
     return exec(process.execPath,[script],{cwd:work,env:{...process.env,FFMPEG_PATH:ffmpeg,FFPROBE_PATH:probeBinary},timeout:25000});
   }
-  return {work, source, run, fullDownloads: () => fullDownloads, manifest:async()=>JSON.parse(await readFile(path.join(work,'result.json'),'utf8')) as ExportMediaManifest};
+  return {work, source, run, url, expire: () => { expired = true; }, fullDownloads: () => fullDownloads, manifest:async()=>JSON.parse(await readFile(path.join(work,'result.json'),'utf8')) as ExportMediaManifest};
 }
 
 describe('export media preparation runtime', () => {
@@ -134,6 +158,28 @@ describe('export media preparation runtime', () => {
     const [source, staged] = await Promise.all([decode(f.source), decode(path.join(f.work,'prepared.mp4'))]);
     expect(staged.stdout).toBe(source.stdout);
   },30000);
+  it('requires a complete direct video response for temporary sources', async () => {
+    const f = await fixture({fps:30});
+    for (const path of ['/redirect.mp4','/html.mp4']) {
+      await expect(f.run({retainSource:true,url:new URL(path,f.url).href})).rejects.toThrow();
+      expect(await readdir(f.work)).not.toContain('result.json');
+      expect(await readdir(f.work)).not.toContain('prepared.mp4');
+    }
+    expect(f.fullDownloads()).toBe(0);
+    await expect(f.run({retainSource:true,maxBytes:10})).rejects.toThrow(/disk budget/);
+  },30000);
+  it('still preserves auxiliary video streams on a temporary source', async () => {
+    const f = await fixture({auxiliaryVideo:true});
+    await f.run({retainSource:true});
+    expect(await f.manifest()).toMatchObject({prepared:false,reason:'preserve-alpha'});
+    expect(await readdir(f.work)).not.toContain('prepared.mp4');
+  },30000);
+  it('still transcodes temporary HEVC sources', async () => {
+    const f = await fixture({hevc:true});
+    await f.run({retainSource:true});
+    expect(await f.manifest()).toMatchObject({prepared:true,original:{codec:'hevc'},output:{codec:'h264',audioStreams:1}});
+    expect(f.fullDownloads()).toBe(1);
+  },30000);
   it('reuses the downloaded source for conversion after a failed remote probe', async () => {
     const f = await fixture({hevc:true,rejectRange:true});
     await f.run();
@@ -166,7 +212,81 @@ function backend() {
   const runner = {prepare:vi.fn(async()=>manifest),upload:vi.fn(async()=>{}),stop:vi.fn(async()=>{})};
   return {store,runner,createRunner:vi.fn(async()=>runner)};
 }
+const temporaryVideo = 'https://files.evolink.ai/demo/videos/2026/01/02/example-1.mp4';
+
 describe('public export pipeline media contract', () => {
+  it('renders the same video and audio after the unsigned EvoLink source expires', async () => {
+    vi.stubEnv('MEDIA_SANDBOX_EXECUTOR', 'local');
+    const f = await fixture({fps:30});
+    const design = {width:320, height:180, code:'', props:{clip:temporaryVideo}};
+    const {store} = backend();
+    const cached = new URL('/cached.mp4', f.url).href;
+    store.uploadUrl = store.renderUrl = async () => cached;
+    const createRunner = async (signal: AbortSignal) => {
+      const runner = await createExportMediaRunner(signal);
+      // Only the transport is local. Keep the real source identity for policy and cache lookup.
+      return {...runner, prepare: (url: string, fps: number, retainSource: boolean) => {
+        expect(url).toBe(temporaryVideo);
+        return runner.prepare(f.url, fps, retainSource);
+      }};
+    };
+    const render = async () => {
+      const {design: copy, summary} = await prepareRemotionExportMedia(design,{userId:'owner',store,createRunner});
+      const src = copy.props!.clip as string;
+      const response = await fetch(src === temporaryVideo ? f.url : src);
+      if (!response.ok) throw new Error('Renderer received HTTP ' + response.status);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      expect(bytes.equals(await readFile(f.source))).toBe(true);
+      const file = path.join(f.work, 'render-input.mp4');
+      await writeFile(file, bytes);
+      const {stdout} = await exec(await findFfmpeg(), ['-v','error','-xerror','-i',file,'-map','0:v:0','-map','0:a:0','-f','framemd5','-']);
+      return {stdout, summary};
+    };
+    const first = await render();
+    f.expire();
+    expect((await fetch(f.url)).status).toBe(404);
+    const second = await render();
+    expect(first.summary).toMatchObject({prepared:1,cacheHits:0,workersUsed:1});
+    expect(second.summary).toMatchObject({prepared:1,cacheHits:1,workersUsed:0});
+    expect(second.stdout).toEqual(first.stdout);
+    expect(f.fullDownloads()).toBe(1);
+    expect(design.props.clip).toBe(temporaryVideo);
+    const unavailable = prepareRemotionExportMedia(design,{userId:'other',store,createRunner});
+    await expect(unavailable).rejects.toThrow(/HTTP 404.*replace.*\[video source #1\]/is);
+    await expect(unavailable).rejects.not.toThrow(/private-source-token|https?:\/\//);
+    expect(store.commit).toHaveBeenCalledTimes(1);
+  },30000);
+
+  it('upgrades only legacy compatible decisions, leaving alpha and other origins alone', async () => {
+    const b = backend();
+    const alpha = temporaryVideo.replace('example-1','alpha');
+    const other = [
+      temporaryVideo + '?signature=private', temporaryVideo + '#fragment',
+      temporaryVideo.replace('https:', 'http:'), temporaryVideo.replace('files.', 'user:pass@files.'),
+      temporaryVideo.replace('.ai/', '.ai.example/'), temporaryVideo.replace('.ai/', '.ai:8443/'),
+      temporaryVideo.replace('files.evolink.ai', 'cdn.makaron.app'),
+      temporaryVideo.replace('/videos/', '/assets/'), temporaryVideo.replace('/01/', '/abc/'),
+    ];
+    const design = {width:320,height:180,code:'',props:{clips:[temporaryVideo, alpha, ...other]}};
+    for (const url of design.props.clips) {
+      await b.store.commit(exportMediaCacheKey('owner',url,30), {
+        prepared:false, original:{...manifest.original,codec:'h264',alpha:url===alpha},
+      });
+    }
+    const result = await prepareRemotionExportMedia(design,{userId:'owner',...b});
+    expect(result.summary).toMatchObject({prepared:1,cacheHits:other.length+1});
+    expect(result.design.props?.clips).toEqual([expect.stringContaining('compatible.mp4'),alpha,...other]);
+    expect(b.runner.prepare).toHaveBeenCalledExactlyOnceWith(temporaryVideo,30,true);
+    const second = await prepareRemotionExportMedia(design,{userId:'owner',...b});
+    expect(second.summary).toMatchObject({cacheHits:other.length+2,workersUsed:0});
+  });
+  it('refuses a fresh metadata-only decision for a temporarily hosted video', async () => {
+    const b = backend();
+    b.runner.prepare.mockResolvedValueOnce({...manifest,prepared:false});
+    const design = {width:320,height:180,code:'',props:{clip:temporaryVideo}};
+    await expect(prepareRemotionExportMedia(design,{userId:'owner',...b})).rejects.toThrow('not cached');
+    expect(b.store.commit).not.toHaveBeenCalled();
+  });
   it('reuses compatible media without changing authored source URLs, trims, or editables', async () => {
     const src = 'https://scenes-ai.com/v1/assets/4k/media?access=private';
     const design = {width:1080,height:1920,code:`<Video src="${src}" trimBefore={540} trimAfter={750}/>`,props:{clip:src,audio:'https://cdn.example/audio.wav'},animation:{fps:30,durationInSeconds:20}};

@@ -37,7 +37,10 @@ async function probe(file, remote = false) {
   const rate = String(v.avg_frame_rate || v.r_frame_rate || '0/1').split('/').map(Number);
   const rotation = Number((v.side_data_list || []).find(s => s.rotation !== undefined)?.rotation || v.tags?.rotate || 0);
   const rotated = Math.abs(rotation % 180) === 90;
-  return {codec:v.codec_name,pixelFormat:v.pix_fmt,colorRange:v.color_range,width:rotated?v.height:v.width,height:rotated?v.width:v.height,
+  // The MOV demuxer also handles QuickTime and 3GP. Only keep known MP4 brands byte-for-byte.
+  const mp4 = result.format?.format_name?.split(',').includes('mp4')
+    && /^(isom|iso[0-9]|mp4[12]|avc1|dash|M4V |MSNV)$/.test(result.format.tags?.major_brand || '');
+  return {...(config.retainSource ? {mp4} : {}),codec:v.codec_name,pixelFormat:v.pix_fmt,colorRange:v.color_range,width:rotated?v.height:v.width,height:rotated?v.width:v.height,
     fps:rate[1] ? rate[0]/rate[1] : rate[0],duration:Number(result.format?.duration || v.duration),
     // iPhone files carry undecodable tracks (APAC spatial audio, mebx metadata); map only decodable audio by index.
     videoIndex:v.index,audioIndexes:streams.filter(s=>s.codec_type==='audio' && s.codec_name && s.codec_name!=='unknown' && s.codec_name!=='none').map(s=>s.index),
@@ -50,7 +53,11 @@ async function download(url) {
   const disk = await fs.statfs(root);
   const budget = Math.min(maxBytes, Number(disk.bavail) * Number(disk.bsize) - reserveBytes);
   if (budget <= 0) throw new Error('Insufficient temporary disk for export media preparation');
-  const response = await fetch(url,{signal});
+  const response = await fetch(url,{signal,redirect:config.retainSource?'manual':'follow'});
+  if (config.retainSource && response.status !== 200) {
+    await response.body?.cancel();
+    throw new Error('Temporary video source HTTP ' + response.status + '. Check or replace the clip before exporting again.');
+  }
   if (!response.ok || !response.body) throw new Error('Source HTTP ' + response.status);
   const declared = Number(response.headers.get('content-length'));
   if (declared > budget) { await response.body.cancel(); throw new Error('Source exceeds export media disk budget'); }
@@ -72,8 +79,10 @@ try {
   } else {
     await fs.rm(input,{force:true}); await fs.rm(output,{force:true}); await fs.rm(manifestFile,{force:true});
     // A remote metadata read uses Range; ordinary H.264 sources need no full download/transcode.
-    let stagedSource = false;
-    const original = await probe(config.url,true).catch(async () => {
+    // Expiring sources always need the bytes. Download once, without probing through redirects.
+    let stagedSource = Boolean(config.retainSource);
+    if (stagedSource) await download(config.url);
+    const original = stagedSource ? await probe(input) : await probe(config.url,true).catch(async () => {
       signal.throwIfAborted();
       await download(config.url);
       stagedSource = true;
@@ -90,33 +99,41 @@ try {
       const local = stagedSource ? original : await probe(input);
       if (local.codec !== original.codec || local.width !== original.width || local.height !== original.height
         || !Number.isFinite(local.duration) || local.duration <= 0) throw new Error('Source changed while preparing export');
-      const disk = await fs.statfs(root);
-      const outputBudget = Math.min(maxBytes,Number(disk.bavail)*Number(disk.bsize)-reserveBytes);
-      if (outputBudget <= 0) throw new Error('Insufficient temporary disk for prepared media');
-      const args = ['-hide_banner','-loglevel','error','-nostdin','-y','-protocol_whitelist','file,pipe','-i',input,
-        '-map','0:'+local.videoIndex,...local.audioIndexes.flatMap(i=>['-map','0:'+i])];
-      if (needsPreparation) {
-        const filters = [];
-        if (original.hdr) filters.push('zscale=t=linear:npl=100','format=gbrpf32le','tonemap=tonemap=hable:desat=0','zscale=p=bt709:t=bt709:m=bt709:r=tv');
-        filters.push('fps='+targetFps);
-        // format=yuv420p alone can retain full-range samples and produce yuvj420p on FFmpeg 7.
-        // HDR already sets TV range in the tone-mapping filter above.
-        if (!original.hdr && local.colorRange === 'pc') {
-          filters.push('scale=in_range=full:out_range=tv','format=yuv420p');
-          args.push('-color_range','tv');
-        }
-        filters.push('pad=ceil(iw/2)*2:ceil(ih/2)*2','format=yuv420p');
-        args.push('-vf',filters.join(','),'-c:v','libx264','-preset','veryfast','-crf','18',
-          '-g',String(Math.max(1,Math.round(targetFps))),'-keyint_min','1','-sc_threshold','0','-threads','4',
-          '-c:a','aac','-b:a','192k','-map_metadata','-1');
-        if (original.hdr) args.push('-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709');
+      let outputBudget = maxBytes;
+      const keepOriginal = config.retainSource && local.mp4 && !needsPreparation;
+      if (keepOriginal) {
+        // Download already enforced the disk reserve. Rename in place, even near the 2 GiB limit.
+        await fs.rename(input,output);
       } else {
-        // Stage a seekable cache copy without re-encoding compatible streams.
-        args.push('-c','copy');
+        const disk = await fs.statfs(root);
+        outputBudget = Math.min(maxBytes,Number(disk.bavail)*Number(disk.bsize)-reserveBytes);
+        if (outputBudget <= 0) throw new Error('Insufficient temporary disk for prepared media');
+        const args = ['-hide_banner','-loglevel','error','-nostdin','-y','-protocol_whitelist','file,pipe','-i',input,
+          '-map','0:'+local.videoIndex,...local.audioIndexes.flatMap(i=>['-map','0:'+i])];
+        if (needsPreparation) {
+          const filters = [];
+          if (original.hdr) filters.push('zscale=t=linear:npl=100','format=gbrpf32le','tonemap=tonemap=hable:desat=0','zscale=p=bt709:t=bt709:m=bt709:r=tv');
+          filters.push('fps='+targetFps);
+          // format=yuv420p alone can retain full-range samples and produce yuvj420p on FFmpeg 7.
+          // HDR already sets TV range in the tone-mapping filter above.
+          if (!original.hdr && local.colorRange === 'pc') {
+            filters.push('scale=in_range=full:out_range=tv','format=yuv420p');
+            args.push('-color_range','tv');
+          }
+          filters.push('pad=ceil(iw/2)*2:ceil(ih/2)*2','format=yuv420p');
+          args.push('-vf',filters.join(','),'-c:v','libx264','-preset','veryfast','-crf','18',
+            '-g',String(Math.max(1,Math.round(targetFps))),'-keyint_min','1','-sc_threshold','0','-threads','4',
+            '-c:a','aac','-b:a','192k','-map_metadata','-1');
+          if (original.hdr) args.push('-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709');
+        } else {
+          // Stage a seekable cache copy without re-encoding compatible streams.
+          args.push('-c','copy');
+        }
+        await exec(ffmpeg,[...args,'-movflags','+faststart','-fs',String(Math.floor(outputBudget)),output],
+          {signal,timeout:config.timeoutMs||240000,maxBuffer:1024**2});
       }
-      await exec(ffmpeg,[...args,'-movflags','+faststart','-fs',String(Math.floor(outputBudget)),output],
-        {signal,timeout:config.timeoutMs||240000,maxBuffer:1024**2});
       const prepared = await probe(output);
+      if (config.retainSource && !prepared.mp4) throw new Error('Expected a prepared MP4 video');
       const bytes = (await fs.stat(output)).size;
       const width = needsPreparation ? Math.ceil(original.width/2)*2 : original.width;
       const height = needsPreparation ? Math.ceil(original.height/2)*2 : original.height;
@@ -136,7 +153,7 @@ try {
       await exec(ffmpeg,['-v','error','-xerror','-protocol_whitelist','file,pipe','-i',output,'-f','null','-'],
         {signal,timeout:config.timeoutMs||240000,maxBuffer:1024**2});
       await fs.writeFile(manifestFile,JSON.stringify({prepared:true,original,output:prepared,bytes,
-        ...(!needsPreparation?{reason:'remote-probe-fallback'}:{})}));
+        ...(!needsPreparation?{reason:config.retainSource?'temporary-source':'remote-probe-fallback'}:{})}));
     }
   }
 } catch (error) {
