@@ -103,6 +103,23 @@ afterEach(() => {
 })
 
 describe('project audio recovery at the export worker', () => {
+  it('rechecks a draft overwritten after admission before starting the renderer', async () => {
+    const job: RemotionExportJob = {
+      id: 'changed', project_id: 'project', user_id: 'owner', status: 'rendering',
+      output_type: 'video', publish: false, design_path: 'project/drafts/current.json',
+    }
+    const { patchJob, media } = fixture({ job })
+    const content = JSON.stringify({
+      code: 'function Design(props) { return <Audio src={props.voice}/> }',
+      width: 320, height: 240, animation: { fps: 24, durationInSeconds: 2 },
+    })
+    vi.mocked(workspace.readFile).mockResolvedValue({ content } as Awaited<ReturnType<typeof workspace.readFile>>)
+    await expect(runRemotionExportJob(job.id)).rejects.toThrow('composition.props: voice')
+    expect(patchJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }))
+    expect(renderDesignVideo).not.toHaveBeenCalled()
+    expect(media).not.toHaveBeenCalled()
+  })
+
   it.each(['embedded', 'workspace', 'snapshot'])('renders both tracks from the %s design', async source => {
     const design = {
       code: 'function Design({ narrationSrc, soundtrack }) { return <><Audio src={narrationSrc}/><Audio src={soundtrack[0].src}/></>; }',

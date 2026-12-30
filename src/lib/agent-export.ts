@@ -33,6 +33,7 @@ type Submission = {
   publishSnapshotId?: string;
   studioRunId?: string;
   name?: string;
+  admissionError?: Error;
   enqueue: (operationId?: string) => Promise<RemotionExportJob>;
 };
 
@@ -281,6 +282,7 @@ export function shouldAcknowledgeExport(ctx: AgentContext, step?: StepResult<Too
 }
 
 export async function materializeAgentExport(ctx: AgentContext, input: Submission): Promise<Result> {
+  if (input.admissionError) return { success: false, error: input.admissionError.message };
   const current = state(ctx);
   const { inFlight } = current;
   const key = input.fingerprint + (input.publishSnapshotId ? ':publish' : ':file');

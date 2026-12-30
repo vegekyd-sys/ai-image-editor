@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MissingCompositionAudioPropsError } from '@/lib/composition-audio-markers'
 import { POST } from '@/app/api/remotion/export/route'
 
 const mocks = vi.hoisted(() => ({
@@ -30,6 +31,15 @@ describe('Remotion export POST diagnostics', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
   afterEach(() => vi.restoreAllMocks())
+
+  it('returns an actionable 422 for missing audio props without scheduling or logging a service error', async () => {
+    mocks.create.mockRejectedValue(new MissingCompositionAudioPropsError(['narration']))
+    const result = await POST(request())
+    expect(result.status).toBe(422)
+    expect((await result.json()).error).toContain('composition.props: narration')
+    expect(mocks.download).not.toHaveBeenCalled()
+    expect(console.error).not.toHaveBeenCalled()
+  })
 
   it('identifies submission failures without logging private errors or request fields', async () => {
     mocks.create.mockRejectedValue(new Error('Design file not found: private/design.json'))

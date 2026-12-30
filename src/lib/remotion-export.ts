@@ -15,6 +15,7 @@ import {
 } from '@/lib/remotion-server'
 import { resolveVideoUrlsInCode } from '@/lib/video-url-resolver'
 import { resolveAudioUrlsInCode, resolveExportAudioProp, resolveExportProjectAudioProps } from '@/lib/audio-url-resolver'
+import { compositionAudioPropsError } from './composition-audio-markers'
 import { resolveCompositionAudioForRender } from '@/lib/composition-audio.server'
 import { VIDEO_PLACEHOLDER_IMAGE } from '@/lib/editor/timeline-derivations'
 import type { RemotionLambdaOutputDestination } from '@/lib/remotion-lambda-renderer'
@@ -518,24 +519,30 @@ export async function prepareRemotionExportJob(input: CreateRemotionExportJobInp
   const fingerprint = fingerprintDesign(fingerprintSource, outputType, renderProfile)
 
   const design = fingerprintSource
+  const request = {
+    ...input, outputType, renderProfile, designPath: resolvedDesignPath,
+    design: pinDesign ? design : input.design,
+  }
+  // Reject before an Agent claims a durable operation. A completed render
+  // can still be reused, and receipt recovery can always read the fingerprint.
+  const audioError = outputType === 'video' ? compositionAudioPropsError(design) : undefined
+  const completed = audioError ? await findReusableExport(admin, request, fingerprint) : undefined
+  const admissionError = completed?.status === 'completed' ? undefined : audioError
   return {
     fingerprint,
     designPath: resolvedDesignPath,
-    enqueue: (operationId?: string) => enqueueRemotionExportJob(admin, {
-      ...input, outputType, renderProfile, designPath: resolvedDesignPath,
-      design: pinDesign ? design : input.design,
-    }, design, fingerprint, operationId),
+    admissionError,
+    enqueue: async (operationId?: string) => {
+      if (admissionError) throw admissionError
+      return enqueueRemotionExportJob(admin, request, design, fingerprint, operationId, completed)
+    },
   }
 }
 
-async function enqueueRemotionExportJob(
-  admin: SupabaseClient,
-  input: CreateRemotionExportJobInput & { outputType: RemotionExportOutputType; renderProfile: RemotionRenderProfile },
-  fingerprintSource: DesignPayload,
-  fingerprint: string,
-  operationId?: string,
-): Promise<RemotionExportJob> {
-  const { outputType, renderProfile, designPath: resolvedDesignPath } = input
+type ExportRequest = CreateRemotionExportJobInput & { outputType: RemotionExportOutputType; renderProfile: RemotionRenderProfile }
+
+async function findReusableExport(admin: SupabaseClient, input: ExportRequest, fingerprint: string): Promise<RemotionExportJob | undefined> {
+  const { outputType } = input
   const { data: reusableRows, error: reusableError } = await admin
     .from('remotion_export_jobs')
     .select('*')
@@ -547,9 +554,21 @@ async function enqueueRemotionExportJob(
     .order('created_at', { ascending: false })
     .limit(20)
   if (reusableError) throw new Error(reusableError.message)
-  const reusable = (reusableRows || []).find((row) => row.status === 'completed')
+  return (reusableRows || []).find((row) => row.status === 'completed')
     || (reusableRows || []).find((row) => row.status === 'rendering')
     || (reusableRows || [])[0]
+}
+
+async function enqueueRemotionExportJob(
+  admin: SupabaseClient,
+  input: ExportRequest,
+  fingerprintSource: DesignPayload,
+  fingerprint: string,
+  operationId?: string,
+  completed?: RemotionExportJob,
+): Promise<RemotionExportJob> {
+  const { outputType, renderProfile, designPath: resolvedDesignPath } = input
+  const reusable = completed ?? await findReusableExport(admin, input, fingerprint)
   if (reusable) {
     let job = await addPublishSnapshotId(reusable as RemotionExportJob, input.publishSnapshotId)
     job = await attachStudioRunId(job, input.studioRunId)
@@ -873,6 +892,12 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
   try {
     const loadStart = Date.now()
     const { design, designPath } = await loadJobDesign(job, admin)
+    // A workspace path can change after admission. Check the loaded revision
+    // before resolving any media or starting a render.
+    if (job.output_type === 'video') {
+      const audioError = compositionAudioPropsError(design)
+      if (audioError) throw audioError
+    }
     const resolvedDesign = await normalizeDesignForServer(design, job.project_id, job.user_id, admin)
     stageTimings.resolveDesignMs = Date.now() - loadStart
     // Jobs queued before the source-resolution default may have no profile metadata.

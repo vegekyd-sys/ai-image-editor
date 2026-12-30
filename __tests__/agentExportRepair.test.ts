@@ -5,7 +5,7 @@ import { runMakaronAgent, type AgentStreamEvent } from '@/lib/agent';
 import { createTools, type AgentContext } from '@/lib/agent-tools';
 import { resumeAgentExport } from '@/lib/agent-export';
 import { wrapDurableIdempotentTools, wrapDurableInputAwareTools } from '@/lib/agent-tool-guards';
-import type { RemotionExportJob } from '@/lib/remotion-export';
+import { createRemotionExportJob, prepareRemotionExportJob, type RemotionExportJob } from '@/lib/remotion-export';
 
 const seams = vi.hoisted(() => ({
   after: vi.fn(), admin: vi.fn(), read: vi.fn(), worker: vi.fn(), model: vi.fn(), wait: vi.fn(),
@@ -158,6 +158,39 @@ async function replay(ctx: AgentContext, steps: Call[][], reply: 'normal' | 'ign
 }
 
 describe('materialize_media in the Agent run', () => {
+  const missingAudio = {
+    code: 'function Design(props) { return <Audio src={props.narration} />; }',
+    width: 320, height: 180, animation: { fps: 24, durationInSeconds: 2 },
+  };
+  it('rejects missing audio before claiming an operation or creating a placeholder, then accepts the corrected draft', async () => {
+    const { jobs, ledger, placeholder, attempt } = fixture();
+    const { exportVideo } = attempt(1, 1, false);
+    seams.read.mockResolvedValue({ content: JSON.stringify(missingAudio) });
+    expect(await exportVideo()).toMatchObject({ success: false, error: expect.stringContaining('composition.props: narration') });
+    expect(jobs).toHaveLength(0);
+    expect(ledger.size).toBe(0);
+    expect(placeholder).not.toHaveBeenCalled();
+    expect(seams.worker).not.toHaveBeenCalled();
+    const design = { ...missingAudio, props: { narration: 'https://fixture.test/track.wav' } };
+    seams.read.mockResolvedValue({ content: JSON.stringify(design) });
+    expect(await exportVideo()).toMatchObject({ success: true, queued: true });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].metadata?.design).toMatchObject(design);
+  });
+
+  it('keeps stills and completed video reuse, without admitting a new broken video', async () => {
+    const { jobs } = fixture();
+    const request = { projectId: 'project', userId: 'owner', design: missingAudio };
+    const saved = await prepareRemotionExportJob(request);
+    await expect(saved.enqueue()).rejects.toThrow('composition.props: narration');
+    expect(jobs).toHaveLength(0);
+    await expect(createRemotionExportJob({ ...request, outputType: 'image' })).resolves.toMatchObject({ output_type: 'image' });
+    jobs.push({ id: 'prior', project_id: 'project', user_id: 'owner', output_type: 'video',
+      publish: false, status: 'completed', storage_url: 'https://fixture.test/video.mp4', metadata: { fingerprint: saved.fingerprint } });
+    await expect(createRemotionExportJob(request)).resolves.toMatchObject({ id: 'prior', status: 'completed' });
+    expect(jobs).toHaveLength(2);
+  });
+
   it.each(['queued', 'rendering'])('allows just a real acknowledgement after a new attempt-2 submission (%s)', async status => {
     const { attempt, jobs, ledger } = fixture({ rendering: status === 'rendering' });
     const polls = [200, 150, 150].map(seconds => [
