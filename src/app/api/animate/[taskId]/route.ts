@@ -146,7 +146,7 @@ export async function GET(
         .from('project_animations')
         .select('id, project_id, projects(user_id)')
         .eq('piapi_task_id', taskId)
-        .maybeSingle()
+        .single()
 
       if (isEvolinkVideoSource(result.videoUrl)) {
         if (animError) throw animError
