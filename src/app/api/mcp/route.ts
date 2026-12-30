@@ -108,13 +108,12 @@ async function handleMcp(req: Request): Promise<Response> {
     } : undefined,
     submitVideo: auth.type === 'user' ? async (input, toolName) => {
       const result = await submitMcpVideo(input, { userId: auth.userId!, apiKeyId: auth.keyId!, toolName });
-      if (result.success && result.taskId?.startsWith('task-unified-')) {
+      if (result.success && result.taskId && /^(?:sd26-(?:f-)?|k45-evo-)?task-unified-/.test(result.taskId)) {
         const { getSupabaseAdmin } = await import('@/lib/supabase/service');
         const { watchStandaloneTask } = await import('@/lib/video-original-transfer.server');
         await watchStandaloneTask(getSupabaseAdmin(), auth.userId!, result.taskId);
-      } else {
-        await recordOriginal(auth.userId!, result.taskId, result.status, result.videoUrl);
       }
+      await recordOriginal(auth.userId!, result.taskId, result.status, result.videoUrl);
       return result;
     } : undefined,
     storedVideo: auth.type === 'user' ? async taskId => {

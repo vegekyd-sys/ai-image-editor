@@ -23,6 +23,8 @@ insert into project_animations(id, project_id, status, video_url, piapi_task_id)
 select gen_random_uuid(), id,'completed','https://files.evolink.ai/ab/videos/2026/12/29/a.mp4','job' from projects;
 \ir ../migrations/20261230170000_video_original_transfers.sql
 grant select on projects, snapshots, project_animations to service_role;
+grant update(video_meta) on snapshots to service_role;
+update snapshots set video_meta=video_meta || jsonb_build_object('transcript',repeat('长',4000));
 set local role service_role;
 select recover_video_original_transfers();
 update video_original_transfers set stored_at = now(), attempts = 2 where target='snapshot';
@@ -53,5 +55,15 @@ on conflict(user_id,source_url,target,target_id) do nothing;
 do $$ begin
   if (select count(*) from video_original_transfers where source_url is null) <> 1
     then raise exception 'Duplicate unpolled tasks'; end if;
+end $$;
+do $$ declare r record; begin
+  select * into strict r from video_original_transfers where target='snapshot';
+  if bind_video_original(r.user_id,r.project_id,r.target_id,'other',r.source_url,'cdn','file',1,1)
+    or has_function_privilege('authenticated','public.bind_video_original(uuid,uuid,text,text,text,text,text,integer,integer)','EXECUTE')
+    then raise exception 'Unexpected bind'; end if;
+  if not bind_video_original(r.user_id,r.project_id,r.target_id,r.task_id,r.source_url,'cdn','file',1,1)
+    then raise exception 'Bind failed'; end if;
+  if not exists(select from snapshots where id=r.target_id and video_meta->>'videoUrl'='cdn'
+    and video_meta->>'transcript'=repeat('长',4000)) then raise exception 'Lost concurrent metadata'; end if;
 end $$;
 rollback;

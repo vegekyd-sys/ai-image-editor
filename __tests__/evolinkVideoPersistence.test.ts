@@ -53,6 +53,15 @@ function storage() {
       }
       return Response.json(receipt && !receipt.stored_at ? [receipt] : [])
     }
+    if (url.pathname.endsWith('/rpc/bind_video_original')) {
+      const body = JSON.parse(String(init?.body))
+      expect(url.search).toBe('')
+      expect(body.p_user).toBe('user')
+      writes.push({ task: 'eq.' + body.p_task, status: 'eq.completed', row: { video_meta: {
+        providerUrl: body.p_source, videoUrl: body.p_url, width: body.p_width, height: body.p_height,
+      } } })
+      return Response.json(body.p_task === task)
+    }
     if (url.pathname.startsWith('/rest/v1/snapshots')) {
       if (init?.method === 'GET') {
         if (url.searchParams.get('projects.user_id') === 'eq.other') return Response.json([])
@@ -228,6 +237,15 @@ describe('EvoLink original delivery', () => {
     expect(await reconcileVideoOriginals(admin)).toBe(1)
     expect(poll).toHaveBeenCalledExactlyOnceWith(task)
     expect(await storedVideoForTask(admin, 'user', task)).toContain('/user/originals/videos/')
+  })
+
+  it('recovers a closed Kling client with the original unwrapped task and no settlement', async () => {
+    const { admin } = storage()
+    poll.mockClear().mockResolvedValue({ status: 'completed', videoUrl: source })
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array(bytes)))
+    await watchStandaloneTask(admin, 'user', 'k45-evo-task-unified-draft')
+    expect(await reconcileVideoOriginals(admin)).toBe(1)
+    expect(poll).toHaveBeenCalledExactlyOnceWith('task-unified-draft', 'kling-v4.5-preview-')
   })
 
   it('rejects redirects, partial files, malformed input, signed links and lookalike domains', async () => {

@@ -15,7 +15,7 @@ type Schedule = (work: () => Promise<void>) => void
 // Older standalone tasks can lack both a project and a billing reservation.
 // Leave a receipt at submission so closing the CLI cannot strand their result.
 export async function watchStandaloneTask(admin: SupabaseClient, userId: string, taskId: string) {
-  if (!/^task-unified-[a-zA-Z0-9_-]+$/.test(taskId)) return
+  if (!/^(?:sd26-(?:f-)?|k45-evo-)?task-unified-[a-zA-Z0-9_-]+$/.test(taskId)) return
   try {
     const { error } = await admin.from(table).upsert({
       user_id: userId, task_id: taskId, target_id: taskId, target: 'standalone', source_url: null,
@@ -117,9 +117,9 @@ export async function storedVideoStatus(admin: SupabaseClient, userId: string, t
   if (!videoUrl) return
   let draftExpiresAt: number | undefined
   if (taskId.startsWith('k45-evo-')) {
-    const { data } = await admin.from('mcp_video_reservations').select('kling_draft')
+    const { data } = await admin.from('mcp_video_reservations').select('kling_draft,status')
       .eq('user_id', userId).eq('task_id', taskId).eq('model_id', 'kling-4.5').maybeSingle()
-    if (!data) return
+    if (data?.status !== 'completed') return
     draftExpiresAt = data.kling_draft?.expires
   }
   return { taskId, status: 'completed' as const, videoUrl, draftExpiresAt,
@@ -155,14 +155,11 @@ async function copyAndBind(admin: SupabaseClient, row: Transfer) {
   if (meta.videoUrl !== row.source_url) return url
   const dimensions = await probeVideoDimensionsFromUrl(url)
   const videoPath = parseOwnedStorageObject(url)?.pathname.split('/object/public/images/')[1]
-  const update = admin.from('snapshots').update({
-    video_meta: { ...meta, ...dimensions, videoUrl: url, videoPath, providerUrl: row.source_url },
-  }).eq('id', row.target_id).eq('project_id', row.project_id).eq('video_meta->>status', 'completed')
-    .eq('video_meta->>videoUrl', row.source_url)
-    .eq('video_meta', JSON.stringify(meta))
-  if (row.task_id) update.eq('video_meta->>taskId', row.task_id)
-  else update.is('video_meta->>taskId', null)
-  const { data, error: updateError } = await update.select('id').maybeSingle()
+  const { data, error: updateError } = await admin.rpc('bind_video_original', {
+    p_user: row.user_id, p_project: row.project_id, p_snapshot: row.target_id, p_task: row.task_id ?? null,
+    p_source: row.source_url, p_url: url, p_path: videoPath ?? null,
+    p_width: dimensions?.width ?? null, p_height: dimensions?.height ?? null,
+  })
   if (updateError) throw updateError
   if (!data) throw new Error('Snapshot changed during transfer')
   if (data) {
@@ -187,7 +184,11 @@ async function runTransfer(admin: SupabaseClient, row: Transfer | Watch) {
       if (!stored_url) {
         // Read only the existing task. Never submit, refund or charge from this worker.
         const { getEvolinkTask } = await import('./evolink')
-        const result = await getEvolinkTask(row.task_id)
+        const result = row.task_id.startsWith('sd26-')
+          ? await (await import('./evolink-seedance26')).readSeedance26Status(row.task_id, row.user_id)
+          : row.task_id.startsWith('k45-evo-')
+            ? await getEvolinkTask(row.task_id.slice('k45-evo-'.length), 'kling-v4.5-preview-')
+            : await getEvolinkTask(row.task_id)
         if (result.status === 'failed') {
           await admin.from(table).update({ attempts: 48 }).eq('id', row.id)
           return false
