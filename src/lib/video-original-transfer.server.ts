@@ -79,7 +79,8 @@ export async function storedVideoForTask(admin: SupabaseClient, userId: string, 
     const { data } = await admin.from(table).select('stored_url').eq('user_id', userId).eq('task_id', taskId)
       .not('stored_at', 'is', null).order('stored_at', { ascending: false }).limit(1)
       .abortSignal(AbortSignal.timeout(350)).maybeSingle()
-    const url = data?.stored_url && parseOwnedStorageObject(data.stored_url)
+    if (!data?.stored_url) return
+    const url = parseOwnedStorageObject(data.stored_url)
     if (url?.pathname.startsWith('/storage/v1/object/public/images/' + userId + '/')) return data.stored_url as string
   } catch { /* A lookup failure must not block the original provider status check. */ }
 }
