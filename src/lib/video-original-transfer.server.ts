@@ -90,8 +90,13 @@ export async function deliverEvolinkSnapshot(
     video_meta: { ...meta, status: 'completed', videoUrl: source, providerUrl: source },
   }).eq('id', snapshotId).eq('project_id', projectId).eq('video_meta->>taskId', meta.taskId)
     .eq('video_meta->>status', 'processing').select('id').maybeSingle() : null
-  const [result] = await Promise.all([write, queueVideoOriginal(admin, userId, source, schedule, target)])
-  if (result?.data) return source
+  const result = await write
+  if (result?.data) {
+    // The committed card itself is durable input for recover_video_original_transfers.
+    // Do not make first playback wait for a second database transaction.
+    deferVideoOriginal(admin, userId, source, schedule, target)
+    return source
+  }
   // An overlapping poll may already have published a CDN copy or replaced this task.
   const { data } = await admin.from('snapshots').select('video_meta')
     .eq('id', snapshotId).eq('project_id', projectId).maybeSingle()

@@ -67,6 +67,7 @@ function storage() {
         if (url.searchParams.get('projects.user_id') === 'eq.other') return Response.json([])
         if (url.searchParams.has('projects.user_id')) expect(url.searchParams.get('projects.user_id')).toBe('eq.user')
         if (url.searchParams.has('video_meta->>providerUrl')) {
+          expect(url.searchParams.get('order')).toBe('created_at.asc,id.asc')
           expect(url.searchParams.get('video_meta->>providerUrl')).toBe('eq.' + source)
           return Response.json(old ? [{ video_meta: { videoUrl: old } }] : [])
         }
@@ -132,6 +133,11 @@ describe('EvoLink original delivery', () => {
     await deliverEvolinkSnapshot(admin, 'user', 'project', 'snap', previous, source, defer)
     expect(defer).toHaveBeenCalledTimes(1)
     expect(origin).not.toHaveBeenCalled()
+    expect(getReceipt()).toBeUndefined()
+    // Simulate the cron sweep recovering the durable card when after() never ran.
+    await queueVideoOriginal(admin, 'user', source, vi.fn(), {
+      target: 'snapshot', target_id: 'snap', project_id: 'project', task_id: previous.taskId,
+    })
     expect(writes[0]).toMatchObject({ task: 'eq.task-unified-test', status: 'eq.processing',
       row: { video_meta: { videoUrl: source, status: 'completed' } } })
     expect(await reconcileVideoOriginals(admin)).toBe(1)

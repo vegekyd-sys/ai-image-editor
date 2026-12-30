@@ -41,7 +41,9 @@ async function storeOriginal(admin: SupabaseClient, userId: string, path: string
   // URL must both match, and the pointed-to object must still be readable.
   const { data } = await admin.from('snapshots').select('video_meta,projects!inner(user_id)')
     .eq('projects.user_id', userId).eq('type', 'video').eq('video_meta->>providerUrl', source)
-    .eq('video_meta->>status', 'completed').limit(20)
+    .eq('video_meta->>status', 'completed').neq('video_meta->>videoUrl', source)
+    // Several historical polls may each have stored the same bytes. Pick a stable original.
+    .order('created_at', { ascending: true }).order('id', { ascending: true }).limit(20)
   for (const { video_meta: meta } of data || []) {
     if (meta?.taskId?.startsWith('remotion-export-') || !meta?.videoUrl) continue
     const url = parseOwnedStorageObject(meta.videoUrl)
