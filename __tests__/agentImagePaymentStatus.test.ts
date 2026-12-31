@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { MockLanguageModelV4 } from 'ai/test';
 import { runMakaronAgent } from '@/lib/agent';
 import { resolvePersistedRunStatus } from '@/lib/agent-terminal';
 import { GET } from '@/app/api/agent/run/[id]/route';
@@ -11,7 +12,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('ai', async original => ({ ...await original<typeof import('ai')>(), streamText: state.stream }));
 vi.mock('@/lib/agent-model-runtime', () => ({
-  createAgentModelRuntime: () => ({ spec: { id: 'test', provider: 'test' }, normalizeMessages: (messages: unknown) => messages }),
+  createAgentModelRuntime: () => ({ model: new MockLanguageModelV4(), spec: { id: 'test', provider: 'test' }, normalizeMessages: (messages: unknown) => messages }),
   getAgentProviderOptions: () => ({}), sumOpenRouterProviderCost: () => 0,
 }));
 vi.mock('@/lib/agent-tools', async original => ({

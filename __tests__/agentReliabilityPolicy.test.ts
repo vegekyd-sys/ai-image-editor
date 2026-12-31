@@ -27,7 +27,8 @@ describe('agent reliability policy', () => {
     const agent = read('src/lib/agent.ts');
     expect(agent).toContain('attemptBudgetReached = true');
     expect(agent).toContain("code: 'attempt_budget_handoff'");
-    expect(agent).toContain('chunkMs: streamIdleTimeoutMs');
+    expect(agent).toContain('withModelIdleTimeout(runtime.model, streamIdleTimeoutMs)');
+    expect(agent).not.toContain('chunkMs:');
     expect(agent).not.toContain('totalMs: remainingInvocationBudgetMs');
     expect(agent).not.toContain('toolMs: Math.min(900_000, remainingInvocationBudgetMs)');
   });

@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import type { ModelMessage } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
 import { runMakaronAgent } from '../src/lib/agent';
 
 const stream = vi.hoisted(() => vi.fn());
@@ -8,7 +9,7 @@ vi.mock('../src/lib/agent-tools', () => ({
   createTools: () => ({}), logToolSizes: () => 0, getStudioRunCheckpoint: async () => ({}),
 }));
 vi.mock('../src/lib/agent-model-runtime', () => ({
-  createAgentModelRuntime: () => ({ spec: { provider: 'deepseek', id: 'deepseek-v4-pro' }, normalizeMessages: (m: unknown) => m }),
+  createAgentModelRuntime: () => ({ model: new MockLanguageModelV4(), spec: { provider: 'deepseek', id: 'deepseek-v4-pro' }, normalizeMessages: (m: unknown) => m }),
   getAgentProviderOptions: () => ({}), sumOpenRouterProviderCost: () => 0,
 }));
 const file = 'old version\n'.repeat(950);

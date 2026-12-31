@@ -7,6 +7,7 @@ import type { TextStreamPart, ToolSet } from 'ai';
 import type { AddressInfo } from 'node:net';
 import { createClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MockLanguageModelV4 } from 'ai/test';
 import { runMakaronAgent } from '@/lib/agent';
 import { fetchWithWorkspaceReceipt } from '@/lib/supabase/workspace-fetch';
 import * as workspace from '@/lib/workspace';
@@ -17,7 +18,7 @@ vi.mock('@/lib/agent-tools', () => ({
   createTools: () => ({}), logToolSizes: () => 0, getStudioRunCheckpoint: async () => ({}),
 }));
 vi.mock('@/lib/agent-model-runtime', () => ({
-  createAgentModelRuntime: () => ({ spec: { provider: 'deepseek', id: 'deepseek-v4-pro' }, normalizeMessages: (m: unknown) => m }),
+  createAgentModelRuntime: () => ({ model: new MockLanguageModelV4(), spec: { provider: 'deepseek', id: 'deepseek-v4-pro' }, normalizeMessages: (m: unknown) => m }),
   getAgentProviderOptions: () => ({}), sumOpenRouterProviderCost: () => 0,
 }));
 

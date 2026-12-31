@@ -16,7 +16,7 @@ const executionDispatchSource = readFileSync(join(process.cwd(), 'src/lib/agent-
 describe('agent terminal contract wiring', () => {
   it('gates done only on model termination and technical handoff boundaries', () => {
     expect(agentSource).toContain('classifyModelTermination({');
-    expect(agentSource).toContain('chunkMs: streamIdleTimeoutMs');
+    expect(agentSource).toContain('withModelIdleTimeout(runtime.model, streamIdleTimeoutMs)');
     expect(agentSource).not.toContain('toolMs: Math.min(900_000, remainingInvocationBudgetMs)');
     expect(agentSource).not.toContain('totalMs: remainingInvocationBudgetMs');
     expect(agentSource).not.toContain('stepMs: stepTimeoutMs');
