@@ -403,6 +403,12 @@ npx makaron-cli chat --project <id|auto> --video input.mp4 -b "make it funny"
 
 `chat` intentionally has no video model or resolution flags. State both in the chat message so the Agent selects a compatible provider and resolution together. Use `video create` only when you explicitly need direct provider controls.
 
+MAGI-2.5: select `--video-model magi-2.5` explicitly. EvoLink generates 4–30 whole seconds at 1080p (default 5s). Supply a nonblank script up to 20,000 characters and 60,000 UTF-8 bytes. Use text alone or combine up to 50 images, 10 MP4/MOV videos and 10 WAV/MP3 clips. Each video or audio clip is 2–30s, with a separate 30s total per kind. Each reference video adds credits for its actual duration. Images and audio add no credits. Use `--image-workflow image-to-video` with one image for the first frame or two for the first and last frames in order, without video or audio references. Default images are feature references. Synced sound is on by default, use `--no-generated-audio` for silence. For continuation or changes, describe a new shot with `--video` as a feature reference. This returns a new clip without stitching or dedicated edit/extend. Keep the original task ID and `--request-id` after any uncertain submission.
+
+```sh
+makaron video create --video-model magi-2.5 --image-workflow image-to-video --image https://example.org/first.jpg --image https://example.org/last.jpg --script "The paper animals bow together" --duration 5
+```
+
 MAGI-2: choose `--video-model magi-2` for EvoLink text-to-video or multimodal reference generation at 1080p, 4–30 whole seconds. Pass a non-blank `--script` or `--script-file` in every mode. Omit all reference inputs for text-to-video. Images, videos, and audio can be combined in a single reference request. Use `--no-generated-audio` for silent output. Use up to 10 images, 5 videos, and 5 WAV/MP3 audio clips. Each video or audio clip must be 2–30s and each media kind totals at most 30s. Reference images and audio with `<<<media_N>>>` and `<<<audio_N>>>` in the script. Use `--request-id <uuid>` to check the original submission after an ambiguous response.
 
 For new single-clip generation with no model selected, Auto uses Kling 4 Flash for 3–20 seconds, Seedance 2.5 Eco for 21–30 seconds, and HappyWan for 31–45 seconds. Split requests over 45 seconds into clips in a project. For a quote without starting generation, run `makaron price video --model auto --duration 40 --resolution 720p`.

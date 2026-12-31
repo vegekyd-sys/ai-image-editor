@@ -218,6 +218,18 @@ const MODEL_CAPABILITIES: Record<string, VideoModelCapability> = {
     estimatedCostPerSecondUsd: .094, estimatedCostPerSecondUsdByResolution: { '720p': .094 },
     provider: 'evolink-kling4', providerModel: 'kling-v4-flash-reference-to-video',
   },
+  'magi-2.5': {
+    id: 'magi-2.5', label: 'MAGI-2.5', minOutputDuration: 4, maxOutputDuration: 30,
+    maxReferenceVideoDuration: 30, supportsVideoReference: true, supportsBaseVideoEdit: false,
+    referenceVideoSize: { maxFileSizeMb: 200_000_000 / 1024 ** 2, description: 'MP4/MOV, H.264/H.265, 2–30s per clip, ≤30s combined, ≤200 MB per clip' },
+    defaultImageWorkflow: 'reference-to-video', supportsExplicitImageToVideo: true, longVideoChunkSeconds: 30,
+    supportedDurations: Array.from({ length: 27 }, (_, i) => i + 4),
+    maxImageReferences: 50, maxVideoReferences: 10, maxAudioReferences: 10, maxTotalReferences: 70,
+    supportedResolutions: ['1080p'], defaultResolution: '1080p',
+    supportedAspectRatios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'],
+    estimatedCostPerSecondUsd: 0.08, estimatedInputCostUsdPerVideoSecond: 0.05,
+    provider: 'evolink', providerModel: 'magi-2.5-reference-to-video',
+  },
   'magi-2': {
     id: 'magi-2', label: 'MAGI-2', minOutputDuration: 4, maxOutputDuration: 30,
     maxReferenceVideoDuration: 30, supportsVideoReference: true, supportsBaseVideoEdit: false,
@@ -752,6 +764,7 @@ MODEL_CAPABILITIES['bytedance-video-upscale'] = {
 export function normalizeVideoModelId(model?: string | null): string {
   if (!model) return DEFAULT_MODEL_ID
   const normalized = String(model).trim().toLowerCase()
+  if (['magi 2.5', 'magi25', 'magi-2-5'].includes(normalized)) return 'magi-2.5'
   if (['kling-o3', 'kling-o3-video', 'kling-v3-omni', 'kling-3', 'kling-3.0'].includes(normalized)) return 'kling'
   if (['seedance 2.6 flash', 'seedance26-flash', 'seedance-2-6-flash'].includes(normalized)) return 'seedance-2.6-flash'
   if (['seedance 2.6', 'seedance26', 'seedance-2-6'].includes(normalized)) return 'seedance-2.6'
@@ -993,7 +1006,7 @@ function getSeedanceProviderBase(model?: string | null): string | undefined {
 
 export function supportsNativeTextToVideo(model?: string | null): boolean {
   const id = normalizeVideoModelId(model)
-  return (id === 'seedance-2.6' || id === 'seedance-2.6-flash') || id === 'muse-video-2' || id === 'kling-4.5' || isRedberry(id) || id === HAPPYWAN_MODEL || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
+  return (id === 'seedance-2.6' || id === 'seedance-2.6-flash') || id === 'muse-video-2' || id === 'kling-4.5' || isRedberry(id) || id === HAPPYWAN_MODEL || id === 'magi-2.5' || id === 'magi-2' || isKling4FamilyModel(id) || getSeedanceProviderBase(id) != null || id === 'wan-3.0' || id === 'wan-3.0-prime' || id === 'minimax-h3' || id === 'minimax-h3-max' || id === 'fal-h3-max' || id === 'google-omni' || id === 'grok'
 }
 
 export function resolveVideoProviderModel(options: {
@@ -1013,6 +1026,10 @@ export function resolveVideoProviderModel(options: {
     options.hasVideoReference === true ||
     options.hasAudioReference === true
 
+  if (route.model === 'magi-2.5') {
+    if (options.imageWorkflow === 'image-to-video') return 'magi-2.5-image-to-video'
+    return hasReferenceMedia ? route.providerModel : 'magi-2.5-text-to-video'
+  }
   if (route.model === 'magi-2') {
     return hasReferenceMedia ? route.providerModel : 'magi-2-text-to-video'
   }
@@ -1328,6 +1345,7 @@ export function resolveVideoOutputDuration(options: {
     return options.requestedDuration ?? 6
   }
   if (options.requestedDuration != null) return options.requestedDuration
+  if (normalizedModel === 'magi-2.5') return 5
   if (normalizedModel === 'magi-2') return undefined
   if (normalizedModel === 'muse-video-2' || normalizedModel === 'kling-4.5' || normalizedModel === 'minimax-h3-max') return 5
   if (options.operation === 'extend' && normalizeVideoModelId(options.model) === 'google-omni') {
@@ -1452,6 +1470,21 @@ export function validateVideoModelRequest(options: {
     if (options.operation === 'extend' && ((options.imageReferenceCount ?? 0) > 0 || (options.audioReferenceCount ?? 0) > 0)) {
       return 'HappyWan extension accepts video input only.'
     }
+  }
+  if (normalizedModel === 'magi-2.5') {
+    const videos = options.videoReferenceCount ?? Number(Boolean(options.hasVideoReference))
+    const images = options.imageReferenceCount
+    if (options.operation && options.operation !== 'generate' || options.voiceReferenceCount)
+      return 'MAGI-2.5 supports generation only. Use feature references for a new shot, without base edit or extend.'
+    if (options.outputDuration != null && (!Number.isInteger(options.outputDuration) || options.outputDuration < 4 || options.outputDuration > 30))
+      return 'MAGI-2.5 requires 4–30 whole output seconds.'
+    if (options.imageWorkflow === 'image-to-video' && (videos || options.hasVideoReference || options.audioReferenceCount || images != null && (images < 1 || images > 2)))
+      return 'MAGI-2.5 keyframes require one or two images alone.'
+    if (options.imageWorkflow === 'reference-to-video' && images === 0 && !videos && !options.audioReferenceCount)
+      return 'MAGI-2.5 reference mode requires media.'
+    if (options.referenceVideoDuration != null && (options.referenceVideoDuration > 30 || options.referenceVideoDuration < videos * 2)
+        || options.referenceVideoMetas?.some(m => m.durationSec != null && (m.durationSec < 2 || m.durationSec > 30)))
+      return 'MAGI-2.5 reference videos require at least 2s each and at most 30s total.'
   }
   if (normalizedModel === 'magi-2') {
     if (options.outputDuration != null && (!Number.isInteger(options.outputDuration) || options.outputDuration < 4 || options.outputDuration > 30)) {

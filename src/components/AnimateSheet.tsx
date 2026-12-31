@@ -50,7 +50,13 @@ export default function AnimateSheet({
   const isMuse = videoModel === 'muse-video-2';
   const isSeed26 = (videoModel === 'seedance-2.6' || videoModel === 'seedance-2.6-flash');
   const redberry = isRedberry(videoModel);
-  const supportsSource = redberry || isHappyWan || isMuse || isSeed26;
+  const isMagi25 = videoModel === 'magi-2.5';
+  const [magiVideoIds, setMagiVideoIds] = useState<string[]>([]);
+  const audioInput = useRef<HTMLInputElement>(null);
+  const [magiAudio, setMagiAudio] = useState<string[]>([]);
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [audioError, setAudioError] = useState<'invalid' | 'failed' | null>(null);
+  const supportsSource = isMagi25 || redberry || isHappyWan || isMuse || isSeed26;
   const usesReservation = kling45 || supportsSource;
   const [firstFrame, setFirstFrame] = useState(false);
   const [draftId, setDraftId] = useState('');
@@ -60,14 +66,16 @@ export default function AnimateSheet({
   const draft = drafts.find(s => s.id === draftId)?.videoMeta;
   const expired = Boolean(draft?.draftExpiresAt && draft.draftExpiresAt <= Date.now());
   const [operation, setHappyWanOperation] = useState<VideoGenerationOperation>('generate');
-  const happyWanOperation = redberry ? 'generate' : operation;
+  const happyWanOperation = redberry || isMagi25 ? 'generate' : operation;
   const [happyWanSourceId, setHappyWanSourceId] = useState('');
   const [happyWanAudio, setHappyWanAudio] = useState(true);
   const [happyWanAspect, setHappyWanAspect] = useState<VideoAspectRatioInput>('auto');
   const videoRequest = useRef<{ body: string; id: string } | null>(null);
   const submittingVideo = useRef(false);
   const happyWanSources = supportsSource ? snapshots.filter(s => s.type === 'video' && s.videoMeta?.videoUrl && s.videoMeta.duration) : [];
-  const happyWanSource = happyWanSources.find(s => s.id === happyWanSourceId);
+  const magiVideos = isMagi25 ? happyWanSources.filter(s => magiVideoIds.includes(s.id)) : [];
+  const magiSeconds = magiVideos.reduce((sum, s) => sum + s.videoMeta!.duration!, 0);
+  const happyWanSource = isMagi25 ? undefined : happyWanSources.find(s => s.id === happyWanSourceId);
   const happyWanEdit = (isHappyWan || isSeed26) && happyWanOperation === 'edit';
   const happyWanExtend = isHappyWan && happyWanOperation === 'extend';
   const quoteDuration = kling45 ? draft?.duration ?? duration ?? 5 : supportsSource ? (happyWanEdit ? happyWanSource?.videoMeta?.duration : duration ?? 5) : duration;
@@ -95,20 +103,21 @@ export default function AnimateSheet({
   const [inlineImagePreviewLoadedUrl, setInlineImagePreviewLoadedUrl] = useState<string | null>(null);
   const inlineImagePreviewRef = useRef<HTMLSpanElement>(null);
 
-  const allSnapshots = snapshots.filter(s => (!(kling45 || isMuse || isSeed26 || redberry) || s.type !== 'video') && s.imageUrl?.startsWith('http'));
+  const allSnapshots = snapshots.filter(s => (!(kling45 || isMagi25 || isMuse || isSeed26 || redberry) || s.type !== 'video') && s.imageUrl?.startsWith('http'));
   const activeSnapshots = allSnapshots.filter((_, i) => !excludedIndices.has(i));
   const activeUrls = happyWanExtend || draft ? [] : activeSnapshots.filter(s => !usesReservation || s.type !== 'video').map(s => s.imageUrl!);
   const imageCount = activeUrls.length;
   const klingReference = kling45 && !draft && useReferences;
   const imageWorkflow = klingReference ? 'reference-to-video' : undefined;
   const canLockFrames = happyWanOperation === 'generate' && (
-    (isMuse && imageCount === 1) || ((isSeed26 || (redberry && !happyWanSource)) && (imageCount === 1 || imageCount === 2)));
+    (isMuse && imageCount === 1) || ((isSeed26 || (isMagi25 && !magiVideos.length && !magiAudio.length) || (redberry && !happyWanSource)) && (imageCount === 1 || imageCount === 2)));
   const lockFrames = canLockFrames && firstFrame;
   const isMagi2 = videoModel === 'magi-2';
   const tooManyImages = (isMagi2 || usesReservation) && imageCount > (kling45 && !klingReference ? 2 : videoCapability.maxImageReferences ?? 10);
-  const validImageCount = (!klingReference || imageCount > 0) && !tooManyImages && (isMagi2 || usesReservation || imageCount > 0);
+  const invalidMagiRefs = isMagi25 && (magiVideos.length > 10 || magiSeconds > 30 || magiVideos.some(s => s.videoMeta!.duration! < 2));
+  const validImageCount = !invalidMagiRefs && !(isMagi25 && (audioBusy || audioError)) && (!klingReference || imageCount > 0) && !tooManyImages && (isMagi2 || usesReservation || imageCount > 0);
   const [quote, setQuote] = useState<{ key: string; credits: number } | null>(null);
-  const quoteKey = JSON.stringify({ model: videoModel, resolution: draft ? '1080p' : videoResolution, durationSec: quoteDuration, imageCount, imageWorkflow, draftTaskId: draft?.taskId, ...(supportsSource ? { operation: happyWanOperation, referenceVideoDurationSec: happyWanSource?.videoMeta?.duration ?? undefined } : {}), ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
+  const quoteKey = JSON.stringify({ model: videoModel, resolution: draft ? '1080p' : videoResolution, durationSec: quoteDuration, imageCount, imageWorkflow, ...(magiVideos.length ? { videoUrls: magiVideos.map(s => s.videoMeta!.videoUrl) } : {}), draftTaskId: draft?.taskId, ...(supportsSource ? { operation: happyWanOperation, referenceVideoDurationSec: isMagi25 ? magiSeconds : happyWanSource?.videoMeta?.duration ?? undefined } : {}), ...(videoModel === 'fal-h3-max' ? { imageUrls: activeUrls } : {}) });
   useEffect(() => {
     if (isDetail || quoteDuration == null) return;
     const controller = new AbortController();
@@ -188,6 +197,7 @@ export default function AnimateSheet({
       const body = {
         projectId, imageUrls: urls, prompt: draft ? t('animate.k45.promote') : prompt.trim(),
         duration: usesReservation ? quoteDuration : duration, videoModel, videoResolution: draft ? '1080p' : videoResolution,
+        ...(isMagi25 ? { videoUrls: magiVideos.map(s => s.videoMeta!.videoUrl), audioUrls: magiAudio, sourceSnapshotIds: magiVideos.map(s => s.id) } : {}),
         ...(kling45 ? { imageWorkflow, draftTaskId: draft?.taskId,
           aspectRatio: (imageCount && !klingReference) || draft ? undefined : happyWanAspect } : {}),
         ...(supportsSource ? { videoOperation: happyWanOperation, videoUrl: happyWanSource?.videoMeta?.videoUrl,
@@ -218,7 +228,7 @@ export default function AnimateSheet({
     } finally {
       submittingVideo.current = false;
     }
-  }, [prompt, projectId, activeUrls, duration, videoModel, videoResolution, isMagi2, supportsSource, isMuse, isSeed26, lockFrames, quote, quoteKey,
+  }, [prompt, projectId, activeUrls, duration, videoModel, videoResolution, isMagi2, isMagi25, magiVideos, magiAudio, supportsSource, isMuse, isSeed26, lockFrames, quote, quoteKey,
     happyWanOperation, happyWanSource, happyWanAspect, happyWanAudio, draft, draftId, expired, imageCount, klingReference, imageWorkflow, kling45, usesReservation, quoteDuration, validImageCount, onStateChange, t]);
 
   const canGenerate = (!kling45 || !draftId || Boolean(draft)) && !expired && (draft ? status !== 'submitting' && status !== 'polling' : prompt.trim().length > 0 && status === 'ready') && validImageCount && (!kling45 || quote?.key === quoteKey)
@@ -586,7 +596,7 @@ export default function AnimateSheet({
                     {t('animate.imageCount', activeSnapshots.length)}
                   </span>
                 )}
-                {kling45 && !draft && excludedIndices.size > 0 && (
+                {(kling45 || isMagi25) && !draft && excludedIndices.size > 0 && (
                   <button type="button" className="text-xs text-white/70 underline" onClick={() => setExcludedIndices(new Set())}>
                     {t('animate.k45.restore')}
                   </button>
@@ -714,7 +724,7 @@ export default function AnimateSheet({
                   }}>{t('animate.model')}</div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {videoModels.map(m => (
-                      <button key={m.id} onClick={() => onStateChange({ videoModel: m.id, videoResolution: 'auto', ...((m.id === 'seedance-2.6' || m.id === 'seedance-2.6-flash') || m.id === 'muse-video-2' || isRedberry(m.id) || m.id === 'happywan' || m.id === 'kling-4.5' ? { duration: 5 } : {}) })}
+                      <button key={m.id} onClick={() => onStateChange({ videoModel: m.id, videoResolution: 'auto', ...((m.id === 'seedance-2.6' || m.id === 'seedance-2.6-flash') || m.id === 'magi-2.5' || m.id === 'muse-video-2' || isRedberry(m.id) || m.id === 'happywan' || m.id === 'kling-4.5' ? { duration: 5 } : {}) })}
                         style={{
                           flex: '1 1 120px', padding: '8px 12px', borderRadius: 10,
                           border: `1px solid ${videoModel === m.id ? 'rgba(232,121,249,0.5)' : 'rgba(255,255,255,0.08)'}`,
@@ -730,7 +740,7 @@ export default function AnimateSheet({
               )}
 
               {status !== 'submitting' && tooManyImages && (
-                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t(videoModel === 'seedance-2.6-flash' ? 'animate.seed26Flash.limit' : isSeed26 ? 'animate.seed26.limit' : isMuse ? 'animate.muse2.limit' : klingReference ? 'animate.k45.references' : kling45 ? 'animate.k45.limit' : redberry ? 'animate.redberry.limit' : isHappyWan ? 'animate.happywan.referenceLimit' : 'animate.magi2.referenceLimit')}</p>
+                <p role="status" style={{ color: '#f5a0a0', fontSize: '0.74rem', margin: '5px 0 0' }}>{t(isMagi25 ? 'animate.magi25.limit' : videoModel === 'seedance-2.6-flash' ? 'animate.seed26Flash.limit' : isSeed26 ? 'animate.seed26.limit' : isMuse ? 'animate.muse2.limit' : klingReference ? 'animate.k45.references' : kling45 ? 'animate.k45.limit' : redberry ? 'animate.redberry.limit' : isHappyWan ? 'animate.happywan.referenceLimit' : 'animate.magi2.referenceLimit')}</p>
               )}
 
               {/* Resolution selector */}
@@ -791,7 +801,7 @@ export default function AnimateSheet({
               )}
               {supportsSource && status !== 'submitting' && (
                 <div className="mb-3 flex flex-wrap items-end gap-3 text-sm text-white/80">
-                  {!redberry && <label className="grid gap-1">
+                  {!redberry && !isMagi25 && <label className="grid gap-1">
                     {t('animate.happywan.operation')}
                     <select className="rounded-lg border border-white/20 bg-neutral-900 px-2 py-1.5"
                       value={happyWanOperation} onChange={e => { setHappyWanOperation(e.target.value as VideoGenerationOperation); setHappyWanSourceId(''); }}>
@@ -824,13 +834,64 @@ export default function AnimateSheet({
                       </select>
                     </label>
                   )}
+                  {isMagi25 && <>
+                    {happyWanSources.length > 0 && <fieldset className="w-full">
+                      <legend>{t('animate.magi25.videos')}</legend>
+                      <div className="flex flex-wrap gap-x-3">
+                        {happyWanSources.map(s => <label key={s.id} className="flex min-h-9 items-center gap-1">
+                          <input type="checkbox" checked={magiVideoIds.includes(s.id)} onChange={e => {
+                            const checked = e.target.checked;
+                            setMagiVideoIds(ids => checked ? [...ids, s.id] : ids.filter(id => id !== s.id));
+                          }} />
+                          {t('animate.happywan.source')} {snapshots.indexOf(s) + 1} · {t('animate.seconds', seconds(s.videoMeta!.duration!))}
+                        </label>)}
+                      </div>
+                    </fieldset>}
+                    <label className="grid min-w-0 gap-1">
+                      {t('animate.magi25.audio')}
+                      <input ref={audioInput} type="file" accept=".mp3,.wav" multiple disabled={audioBusy} className="max-w-full text-xs"
+                        onChange={async e => {
+                          const files = Array.from(e.currentTarget.files ?? []);
+                          if (!files.length) return;
+                          setMagiAudio([]);
+                          setAudioError(null);
+                          if (files.length > 10 || files.some(file => file.size > 15_000_000 || !/\.(wav|mp3)$/i.test(file.name))) {
+                            setAudioError('invalid');
+                            return;
+                          }
+                          setAudioBusy(true);
+                          try {
+                            const urls = [];
+                            for (const file of files) {
+                              const contentType = /\.wav$/i.test(file.name) ? 'audio/wav' : 'audio/mpeg';
+                              const res = await fetch('/api/storage/upload-url', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ projectId, filename: file.name, uploadKind: 'audio', contentType }) });
+                              if (!res.ok) throw new Error();
+                              const { uploadUrl, publicUrl } = await res.json();
+                              const upload = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: file });
+                              if (!upload.ok) throw new Error();
+                              urls.push(publicUrl);
+                            }
+                            setMagiAudio(urls);
+                          } catch {
+                            setAudioError('failed');
+                          } finally { setAudioBusy(false); }
+                        }} />
+                    </label>
+                    {(audioError || magiAudio.length > 0) && <button type="button" className="underline" onClick={() => {
+                      setMagiAudio([]); setAudioError(null);
+                      if (audioInput.current) audioInput.current.value = '';
+                    }}>{t('animate.magi25.clear')}</button>}
+                    {audioError && <p role="alert">{t(audioError === 'invalid' ? 'animate.magi25.invalid' : 'animate.magi25.failed')}</p>}
+                    <p className="w-full text-xs" role="status" style={{ color: invalidMagiRefs ? '#f5a0a0' : undefined }}>{t('animate.magi25.limit')}</p>
+                  </>}
                   {canLockFrames && (
                     <label className="flex min-h-9 items-center gap-2">
                       <input type="checkbox" checked={firstFrame} onChange={e => setFirstFrame(e.target.checked)} />
-                      {t(isSeed26 || redberry ? 'animate.seed26.frame' : 'animate.muse2.frame')}
+                      {t(isSeed26 || isMagi25 || redberry ? 'animate.seed26.frame' : 'animate.muse2.frame')}
                     </label>
                   )}
-                  {(redberry || isHappyWan || isSeed26) && <label className="flex min-h-9 items-center gap-2">
+                  {(isMagi25 || redberry || isHappyWan || isSeed26) && <label className="flex min-h-9 items-center gap-2">
                     <input type="checkbox" checked={happyWanAudio} onChange={e => setHappyWanAudio(e.target.checked)} />
                     {t('animate.happywan.audio')}
                   </label>}

@@ -35,6 +35,7 @@ Usage:
   --duration <seconds>        Requested output duration for video/audio
   --resolution <tier>         Output resolution (for example 720p or 2K)
   --image-workflow <mode>     Kling 4.5 reference-to-video with --image-count 1–9
+                              MAGI-2.5 image-to-video with --image-count 1–2
   --draft-task-id <id>        Kling 4.5 conversion, with 1080p and the original duration
   --operation <mode>          generate, edit or extend
   --image-count <n>            All input images, including the edit base (default 0)
@@ -50,6 +51,7 @@ Usage:
   --json                      Machine-readable result with per-quote status
 
 Examples:
+  makaron price video --model magi-2.5 --duration 5 --video-reference-count 2 --reference-video-seconds 4.8
   makaron price video --model kling-4-flash --model seedance-2.5-native --duration 5 --resolution 720p
   makaron price image --model flux-3.1-image --resolution 1K --operation generate
   makaron price image --model seedream-5.5 --resolution 2K --operation edit --image-count 3

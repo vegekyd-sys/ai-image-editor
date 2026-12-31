@@ -20,7 +20,7 @@ export function getVideoSnapshotPollIntervalMs(
     return nowMs - createdAtMs < H3_MAX_FAST_POLL_WINDOW_MS
   })
 
-  if (snapshots.length > 0 && snapshots.every(({ videoMeta }) => videoMeta?.model === 'magi-2')) {
+  if (snapshots.length > 0 && snapshots.every(({ videoMeta }) => videoMeta?.model === 'magi-2' || videoMeta?.model === 'magi-2.5')) {
     return 10_000
   }
   return hasFreshH3MaxTask

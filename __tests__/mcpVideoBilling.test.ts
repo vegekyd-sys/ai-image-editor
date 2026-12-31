@@ -184,3 +184,19 @@ it.each(['4k', '4k-hdr'] as const)('Redberry Turbo %s discloses, reserves once a
   })
   expect(mocks.create).not.toHaveBeenCalled()
 })
+
+it('caps MAGI-2.5 before admission and replays the original quote and provider route', async () => {
+  const job = { ...input, videoModel: 'magi-2.5', videoUrls: ['https://example.com/clip.mp4'] }
+  const quote = { credits: 128, referenceVideoDurationSec: 4.8, durationSec: 5 }
+  mocks.quote.mockResolvedValue(quote)
+  expect(await submitMcpVideo({ ...job, maxCredits: 127 }, owner)).toMatchObject({ success: false })
+  expect(mocks.rpc).not.toHaveBeenCalled()
+  expect(await submitMcpVideo({ ...job, maxCredits: 128 }, owner)).toMatchObject({ success: true, billingQuote: quote })
+  const reservation = mocks.rpc.mock.calls[0][1]
+  mocks.previous.mockResolvedValue({ data: { fingerprint: reservation.p_fingerprint, task_id: 'prior', status: 'completed', quote } })
+  mocks.create.mockClear()
+  const replay = await submitMcpVideo({ ...job, billingRequestId: reservation.p_id }, owner)
+  expect(replay).toMatchObject({ taskId: 'prior', provider: 'evolink', providerModel: 'magi-2.5-reference-to-video', billingQuote: quote })
+  expect(mocks.create).not.toHaveBeenCalled()
+  expect(mocks.rpc).toHaveBeenCalledTimes(2)
+})

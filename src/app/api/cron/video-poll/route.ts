@@ -109,7 +109,7 @@ export async function GET(req: NextRequest) {
       continue
     }
     const isHappyWan = happyWanTaskProvider(vm.taskId)
-    let needsPermanentSource = redberryTaskModel(vm.taskId) || vm.taskId.startsWith('sd26-') || vm.taskId.startsWith('muse2-') || vm.model === 'magi-2' || isHappyWan
+    let needsPermanentSource = redberryTaskModel(vm.taskId) || vm.taskId.startsWith('sd26-') || vm.taskId.startsWith('muse2-') || vm.model === 'magi-2' || vm.model === 'magi-2.5' || isHappyWan
     const createdAt = vm.createdAt || snap.created_at
     const createdAtMs = new Date(createdAt).getTime()
     const age = Number.isFinite(createdAtMs) ? Date.now() - createdAtMs : 0
@@ -137,7 +137,7 @@ export async function GET(req: NextRequest) {
         result = await getMuleRouterVideoTask(vm.taskId)
       } else if (vm.taskId.startsWith('task-unified-')) {
         const { getEvolinkTask } = await import('@/lib/evolink')
-        result = await getEvolinkTask(vm.taskId)
+        result = await getEvolinkTask(vm.taskId, vm.model === 'magi-2.5' ? vm.providerModel ?? 'magi-2.5-' : undefined)
       } else if (vm.taskId.startsWith('cgt-')) {
         const { getSeedanceTask } = await import('@/lib/seedance')
         result = await getSeedanceTask(vm.taskId)
@@ -168,7 +168,7 @@ export async function GET(req: NextRequest) {
         result = await getKlingTask(vm.taskId)
       }
 
-      if ((isHappyWan || redberryTaskModel(vm.taskId)) && ownerUserId && (result.status === 'completed' || result.status === 'failed')) {
+      if ((vm.model === 'magi-2.5' || isHappyWan || redberryTaskModel(vm.taskId)) && ownerUserId && (result.status === 'completed' || result.status === 'failed')) {
         await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, vm.taskId, result.status)
       }
       if (result.status === 'failed') {

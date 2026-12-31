@@ -77,7 +77,7 @@ function persistProviderVideoAfterResponse(options: {
       if (!buffer) return
 
       const { probeMP4Dimensions, probeMP4Duration } = await import('@/lib/mp4-probe')
-      const needsPermanentSource = ['magi-2', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan'].includes(options.videoMeta.model ?? '')
+      const needsPermanentSource = ['magi-2.5', 'magi-2', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan'].includes(options.videoMeta.model ?? '')
       const measured = probeMP4Dimensions(buffer)
       if (needsPermanentSource && !measured) return
       const dims = measured || { width: 1080, height: 1920 }
@@ -174,7 +174,7 @@ export async function GET(
     }
 
     // If already completed with permanent URL, return immediately (no provider call)
-    const needsPermanentSource = ['magi-2', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan', 'seedance-2.6', 'seedance-2.6-flash'].includes(videoMeta.model ?? '')
+    const needsPermanentSource = ['magi-2.5', 'magi-2', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan', 'seedance-2.6', 'seedance-2.6-flash'].includes(videoMeta.model ?? '')
     if (videoMeta.status === 'completed' && videoMeta.videoUrl && (!needsPermanentSource || isPermanentUrl(videoMeta.videoUrl))) {
       const isPermanent = isPermanentUrl(videoMeta.videoUrl)
       const isRemotionExport = videoMeta.taskId?.startsWith('remotion-export-') === true
@@ -290,7 +290,7 @@ export async function GET(
       result = await getMuleRouterVideoTask(videoMeta.taskId)
     } else if (isEvolink) {
       const { getEvolinkTask } = await import('@/lib/evolink')
-      result = await getEvolinkTask(videoMeta.taskId)
+      result = await getEvolinkTask(videoMeta.taskId, videoMeta.model === 'magi-2.5' ? videoMeta.providerModel ?? 'magi-2.5-' : undefined)
     } else if (isSeedance) {
       const { getSeedanceTask } = await import('@/lib/seedance')
       result = await getSeedanceTask(videoMeta.taskId)
@@ -343,7 +343,7 @@ export async function GET(
       result = await getKlingTask(videoMeta.taskId)
     }
 
-    if ((redberryTaskModel(videoMeta.taskId) || happyWanTaskProvider(videoMeta.taskId)) && (result.status === 'completed' || result.status === 'failed')) {
+    if ((videoMeta.model === 'magi-2.5' || redberryTaskModel(videoMeta.taskId) || happyWanTaskProvider(videoMeta.taskId)) && (result.status === 'completed' || result.status === 'failed')) {
       await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(ownerUserId, videoMeta.taskId, result.status)
     }
     if (result.status === 'completed' && result.videoUrl) {

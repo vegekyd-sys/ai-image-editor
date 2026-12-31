@@ -40,8 +40,8 @@ export function validateVideoScript(opts: {
   if (retirementError || motionControl) return retirementError || RETIRED_KLING_MESSAGE
 
   const capability = getVideoModelCapability(model)
-  if (capability.id === 'magi-2') {
-    const promptError = validateMagi2Prompt(prompt)
+  if (capability.id === 'magi-2' || capability.id === 'magi-2.5') {
+    const promptError = validateMagi2Prompt(prompt, capability.id)
     if (promptError) return promptError
   }
   const providerManagedAdaptiveDuration = ['seedance-2.5', 'seedance-2.5-eco'].includes(normalizeVideoModelId(model))
@@ -85,14 +85,14 @@ export function validateVideoScript(opts: {
     Array.from(prompt.matchAll(/<<<(?:image|media)_(\d+)>>>/g), m => Number(m[1]))
   )]
 
-  const explicitImagesRequired = !['seedance-2.6', 'seedance-2.6-flash', 'muse-video-2', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan', 'kling-4.5'].includes(capability.id) || Boolean(opts.imageRefs?.length)
+  const explicitImagesRequired = !['magi-2.5', 'seedance-2.6', 'seedance-2.6-flash', 'muse-video-2', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan', 'kling-4.5'].includes(capability.id) || Boolean(opts.imageRefs?.length)
   if (refs.length === 0 && availableMediaIndices.length > 0 && !videoRefUrl && explicitImagesRequired) {
     const markers = availableMediaIndices.map(index => `<<<media_${index}>>>`).join(', ')
     return `Your script doesn't reference any media with <<<media_N>>> format, but ${availableMediaIndices.length} items are available. You MUST use ${markers} in your prompt to reference them. The video model needs these markers to know which image to use where.`
   }
 
   if (
-    !['redberry-1.0', 'redberry-1.0-turbo', 'happywan', 'seedance-2.6', 'seedance-2.6-flash', 'muse-video-2'].includes(capability.id) &&
+    !['magi-2.5', 'redberry-1.0', 'redberry-1.0-turbo', 'happywan', 'seedance-2.6', 'seedance-2.6-flash', 'muse-video-2'].includes(capability.id) &&
     capability.maxImageReferences != null &&
     refs.length > capability.maxImageReferences
   ) {

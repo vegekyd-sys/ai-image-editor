@@ -103,6 +103,8 @@ const result = await client.callTool({
 
 ### `makaron_create_video`
 
+显式选择 `videoModel: "magi-2.5"`，使用 `operation: "generate"`。EvoLink 支持 1080p、4–30 整秒，默认 5 秒并生成同步声音。可用 `generateAudio: false` 关闭声音。纯文字省略素材，`imageWorkflow: "image-to-video"` 配合 1–2 张图依次锁定首尾帧。默认参考模式可混用 `images`、`videoUrls`、`audioUrls`，分别上限 50、10、10。视频和音频每段 2–30 秒，各自合计不超过 30 秒。视频额外按实测总时长计费。续写或改画面使用参考生成新片段，不支持专用编辑、延长或自动拼接。使用稳定的 `billingRequestId` 和可选 `maxCredits`，结果不明时仅回查原任务。
+
 显式选择 `videoModel="kling-4.5"` 使用 Kling 4.5 Preview。时长 3–45 整秒，默认 5 秒、480p 草稿。文生用空 images，首尾帧按顺序传一到两张图，均走 EvoLink，不支持单独尾帧。首尾帧比例跟随图片。
 
 多图参考设 `imageWorkflow="reference-to-video"`，仅这一路新生成走 fal。开头可能显示参考图拼贴，会占用视频时长。images 传 1–9 张 JPG/PNG（每边至少 300px，比例 2:5–5:2，单张不超过 30 MB），按数组顺序用 `@Image1`、`@Image2` 等绑定，禁止视频或音频输入。询价传 `image_workflow` 和 `image_count`。直接出片选 1080p。

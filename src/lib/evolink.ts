@@ -30,6 +30,7 @@ export interface EvolinkTaskInput {
 }
 
 export interface EvolinkTaskResult {
+  model?: string
   draftExpiresAt?: number
   taskId: string
   status: 'pending' | 'processing' | 'completed' | 'failed'
@@ -89,7 +90,7 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
   const model = requestedModel || (hasReferenceMedia
     ? 'seedance-2.0-fast-reference-to-video'
     : 'seedance-2.0-fast-text-to-video')
-  const isMagi2 = model.startsWith('magi-2-')
+  const isMagi2 = /^magi-2(?:\.5)?-/.test(model)
   const magiPayload = isMagi2 ? buildMagi2Payload({ ...input, model }) : undefined
   const isFlash = model.startsWith('seedance-2.5-flash-')
   const isSeedance25 = model.startsWith('seedance-2.5-') && !isFlash
@@ -164,6 +165,8 @@ export async function createEvolinkTask(input: EvolinkTaskInput): Promise<string
   if ((isMagi2 || isSeed26) && (typeof taskId !== 'string' || !/^task-unified-[\w-]+$/.test(taskId))) {
     throw new Error('EvoLink task receipt missing; outcome unknown. Keep the original request for reconciliation.')
   }
+  if (model.startsWith('magi-2.5-') && data.model != null && data.model !== model)
+    throw new Error(`Unexpected EvoLink submission model. Reconcile original task ${taskId}. Do not resubmit.`)
   if (!taskId) {
     throw new Error(`Evolink API did not return task id: ${JSON.stringify(data)}`)
   }
@@ -193,15 +196,21 @@ export async function getEvolinkTask(taskId: string, expectedModelPrefix?: strin
   const data = await response.json()
 
   if (exactFamily && (data.id !== taskId || !exactFamily.test(data.model))) throw new Error('Unexpected EvoLink model. Retry original status.')
+  if (expectedModelPrefix?.startsWith('magi-2.5-') && expectedModelPrefix !== 'magi-2.5-' && data.model !== expectedModelPrefix)
+    throw new Error('Unexpected EvoLink task receipt. Check the original task again.')
   if (expectedModelPrefix && (data.id !== taskId || typeof data.model !== 'string' || !data.model.startsWith(expectedModelPrefix))) {
     throw new Error('Unexpected EvoLink task receipt. Check the original task again.')
   }
-  if (typeof data.model === 'string' && data.model.startsWith('magi-2-') && data.status === 'completed'
+  const isMagi25 = typeof data.model === 'string' && data.model.startsWith('magi-2.5-')
+  if (isMagi25 && (data.id !== taskId || !/^magi-2\.5-(text|image|reference)-to-video$/.test(data.model)))
+    throw new Error('Unexpected MAGI-2.5 receipt. Check the original task again.')
+  if (typeof data.model === 'string' && /^magi-2(?:\.5)?-/.test(data.model) && data.status === 'completed'
     && (typeof data.results?.[0] !== 'string' || !data.results[0].startsWith('https://'))) {
     throw new Error('EvoLink MAGI-2 completed without a playable video URL.')
   }
   const status: EvolinkTaskResult['status'] =
     data.status === 'completed' ? 'completed'
+    : isMagi25 && ['expired', 'rejected'].includes(data.status) ? 'failed'
     : ['failed', 'cancelled', 'canceled'].includes(data.status) ? 'failed'
     : data.status === 'processing' ? 'processing'
     : 'pending'
@@ -211,5 +220,5 @@ export async function getEvolinkTask(taskId: string, expectedModelPrefix?: strin
   const errorCode = typeof data.error?.code === 'string' ? data.error.code : undefined
 
   const draftExpiresAt = typeof data.draft_expires_at === 'string' ? Date.parse(data.draft_expires_at) : NaN
-  return { taskId, status, videoUrl, error, ...(Number.isFinite(draftExpiresAt) ? { draftExpiresAt } : {}), ...(errorCode ? { errorCode } : {}) }
+  return { taskId, status, videoUrl, error, ...(isMagi25 ? { model: data.model } : {}), ...(Number.isFinite(draftExpiresAt) ? { draftExpiresAt } : {}), ...(errorCode ? { errorCode } : {}) }
 }

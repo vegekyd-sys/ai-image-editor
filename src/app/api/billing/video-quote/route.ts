@@ -13,6 +13,7 @@ export async function POST(req: Request) {
     imageWorkflow: z.enum(['reference-to-video', 'image-to-video']).optional(),
     draftTaskId: z.string().regex(kling45TaskPattern).optional(),
     model: z.string(), resolution: z.enum(['auto','360p','480p','720p','768p','1080p','2k','4k','4k-hdr']),
+    videoUrls: z.array(z.string().url().max(8192).startsWith('https://')).min(1).max(10).optional(),
     imageUrls: z.array(z.string().url()).max(9).optional(),
     contentFilter: z.boolean().optional(),
     durationSec: z.number().positive().max(120), imageCount: z.number().int().nonnegative().max(100),
@@ -24,14 +25,21 @@ export async function POST(req: Request) {
   const selection = resolveRequestedVideoGeneration({ model: data.model, duration: data.durationSec, operation: data.operation })
   if (selection.model === undefined) return NextResponse.json({ error: selection.error }, { status: 400 })
   const model = selection.model
-  if (model === 'seedance-2.6-flash' && data.contentFilter === false)
+  if (data.videoUrls) {
+    if (model !== 'magi-2.5') return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
+    const { measureMagi25Videos } = await import('@/lib/magi25-preflight')
+    const measured = await measureMagi25Videos(data.videoUrls)
+    if (measured.length !== data.videoUrls.length) return NextResponse.json({ error: 'invalid_reference' }, { status: 400 })
+    data.referenceVideoDurationSec = measured.reduce((sum, meta) => sum + meta.durationSec!, 0)
+  }
+  if ((model === 'magi-2.5' || model === 'seedance-2.6-flash') && data.contentFilter === false)
     return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
   if (model === 'kling-4.5' && data.imageUrls && data.imageCount !== data.imageUrls.length)
     return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
   const route = resolveVideoGenerationRoute({ model, resolution: data.resolution, imageWorkflow: data.imageWorkflow, draftTaskId: data.draftTaskId })
   if (data.draftTaskId && (data.imageWorkflow || model !== 'kling-4.5' || route.resolution !== '1080p' || data.imageCount || data.imageUrls?.length))
     return NextResponse.json({ error: 'invalid_quote' }, { status: 400 })
-  const error = isRedberry(model) || data.model === 'auto' || (model === 'seedance-2.6' || model === 'seedance-2.6-flash') || model === 'muse-video-2' || model === 'kling-4.5' ? validateVideoModelRequest({
+  const error = model === 'magi-2.5' || isRedberry(model) || data.model === 'auto' || (model === 'seedance-2.6' || model === 'seedance-2.6-flash') || model === 'muse-video-2' || model === 'kling-4.5' ? validateVideoModelRequest({
     model, resolution: data.resolution, outputDuration: data.durationSec, operation: data.operation,
     imageWorkflow: data.imageWorkflow, imageReferenceCount: data.imageCount, hasVideoReference: (data.referenceVideoDurationSec ?? 0) > 0,
     referenceVideoDuration: data.referenceVideoDurationSec,

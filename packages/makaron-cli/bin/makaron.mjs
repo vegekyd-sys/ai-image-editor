@@ -97,6 +97,7 @@ const VIDEO_MODEL_LABELS = {
   'kling-4.5': 'Kling 4.5 Preview',
   'kling-4': 'Kling 4.0',
   'kling-4-flash': 'Kling 4.0 Flash',
+  'magi-2.5': 'MAGI-2.5 (EvoLink)',
   'magi-2': 'MAGI-2 (EvoLink)',
   'redberry-1.0': 'Redberry 1.0 (MioRouter)',
   'redberry-1.0-turbo': 'Redberry 1.0 Turbo (MioRouter)',
@@ -2231,7 +2232,7 @@ Inputs:
 Generation options:
   --video-model <id>        seedance-fast, seedance-mini, seedance, seedance-2.5-flash, seedance-2.5,
                             seedance-2.5-eco (upscaled), seedance-2.5-native (high-cost native 4k: quote before submission),
-                            wan-3.0, wan-3.0-prime, redberry-1.0, redberry-1.0-turbo, kling-4, kling-4-flash, seedance-2.6, seedance-2.6-flash, muse-video-2, happywan, magi-2, grok, google-omni,
+                            wan-3.0, wan-3.0-prime, redberry-1.0, redberry-1.0-turbo, kling-4, kling-4-flash, seedance-2.6, seedance-2.6-flash, muse-video-2, happywan, magi-2.5, magi-2, grok, google-omni,
                             minimax-h3, minimax-h3-max, fal-h3-max, or sync-lipsync-v3.
   --duration <seconds>      Output duration supported by the selected model.
                             Auto generation uses Kling 4 Flash through 20s,
@@ -2273,6 +2274,11 @@ Recent model choices:
   redberry-1.0-turbo  Also native 4k (SDR) and 4k-hdr. Quote first without --max-credits.
   happywan      Alibaba Model Studio Standard, 480p/720p/1080p, whole 2–45s, native audio,
                 multimodal references, source-length edit and forward extension.
+  magi-2.5      EvoLink 1080p, 4–30s (default 5s). Text only or up to 50 images,
+                10 videos and 10 WAV/MP3 clips. Each clip 2–30s, ≤30s per kind.
+                Video seconds add credits. For a first and optional last frame use
+                --image-workflow image-to-video and 1–2 images alone. Generate only.
+                For a new follow-up shot use --video. Use --no-generated-audio for silence.
   magi-2        Sand AI MAGI-2 via EvoLink: 1080p, 4–30s; text-to-video or up to
                  10 images, 5 videos and 5 WAV/MP3 audio references in one request.
                  Video and audio: 2–30s each, 30s total per kind. Non-blank script required.
@@ -2289,7 +2295,7 @@ Recent model choices:
   --image-workflow <id> Muse Video 2 uses references by default or image-to-video for one first frame.
                         Seedance 2.5 Flash: reference-to-video (default) or image-to-video (1-2 first/last frames).
   --request-id <uuid> Reuse this ID with identical arguments to recover the original billed task.
-  --max-credits <integer> Optional spending ceiling for Seedance 2.6, Muse Video 2 and HappyWan. Native 4K quotes first when omitted.
+  --max-credits <integer> Optional spending ceiling for MAGI-2.5, Seedance 2.6, Muse Video 2 and HappyWan. Native 4K quotes first when omitted.
   seedance-2.5-native Native 480p/720p/1080p/4k; 4k is high-cost, explicit opt-in only.
   seedance-2.5    Defaults to Eco; 4-30s; 1080p default, 720p/2k/4k; multimodal refs.
   seedance-2.5-eco  480p generation → ByteDance Fast; 1080p default, 2k/4k.
@@ -3848,7 +3854,9 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     }
     if (maxCredits != null && (!Number.isSafeInteger(maxCredits) || maxCredits <= 0)) { console.error('--max-credits must be a positive integer.'); process.exit(1); }
     const isFlash = selectedVideoModel === 'seedance-2.5-flash';
-    const isMagi2 = selectedVideoModel === 'magi-2';
+    const isMagi25 = selectedVideoModel === 'magi-2.5';
+    const isMagi2 = isMagi25 || selectedVideoModel === 'magi-2';
+    const magiLabel = isMagi25 ? 'MAGI-2.5' : 'MAGI-2';
     const isSeed26 = (selectedVideoModel === 'seedance-2.6' || selectedVideoModel === 'seedance-2.6-flash');
     const isMuse = selectedVideoModel === 'muse-video-2';
     const kling45 = selectedVideoModel === 'kling-4.5';
@@ -3893,7 +3901,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     const kling4MaxSeconds = isKling4Flash ? 20 : 30;
     const supportsNativeTextToVideo = redberry || isSeed26 || isMuse || kling45 || isHappyWan || isMagi2 || isKling4 || isSeedanceModel || isWan30 || isMinimaxH3 || isFalH3Max || isFalReference || isGrok || isGoogleOmni;
     if ((!isMagi2 && !script) || (!images.length && !videos.length && !audios.length && !referenceVoices.length && !supportsNativeTextToVideo)) {
-      console.error('Usage: makaron video create --script "..." [--image <url>] [--video <file|url>] [--audio <file|url>] [--duration 30] [--video-model seedance-2.5|wan-3.0|wan-3.0-prime|kling-4|kling-4-flash|magi-2|minimax-h3|minimax-h3-max]');
+      console.error('Usage: makaron video create --script "..." [--image <url>] [--video <file|url>] [--audio <file|url>] [--duration 30] [--video-model seedance-2.5|wan-3.0|wan-3.0-prime|kling-4|kling-4-flash|magi-2.5|magi-2|minimax-h3|minimax-h3-max]');
       process.exit(1);
     }
     if (legacySeed != null && (!isMagi2 || !legacySeed)) { console.error('--seed is unavailable.'); process.exit(1); }
@@ -3946,15 +3954,24 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
     }
     if (isMagi2) {
       script = script.trim();
-      if (!script || Array.from(script).length > 15_000) { console.error('MAGI-2 requires a non-blank --script or --script-file of at most 15,000 characters.'); process.exit(1); }
-      if (legacySeed != null) console.error('Warning: EvoLink MAGI-2 ignores --seed.');
+      if (isMagi25 && (!script || Array.from(script).length > 20_000 || Buffer.byteLength(script) > 60_000)) { console.error('MAGI-2.5 requires a non-blank script up to 20,000 characters and 60,000 bytes.'); process.exit(1); }
+      if (!isMagi25 && (!script || Array.from(script).length > 15_000)) { console.error('MAGI-2 requires a non-blank --script or --script-file of at most 15,000 characters.'); process.exit(1); }
+      if (legacySeed != null) console.error(`Warning: EvoLink ${magiLabel} ignores --seed.`);
       const ratios = ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
-      if (aspectRatio && !ratios.includes(aspectRatio)) { console.error('MAGI-2 supports these --aspect values: ' + ratios.join(', ') + '.'); process.exit(1); }
-      if (imageWorkflow && imageWorkflow !== 'reference-to-video') { console.error('MAGI-2 accepts text or multimodal references. Pass reference media directly.'); process.exit(1); }
-      if (images.length > 10 || videos.length > 5 || audios.length > 5) { console.error('MAGI-2 accepts up to 10 images, 5 videos and 5 audio references.'); process.exit(1); }
-      if (duration != null && (!Number.isInteger(duration) || duration < 4 || duration > 30)) { console.error('MAGI-2 duration must be an integer from 4 to 30 seconds.'); process.exit(1); }
-      if (videoResolution && !['auto', '1080p'].includes(videoResolution)) { console.error('MAGI-2 supports 1080p only.'); process.exit(1); }
-      if ((videoOperation && videoOperation !== 'generate') || extendDirection || outputFormat === 'mov' || keepOriginalSound || webSearch) { console.error('MAGI-2 supports generate with feature references and optional native audio.'); process.exit(1); }
+      if (aspectRatio && !ratios.includes(aspectRatio)) { console.error(`${magiLabel} supports these --aspect values: ` + ratios.join(', ') + '.'); process.exit(1); }
+      if (isMagi25) {
+        if (imageWorkflow && !['reference-to-video', 'image-to-video'].includes(imageWorkflow)
+          || imageWorkflow === 'image-to-video' && (!images.length || images.length > 2 || videos.length || audios.length)
+          || imageWorkflow === 'reference-to-video' && !images.length && !videos.length && !audios.length) {
+          console.error('MAGI-2.5 needs one or two images alone for keyframes, or at least one input for references.'); process.exit(1);
+        }
+        if (images.length > 50 || videos.length > 10 || audios.length > 10) { console.error('MAGI-2.5 accepts up to 50 images, 10 videos and 10 audio clips.'); process.exit(1); }
+      }
+      if (!isMagi25 && imageWorkflow && imageWorkflow !== 'reference-to-video') { console.error('MAGI-2 accepts text or multimodal references. Pass reference media directly.'); process.exit(1); }
+      if (!isMagi25 && (images.length > 10 || videos.length > 5 || audios.length > 5)) { console.error('MAGI-2 accepts up to 10 images, 5 videos and 5 audio references.'); process.exit(1); }
+      if (duration != null && (!Number.isInteger(duration) || duration < 4 || duration > 30)) { console.error(`${magiLabel} duration must be an integer from 4 to 30 seconds.`); process.exit(1); }
+      if (videoResolution && !['auto', '1080p'].includes(videoResolution)) { console.error(`${magiLabel} supports 1080p only.`); process.exit(1); }
+      if ((videoOperation && videoOperation !== 'generate') || extendDirection || outputFormat === 'mov' || keepOriginalSound || webSearch) { console.error(`${magiLabel} supports generate with feature references and optional native audio.`); process.exit(1); }
     }
     if (isKling4 && (images.length > 10 || videos.length > 5 || audios.length)) { console.error(`${kling4Label} accepts at most 10 images and 5 videos, with no audio references.`); process.exit(1); }
     if (isKling4 && duration != null && (!Number.isInteger(duration) || duration < 3 || duration > kling4MaxSeconds)) { console.error(`${kling4Label} output duration must be an integer from 3 to ${kling4MaxSeconds} seconds.`); process.exit(1); }
@@ -4012,6 +4029,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       const uploadedByPath = new Map(localImages.map((image, index) => [image, uploadedImages[index]]));
       images = images.map(image => isHttpUrl(image) ? image : uploadedByPath.get(image)).filter(Boolean);
     }
+    let magiVideoSeconds = 0, magiAudioSeconds = 0;
     const videoUrls = [];
     let inputVideoMeta = null;
     for (const video of videos) {
@@ -4052,7 +4070,8 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       if (!valid.ok) { console.error(`❌ ${valid.error}`); process.exit(1); }
       if (isSeed26 && valid.meta.duration < 2) { console.error('Seedance 2.6 needs at least 2s per video.'); process.exit(1); }
       if (isMuse && valid.meta.duration < 4) { console.error('Muse needs at least 4 seconds per input video.'); process.exit(1); }
-      if (isMagi2 && valid.meta.duration < 2) { console.error('MAGI-2 reference videos must each be at least 2 seconds.'); process.exit(1); }
+      if (isMagi25 && (magiVideoSeconds += valid.meta.duration) > 30) { console.error('MAGI-2.5 reference videos exceed 30 seconds total.'); process.exit(1); }
+      if (isMagi2 && valid.meta.duration < 2) { console.error(`${magiLabel} reference videos must each be at least 2 seconds.`); process.exit(1); }
       inputVideoMeta ||= valid.meta;
       process.stderr.write(`📹 Uploading ${path.basename(video)} (${(fs.statSync(video).size/1024/1024).toFixed(1)}MB)...\n`);
       const uploaded = await uploadFileViaSignedUrl(baseUrl, headers, undefined, video, valid.mime);
@@ -4065,7 +4084,8 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       if (isHttpUrl(audio)) { audioUrls.push(audio); continue; }
       const valid = validateAudioReferenceFile(audio, { maxDuration: isSeed26 ? 30 : isMuse ? Infinity : (redberry || isHappyWan) ? 45 : isSyncLipsync ? 60 : isMagi2 || isSeedance25 || isFlash ? 30 : MAX_AUDIO_REFERENCE_DURATION });
       if (!valid.ok) { console.error(`❌ ${valid.error}`); process.exit(1); }
-      if (isMagi2 && (valid.meta.duration < 2 || valid.meta.duration > 30 || valid.meta.fileSizeBytes > 15_000_000)) { console.error('MAGI-2 audio references must be 2–30 seconds and at most 15 MB each.'); process.exit(1); }
+      if (isMagi25 && ((magiAudioSeconds += valid.meta.duration) > 30 || !/\.(wav|mp3)$/i.test(audio))) { console.error('MAGI-2.5 accepts WAV/MP3 up to 30 seconds total.'); process.exit(1); }
+      if (isMagi2 && (valid.meta.duration < 2 || valid.meta.duration > 30 || valid.meta.fileSizeBytes > 15_000_000)) { console.error(`${magiLabel} audio references must be 2–30 seconds and at most 15 MB each.`); process.exit(1); }
       process.stderr.write(`🎵 Uploading ${path.basename(audio)}...\n`);
       const uploaded = await uploadFileViaSignedUrl(baseUrl, headers, undefined, audio, valid.mime, { uploadKind: 'audio' });
       if (!uploaded) process.exit(1);
@@ -4092,7 +4112,7 @@ if (!command || command === '--help' || command === '-h' || command === 'help') 
       vArgs.billingRequestId = billingRequestId || randomUUID();
       process.stderr.write(`Billing request: ${vArgs.billingRequestId}\n`);
     } else if (billingRequestId) vArgs.billingRequestId = billingRequestId;
-    if (inputVideoMeta?.duration) vArgs.referenceVideoDuration = inputVideoMeta.duration;
+    if (!isMagi25 && inputVideoMeta?.duration) vArgs.referenceVideoDuration = inputVideoMeta.duration;
     const effectiveDuration = redberry || isSeed26 || isMuse ? duration : resolvedOperation === 'edit' ? undefined : duration || (!isMagi2 && !isHappyWan && inputVideoMeta?.duration ? Math.min(providerMaxDuration, Math.round(inputVideoMeta.duration)) : undefined);
     if (effectiveDuration) vArgs.duration = effectiveDuration;
     if (aspectRatio) vArgs.aspectRatio = aspectRatio;

@@ -7,7 +7,7 @@ import { createVideo, type CreateVideoInput, type CreateVideoResult } from '@/li
 import { getVideoStatus } from '@/lib/skills/get-video-status'
 import { isGrokSubscriptionAllowedUser } from '@/lib/grok-subscription'
 import { native4kQuoteResult, native4kNeedsDisclosure } from './seedance25-native4k'
-import { isSeedance25Native4k, normalizeVideoModelId } from '@/lib/video-model-capabilities'
+import { isSeedance25Native4k, normalizeVideoModelId, resolveVideoProviderModel } from '@/lib/video-model-capabilities'
 import { isBillingEnabled, recordSubscriptionUsage, requireCredits } from './credits'
 import { resolveBillingAttribution } from './attribution'
 import { quoteVideo, type MediaQuote, type VideoQuoteInput } from './media-pricing'
@@ -34,7 +34,13 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
   const model = normalizeVideoModelId(input.videoModel)
   const redberry = isRedberry(model)
   const isHappyWan = model === 'happywan'
-  const requiresReservation = kling45 || isMuseOrSeed26 || isHappyWan || redberry
+  const magi25 = model === 'magi-2.5'
+  const magiReceipt = (quote?: MediaQuote) => magi25 ? {
+    provider: 'evolink', videoModel: model, outputDuration: quote?.durationSec, billingQuote: quote,
+    providerModel: resolveVideoProviderModel({ model, imageWorkflow: input.imageWorkflow, imageReferenceCount: quote?.imageCount,
+      hasVideoReference: Boolean(quote?.referenceVideoDurationSec), hasAudioReference: Boolean(input.audioUrls?.length) }),
+  } : {}
+  const requiresReservation = magi25 || kling45 || isMuseOrSeed26 || isHappyWan || redberry
   // The returned ID must be reusable even when the first call omitted it.
   // Normalize top-level key order so equivalent requests hash identically.
   const parameters = Object.fromEntries(Object.entries({ ...input, userId: owner.userId, toolName: owner.toolName })
@@ -52,6 +58,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
       if (input.retake) return createVideo({ ...input, userId: owner.userId });
       if (previous.fingerprint !== fingerprint) throw new Error('Billing request conflict: parameters changed.')
       return { success: Boolean(previous.task_id), taskId: previous.task_id ?? undefined,
+        ...magiReceipt(previous.quote),
         ...(kling45 ? { provider: kling45Provider(previous.task_id), videoModel: 'kling-4.5', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
         ...(isMuseOrSeed26 ? { provider: isSeed26 ? 'evolink-seedance26' : 'fal-muse', videoModel: isSeed26 ? normalizeVideoModelId(input.videoModel) : 'muse-video-2', outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
         ...(redberry ? { provider: 'miorouter', providerModel: REDBERRY_MODELS[model], videoModel: model, outputDuration: previous.quote?.durationSec, billingQuote: previous.quote } : {}),
@@ -79,9 +86,10 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
       throw new Error('Native 4K cost disclosure required before submission.')
     }
     if (requiresReservation && input.maxCredits != null && quote.credits > input.maxCredits) {
-      throw new Error(`${kling45 ? "Kling 4.5" : isSeed26 ? "Seedance 2.6" : isMuseOrSeed26 ? "Muse Video 2" : redberry ? "Redberry" : "HappyWan"} costs ${quote.credits} credits, above the approved maximum of ${input.maxCredits}. Refresh the quote before generating.`)
+      throw new Error(`${magi25 ? "MAGI-2.5" : kling45 ? "Kling 4.5" : isSeed26 ? "Seedance 2.6" : isMuseOrSeed26 ? "Muse Video 2" : redberry ? "Redberry" : "HappyWan"} costs ${quote.credits} credits, above the approved maximum of ${input.maxCredits}. Refresh the quote before generating.`)
     }
     if (!billingEnabled && isMuseOrSeed26) throw new Error(isSeed26 ? 'Seedance 2.6 requires billing.' : 'Muse Video 2 requires billing.')
+    if (!billingEnabled && magi25) throw new Error('MAGI-2.5 requires billing.')
     if (!billingEnabled && kling45) throw new Error('Kling requires billing.')
     if (!billingEnabled && redberry) throw new Error('Redberry requires an active billing reservation before submission.')
     if (!billingEnabled && isHappyWan) throw new Error('HappyWan requires an active billing reservation before submission.')
@@ -115,6 +123,7 @@ export async function submitMcpVideo(input: CreateVideoInput, owner: McpVideoOwn
     if (!row.created) {
       replay = {
         success: Boolean(row.task_id), taskId: row.task_id ?? undefined,
+        ...magiReceipt(quote),
         ...(kling45 ? { provider: kling45Provider(row.task_id), videoModel: 'kling-4.5', outputDuration: quote.durationSec, billingQuote: quote } : {}),
         ...(isMuseOrSeed26 ? { provider: isSeed26 ? 'evolink-seedance26' : 'fal-muse', videoModel: isSeed26 ? normalizeVideoModelId(input.videoModel) : 'muse-video-2', outputDuration: quote?.durationSec, billingQuote: quote } : {}),
         ...(redberry ? { provider: 'miorouter', providerModel: REDBERRY_MODELS[model], videoModel: model, outputDuration: quote.durationSec, billingQuote: quote } : {}),

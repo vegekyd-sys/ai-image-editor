@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import { submitMcpVideo } from '@/lib/billing/mcp-video'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createVideo } from '@/lib/skills/create-video'
@@ -26,8 +28,16 @@ export async function POST(req: NextRequest) {
     const user = session?.user
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    const { projectId, imageUrls, prompt, duration, aspectRatio, videoModel, videoResolution, videoOperation, videoExtendDirection, imageWorkflow, generateAudio, audioUrls, maxCredits } = await req.json()
+    const body = await req.json()
+    const { projectId, imageUrls, prompt, duration, aspectRatio, videoModel, videoResolution, videoOperation, videoExtendDirection, imageWorkflow, generateAudio, audioUrls, maxCredits } = body
     const selectedVideoModel = resolveProductVideoModelId(videoModel)
+    const isMagi25 = selectedVideoModel === 'magi-2.5'
+    const requestId = isMagi25 ? body.billingRequestId ?? crypto.randomUUID() : undefined
+    if (isMagi25 && (!z.string().uuid().safeParse(requestId).success ||
+        maxCredits != null && !z.number().int().positive().safeParse(maxCredits).success ||
+        [imageUrls, audioUrls, body.videoUrls].some(urls => urls != null && !z.array(z.string().min(1)).safeParse(urls).success) ||
+        body.videoUrl != null && !z.string().startsWith('https://').safeParse(body.videoUrl).success))
+      return NextResponse.json({ error: 'Invalid MAGI-2.5 request.' }, { status: 400 })
     // The reservation and server-owned draft handle require the snapshot path.
     if ((selectedVideoModel === 'seedance-2.6' || selectedVideoModel === 'seedance-2.6-flash')) return NextResponse.json({ error: 'Use /api/video-snapshot for Seedance 2.6.' }, { status: 400 })
     if (selectedVideoModel === 'muse-video-2') return NextResponse.json({ error: 'Use /api/video-snapshot for Muse Video 2.' }, { status: 400 })
@@ -38,8 +48,8 @@ export async function POST(req: NextRequest) {
     const videoRoute = resolveVideoGenerationRoute({ model: selectedVideoModel, resolution: videoResolution })
     const native4k = isSeedance25Native4k(selectedVideoModel, videoRoute.resolution)
     const isMagi2 = selectedVideoModel === 'magi-2'
-    if (isMagi2) {
-      const promptError = validateMagi2Prompt(prompt)
+    if (isMagi2 || isMagi25) {
+      const promptError = validateMagi2Prompt(prompt, selectedVideoModel)
       if (promptError) return NextResponse.json({ error: promptError }, { status: 400 })
     }
     let disclosureQuote: Awaited<ReturnType<typeof quoteVideo>> | undefined
@@ -69,7 +79,8 @@ export async function POST(req: NextRequest) {
     const autoVideoUrls: string[] = []
     const referenceVideoMetas: Array<{ width?: number | null; height?: number | null }> = []
     let referenceVideoDuration: number | undefined
-    if (dbSnaps?.length) {
+    // Explicit MAGI-2.5 lists use compact input indices, independent of timeline slots.
+    if (dbSnaps?.length && !(isMagi25 && Array.isArray(body.videoUrls))) {
       const scriptRefs = [...new Set(
         Array.from(prompt.matchAll(/<<<(?:image|media)_(\d+)>>>/g), (m: RegExpMatchArray) => Number(m[1]))
       )]
@@ -91,7 +102,7 @@ export async function POST(req: NextRequest) {
         }
       }
     }
-    if (referenceVideoDuration != null && referenceVideoDuration > videoCapability.maxReferenceVideoDuration + 0.5) {
+    if (!isMagi25 && referenceVideoDuration != null && referenceVideoDuration > videoCapability.maxReferenceVideoDuration + 0.5) {
       return NextResponse.json({ error: `Reference video duration too long (${referenceVideoDuration.toFixed(1).replace(/\.0$/, '')}s). Maximum ${videoCapability.maxReferenceVideoDuration}s with small metadata tolerance.` }, { status: 400 })
     }
     const effectiveDuration = resolveVideoOutputDuration({
@@ -101,7 +112,8 @@ export async function POST(req: NextRequest) {
       operation: videoOperation,
     })
     let providerAutoVideoUrls = autoVideoUrls
-    if (autoVideoUrls.length > 0) {
+    if (isMagi25) providerAutoVideoUrls = [...autoVideoUrls, ...(body.videoUrls ?? [])]
+    else if (autoVideoUrls.length > 0) {
       const { prepareProviderVideoReferences } = await import('@/lib/provider-video-reference')
       const prepared = await prepareProviderVideoReferences({
         supabase,
@@ -118,7 +130,7 @@ export async function POST(req: NextRequest) {
 
     const { filteredImages, finalPrompt } = filterAndRemapImages(prompt, inputImageUrls, videoCapability.maxImageReferences ?? 7)
     const videoSec = effectiveDuration === -1 ? referenceVideoDuration ?? 10 : effectiveDuration || 10
-    let billingQuote = await quoteVideo({
+    let billingQuote = isMagi25 ? undefined : await quoteVideo({
       model: selectedVideoModel,
       resolution: videoRoute.resolution,
       durationSec: videoSec,
@@ -126,7 +138,7 @@ export async function POST(req: NextRequest) {
       referenceVideoDurationSec: referenceVideoDuration,
       operation: videoOperation,
     })
-    let creditsRequired = billingQuote.credits
+    let creditsRequired = billingQuote?.credits ?? 0
     const toolName = selectedVideoModel === 'grok' ? 'create_video_grok' : 'create_video'
     let reservedCredits = 0
     const reserveApiCredits = async () => {
@@ -137,7 +149,7 @@ export async function POST(req: NextRequest) {
       reservedCredits = reservation.charged
     }
     const grokSubscriptionPreferred = selectedVideoModel === 'grok' && await isGrokSubscriptionAllowedUser(user.id)
-    if (!grokSubscriptionPreferred && !native4k && !isMagi2 && videoRoute.provider !== 'fal-h3-max') {
+    if (!grokSubscriptionPreferred && !native4k && !isMagi2 && !isMagi25 && videoRoute.provider !== 'fal-h3-max') {
       try {
         await reserveApiCredits()
       } catch (error) {
@@ -149,21 +161,28 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-      const skillResult = await createVideo({
+      const submitVideo = isMagi25
+        ? (input: Parameters<typeof createVideo>[0]) => submitMcpVideo(input, { userId: user.id, apiKeyId: null, toolName })
+        : createVideo
+      const skillResult = await submitVideo({
         script: prompt,
         images: inputImageUrls,
         duration: effectiveDuration,
         aspectRatio,
         videoModel: selectedVideoModel,
-        videoResolution: videoRoute.resolution,
+        videoResolution: isMagi25 ? videoResolution : videoRoute.resolution,
         projectId,
         billingToolName: toolName,
-        reservedUpscaleCredits: reservedCredits > 0 ? billingQuote.upscaleCredits ?? 0 : 0,
+        reservedUpscaleCredits: reservedCredits > 0 ? billingQuote?.upscaleCredits ?? 0 : 0,
         videoUrls: providerAutoVideoUrls.length ? providerAutoVideoUrls : undefined,
         referenceVideoDuration,
         referenceVideoMetas: referenceVideoMetas.length ? referenceVideoMetas : undefined,
         videoOperation,
-        ...(isMagi2 ? {
+        ...(isMagi25 ? { billingRequestId: requestId, maxCredits, billingSource: 'app' as const,
+          videoUrl: body.videoUrl, videoReferType: body.videoReferType, keepOriginalSound: body.keepOriginalSound,
+          outputFormat: body.outputFormat, webSearch: body.webSearch, contentFilter: body.contentFilter,
+          draftTaskId: body.draftTaskId, endFrameOnly: body.endFrameOnly } : {}),
+        ...(isMagi2 || isMagi25 ? {
           imageWorkflow, generateAudio,
           audioUrls: Array.isArray(audioUrls) ? audioUrls : undefined,
         } : {}),
@@ -186,7 +205,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ...quote, error: quote.message }, { status: 409 })
       }
       if (!skillResult.success || !skillResult.taskId) {
-        if ((native4k || isMagi2) && skillResult.submissionUncertain) return NextResponse.json({
+        if ((native4k || isMagi2 || isMagi25) && skillResult.submissionUncertain) return NextResponse.json({
           error: skillResult.message, code: 'SUBMISSION_UNCERTAIN', retryable: false,
           message: 'Credits remain reserved. Reconcile the original request; do not submit another paid job.',
         }, { status: 409 })
@@ -207,10 +226,11 @@ export async function POST(req: NextRequest) {
       }
 
       const taskId = skillResult.taskId
-      if (native4k || isMagi2) acceptedProtectedTaskId = taskId
+      if (native4k || isMagi2 || isMagi25) acceptedProtectedTaskId = taskId
       const { data: animation, error } = await supabase
         .from('project_animations')
         .insert({
+          ...(requestId ? { id: requestId } : {}),
           project_id: projectId,
           piapi_task_id: taskId,
           status: skillResult.status === 'completed' && skillResult.videoUrl ? 'completed' : 'processing',
@@ -221,6 +241,11 @@ export async function POST(req: NextRequest) {
         .select('id')
         .single()
 
+      if (error?.code === '23505' && requestId) {
+        const { data: prior } = await supabase.from('project_animations').select('id')
+          .eq('id', requestId).eq('project_id', projectId).eq('piapi_task_id', taskId).maybeSingle()
+        if (prior) return NextResponse.json({ animationId: prior.id, taskId, provider: skillResult.provider })
+      }
       if (error) throw error
 
       if (skillResult.provider === 'grok-subscription') {
@@ -240,7 +265,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ animationId: animation.id, taskId, provider: skillResult.provider })
     } catch (error) {
       if (acceptedProtectedTaskId) return NextResponse.json({
-        error: 'Native 4K was accepted but saving failed. Restore this task; do not resubmit.',
+        error: 'Video was accepted but saving failed. Restore this task; do not resubmit.',
         code: 'PERSISTENCE_RECONCILIATION_REQUIRED', taskId: acceptedProtectedTaskId, retryable: false,
       }, { status: 409 })
       if (reservedCredits > 0) {
