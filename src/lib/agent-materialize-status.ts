@@ -29,6 +29,9 @@ export function exportFailureReason(raw?: string | null) {
       : 'Check actual streams with ffprobe, including audio bindings with video extensions.';
     return `Video metadata unavailable during media preparation. ${detail}${hint} If audio-only, remux the existing audio into a supported audio container (e.g. M4A or WAV), save to a new workspace path, and replace all stale references in code and props. Preserve timing and the full mix.`;
   }
+  if (/^(?:Error: )?Error loading image with src:/i.test(error)) {
+    return 'Image loading failed in Img. Inspect the saved image binding, verify that the original asset loads over HTTPS and repair its source. Preserve the image and other media. Do not regenerate assets.';
+  }
   if (/No src passed|src (?:is )?(?:empty|undefined)/i.test(error)) {
     return 'A media element has no source. Check Audio, Video and Img bindings against saved props. Restore necessary assets and guard unused empty bindings.';
   }

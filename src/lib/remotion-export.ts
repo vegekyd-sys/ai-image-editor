@@ -136,6 +136,20 @@ function nowIso() {
   return new Date().toISOString()
 }
 
+function isLambdaImageLoadFailure(error: unknown): boolean {
+  const message = isObject(error) ? error.message : error
+  return typeof message === 'string' && /^(?:Error: )?Error loading image with src:/i.test(message)
+}
+
+function safeImageFailure(error: unknown): Error {
+  // Preserve only an already resolved binding ordinal. Never carry Lambda logs,
+  // user-controlled URLs, inline image data or exception causes into the queue.
+  const ordinal = error instanceof Error
+    ? /^Error loading image with src: \[URL\] \[image prop #(\d{1,5})\]$/.exec(error.message)?.[1]
+    : undefined
+  return new Error('Error loading image with src: [URL]' + (ordinal ? ` [image prop #${ordinal}]` : ''))
+}
+
 function exportErrorMessage(error: unknown): string {
   return (error instanceof Error ? error.message : String(error))
     .replace(/https?:\/\/[^\s"'<>]+/g, '[URL]')
@@ -872,6 +886,7 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
   const admin = getSupabaseAdmin()
   const startedAt = job.started_at ? Date.parse(job.started_at) || Date.now() : Date.now()
   const stageTimings: Record<string, number> = {}
+  let fatalImageFailure = false
 
   try {
     const loadStart = Date.now()
@@ -912,6 +927,12 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
           progress: value,
           heartbeat_at: nowIso(),
         }).eq('id', job.id)
+      }
+      // Classify the SDK's individual errors before the renderer joins them
+      // into a string and before redaction can erase the failure context.
+      if (progressObj.renderer === 'lambda' && progressObj.fatalErrorEncountered === true && Array.isArray(progressObj.errors)) {
+        const fatal = progressObj.errors.filter(e => isObject(e) && e.isFatal === true && !e.willRetry)
+        fatalImageFailure = fatal.length > 0 && fatal.every(isLambdaImageLoadFailure)
       }
     }
 
@@ -959,7 +980,8 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
           outputDestination: directOutputDestination || undefined,
         })
       } catch (err) {
-        if (!directOutputDestination) throw err
+        // Changing the output bucket cannot fix an input image.
+        if (!directOutputDestination || fatalImageFailure) throw err
         directOutputError = exportErrorMessage(err)
         console.warn('[remotion-export] Lambda direct Supabase output failed; retrying with default Lambda output:', directOutputError)
         await admin.from('remotion_export_jobs').update({
@@ -1170,7 +1192,8 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
 
     return { job: updated as RemotionExportJob, design: resolvedDesign }
   } catch (err) {
-    const message = exportErrorMessage(err)
+    const failure = fatalImageFailure ? safeImageFailure(err) : err
+    const message = exportErrorMessage(failure)
     await markPublishedSnapshotsFailed(admin, job, message)
     await admin.from('remotion_export_jobs').update({
       status: 'failed',
@@ -1179,7 +1202,7 @@ async function executeRemotionExportJob(job: RemotionExportJob): Promise<Remotio
       heartbeat_at: nowIso(),
       render_seconds: (Date.now() - startedAt) / 1000,
     }).eq('id', job.id).in('status', ['queued', 'rendering'])
-    throw err
+    throw failure
   }
 }
 
