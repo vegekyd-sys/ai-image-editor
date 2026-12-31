@@ -189,6 +189,11 @@ export function calculateMediaQuote(price: MediaPrice, input: Omit<VideoQuoteInp
       (referenceVideoDurationSec > 0 && referenceVideoDurationSec < 2) ||
       (referenceVideoDurationSec > 0 && !price.video_reference_usd_per_second)))
     throw new PricingUnavailableError('Invalid Seedance 2.6 duration or missing reference tariff.')
+  if (price.model_id === 'magi-2.5' && (price.operation !== 'generate' || price.resolution !== '1080p'
+    || !Number.isInteger(durationSec) || durationSec < 4 || durationSec > 30 || imageCount > 50
+    || referenceVideoDurationSec > 30 || (referenceVideoDurationSec > 0 && referenceVideoDurationSec < 2)
+    || price.input_usd_per_second <= 0 || price.video_reference_usd_per_second != null || price.input_usd_per_image !== 0))
+    throw new PricingUnavailableError('Invalid MAGI-2.5 usage or missing separate video input rate.')
   if (price.model_id === 'seedance-2.5-flash' && referenceVideoDurationSec > 0 && price.video_reference_usd_per_second == null) throw new PricingUnavailableError('Flash reference-video tariff is not configured.')
   if (price.model_id === 'seedance-2.5' && ['1080p', '4k'].includes(price.resolution) && referenceVideoDurationSec > 0 && price.video_reference_usd_per_second == null) throw new PricingUnavailableError('Seedance native high-resolution reference tariff is not configured.')
   const hasVideoReferenceTariff = ['seedance-2.6', 'seedance-2.6-flash', 'seedance-2.5', 'seedance-2.5-flash', 'kling-4', 'kling-4-flash'].includes(price.model_id)

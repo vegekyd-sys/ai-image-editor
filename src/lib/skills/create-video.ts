@@ -353,6 +353,8 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   if (normalizeVideoModelId(input.videoModel) === 'muse-video-2') return (await import('../fal-muse')).submitMuse(input);
   if (normalizeVideoModelId(input.videoModel) === 'kling-4.5') return (await import('../kling45')).submitKling45(input);
   if (input.draftTaskId || input.endFrameOnly) return { success: false, retryable: false, message: 'Select Kling 4.5 Preview explicitly.' };
+  if (normalizeVideoModelId(input.videoModel) === 'magi-2.5' && input.retake)
+    return { success: false, retryable: false, message: 'MAGI-2.5 supports generation only.' };
   if (input.retake) return (await import('../video-retake')).createVideoRetake(input);
   const selected = normalizeVideoModelId(input.videoModel);
   if (selected === 'seedance-2.5-eco' || selected === 'bytedance-video-upscale') {
@@ -365,7 +367,8 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   const hasVoiceReference = !!referenceVoiceIds?.length;
   const provider = normalizeVideoModelId(videoModel);
   const isFlash = provider === 'seedance-2.5-flash';
-  const isMagi2 = provider === 'magi-2';
+  const isMagi25 = provider === 'magi-2.5';
+  const isMagi2 = isMagi25 || provider === 'magi-2';
   const isWan30 = provider === 'wan-3.0' || provider === 'wan-3.0-prime';
   const route = resolveVideoGenerationRoute({ model: provider, resolution: videoResolution });
   const native4k = isSeedance25Native4k(provider, route.resolution);
@@ -386,11 +389,11 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   const providerVideoUrls = [...(videoUrl ? [videoUrl] : []), ...(videoUrls || [])].filter(Boolean);
   const modelError = validateVideoModelRequest({
     model: provider,
-    resolution: route.resolution,
+    resolution: isMagi25 ? videoResolution : route.resolution,
     aspectRatio,
     outputDuration: provider === 'seedance-2.5' && videoOperation === 'edit' ? -1 : duration,
-    referenceVideoDuration: previousInteractionId && videoOperation === 'extend' ? Math.min(referenceVideoDuration ?? 10, 10) : referenceVideoDuration,
-    referenceVideoMetas,
+    referenceVideoDuration: isMagi25 ? undefined : previousInteractionId && videoOperation === 'extend' ? Math.min(referenceVideoDuration ?? 10, 10) : referenceVideoDuration,
+    referenceVideoMetas: isMagi25 ? undefined : referenceVideoMetas,
     hasVideoReference,
     videoReferenceCount: previousInteractionId ? 1 : providerVideoUrls.length,
     audioReferenceCount: audioUrls?.length || 0,
@@ -401,13 +404,15 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
   if (modelError) return { success: false, message: modelError, ...(isMagi2 ? { retryable: false, submissionUncertain: false } : {}) };
   const magi = isMagi2 ? await import('../magi2') : undefined;
   if (magi) {
-    const promptError = magi.validateMagi2Prompt(script);
+    const promptError = magi.validateMagi2Prompt(script, provider);
     if (promptError) return { success: false, retryable: false, submissionUncertain: false, message: promptError };
+    if (isMagi25 && (motionControl || videoUrls?.some(url => !url) || videoReferType === 'base' || imageWorkflow && !['reference-to-video', 'image-to-video'].includes(imageWorkflow)))
+      return { success: false, retryable: false, message: 'MAGI-2.5 accepts feature references or first/last frames only.' };
     if (videoExtendDirection || outputFormat === 'mov' || webSearch || contentFilter === false || previousInteractionId || keepOriginalSound) {
-      return { success: false, retryable: false, message: 'MAGI-2 supports 1080p generation with optional feature references and native audio.' };
+      return { success: false, retryable: false, message: `${capability.label} supports 1080p generation with optional feature references and native audio.` };
     }
     if ([...providerVideoUrls, ...(audioUrls || [])].some(url => !magi.isMagi2MediaUrl(url))) {
-      return { success: false, retryable: false, message: 'MAGI-2 reference audio and video require public HTTPS download URLs.' };
+      return { success: false, retryable: false, message: `${capability.label} reference audio and video require public HTTPS download URLs.` };
     }
     try {
       (await import('../evolink')).getEvolinkVideoApiKey();
@@ -463,7 +468,10 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
       message: `${capability.label} supports at most ${capability.maxAudioReferences ?? 3} reference audio files per generation.`,
     };
   }
-  const resolvedReferenceVideoMetas = await fillReferenceVideoMetas(providerVideoUrls, referenceVideoMetas, Boolean(input.onBeforeProviderSubmit) || isFlash || isMagi2, isMagi2);
+  // Never bill MAGI-2.5 from caller-supplied durations, even for fully populated metadata.
+  const resolvedReferenceVideoMetas = isMagi25
+    ? await (await import('../magi25-preflight')).measureMagi25Videos(providerVideoUrls)
+    : await fillReferenceVideoMetas(providerVideoUrls, referenceVideoMetas, Boolean(input.onBeforeProviderSubmit) || isFlash || isMagi2, isMagi2);
 
   if (images.length === 0 && !hasVideoReference) {
     if (hasAudioReference && provider !== 'seedance-2.5' && !isFlash && !isWan30 && !isMagi2) {
@@ -517,7 +525,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
       finalPrompt = prepared.prompt;
     } else if (magi) {
       try {
-        const prepared = magi.prepareMagi2References(script, images, providerVideoUrls, audioUrls?.length ?? 0, Boolean(videoUrl));
+        const prepared = magi.prepareMagi2References(script, images, providerVideoUrls, audioUrls?.length ?? 0, Boolean(videoUrl), isMagi25 && imageWorkflow === 'image-to-video');
         finalPrompt = prepared.prompt;
         filteredImages = prepared.images;
       } catch (error) {
@@ -587,7 +595,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
     if (isMagi2 && (measuredVideoSeconds.length !== providerVideoUrls.length
       || measuredVideoSeconds.some(seconds => seconds == null || !Number.isFinite(seconds) || seconds < 2 || seconds > 30)
       || measuredVideoSeconds.reduce<number>((sum, seconds) => sum + (seconds ?? 0), 0) > 30)) {
-      return { success: false, retryable: false, message: 'MAGI-2 needs readable 2–30 second MP4/MOV references, up to 30 seconds combined.' };
+      return { success: false, retryable: false, message: `${capability.label} needs readable 2–30 second MP4/MOV references, up to 30 seconds combined.` };
     }
 
     const h3References = provider === 'fal-h3-max'
@@ -642,7 +650,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
     });
 
     const loggedVideoRefType = videoUrl ? (videoReferType ?? 'base') : (videoUrls?.length ? 'feature' : undefined);
-    let providerAspectRatio = resolveReferenceAspectRatio(provider, aspectRatio, providerVideoUrls.length > 0, resolvedReferenceVideoMetas);
+    let providerAspectRatio = isMagi25 ? aspectRatio ?? 'auto' : resolveReferenceAspectRatio(provider, aspectRatio, providerVideoUrls.length > 0, resolvedReferenceVideoMetas);
     if (provider === 'seedance-2.5' && (videoOperation !== 'generate' || resolvedDuration === -1)) {
       providerAspectRatio = 'adaptive';
     }
@@ -704,9 +712,10 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
           generateAudio,
         };
         magi.buildMagi2Payload({ ...magiRequest, model: providerModel });
+        if (isMagi25 && filteredImages.length) await (await import('../magi25-preflight')).validateMagi25Images(filteredImages);
         if (audioUrls?.length) {
           const { validateVideoAudioReferences } = await import('../video-audio-reference-preflight');
-          await validateVideoAudioReferences(audioUrls, { model: 'MAGI-2', maxBytes: 15_000_000, minSeconds: 2, evolinkAsset: true, formats: ['wav', 'mp3'] });
+          await validateVideoAudioReferences(audioUrls, { model: capability.label, maxBytes: 15_000_000, minSeconds: 2, evolinkAsset: true, formats: ['wav', 'mp3'] });
         }
       } catch (error) {
         return { success: false, retryable: false, submissionUncertain: false, message: error instanceof Error ? error.message : 'Invalid MAGI-2 input.' };
@@ -732,7 +741,7 @@ export async function createVideo(input: CreateVideoInput): Promise<CreateVideoR
       taskId = await createEvolinkTask(magiRequest);
       return { success: true, taskId, videoModel: provider, providerModel: magiRequest.model, provider: route.provider,
         outputDuration: resolvedDuration,
-        message: `MAGI-2 task accepted by EvoLink. Task ID: ${taskId}. Poll the existing task for the result.` };
+        message: `${capability.label} task accepted by EvoLink. Task ID: ${taskId}. Poll the existing task for the result.` };
     } else if (route.provider === 'evolink-kling4') {
       const { createKling4Task } = await import('../kling4');
       taskId = await createKling4Task({ model: provider as 'kling-4' | 'kling-4-flash', prompt: finalPrompt, images: filteredImages, videos: providerVideoUrls,

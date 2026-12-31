@@ -79,13 +79,14 @@ export async function POST(req: NextRequest) {
     const videoCapability = getVideoModelCapability(selectedVideoModel)
     const videoRoute = resolveVideoGenerationRoute({ model: selectedVideoModel, resolution: videoResolution, imageWorkflow, draftTaskId })
     const native4k = isSeedance25Native4k(selectedVideoModel, videoRoute.resolution)
+    const isMagi25 = selectedVideoModel === 'magi-2.5'
     const isMagi2 = selectedVideoModel === 'magi-2'
     const kling45 = selectedVideoModel === 'kling-4.5'
     if ((draftTaskId || endFrameOnly) && !kling45) return NextResponse.json({ error: 'Select Kling 4.5 Preview.' }, { status: 400 })
     if (kling45 && (endFrameOnly || draftTaskId != null && (typeof draftTaskId !== 'string' || !kling45TaskPattern.test(draftTaskId) || videoResolution !== '1080p' || imageUrls?.length))) {
       return NextResponse.json({ error: 'Use a first frame with an optional last frame, or promote a draft alone at 1080p.' }, { status: 400 })
     }
-    const usesMeasuredReferences = selectedVideoModel === 'happywan' || isRedberry(selectedVideoModel)
+    const usesMeasuredReferences = isMagi25 || selectedVideoModel === 'happywan' || isRedberry(selectedVideoModel)
     const isSeed26 = (selectedVideoModel === 'seedance-2.6' || selectedVideoModel === 'seedance-2.6-flash')
     const isMuseOrSeed26 = isSeed26 || selectedVideoModel === 'muse-video-2'
     const usesReservation = usesMeasuredReferences || isMuseOrSeed26 || kling45
@@ -110,8 +111,11 @@ export async function POST(req: NextRequest) {
     const submitVideo = usesReservation
       ? (input: Parameters<typeof createVideo>[0]) => submitMcpVideo(input, { userId, apiKeyId: apiKeyId ?? null, toolName: 'create_video' })
       : createVideo
-    if (isMagi2) {
-      const promptError = validateMagi2Prompt(prompt)
+    if (isMagi25 && ([imageUrls, videoUrls, audioUrls].some(urls => urls != null && (!Array.isArray(urls) || urls.some(url => typeof url !== 'string' || !url)))
+        || videoUrl != null && (typeof videoUrl !== 'string' || !videoUrl.startsWith('https://'))))
+      return NextResponse.json({ error: 'Invalid MAGI-2.5 references.' }, { status: 400 })
+    if (isMagi2 || isMagi25) {
+      const promptError = validateMagi2Prompt(prompt, selectedVideoModel)
       if (promptError) return NextResponse.json({ error: promptError }, { status: 400 })
     }
     let disclosureQuote: Awaited<ReturnType<typeof quoteVideo>> | undefined
@@ -157,7 +161,8 @@ export async function POST(req: NextRequest) {
     const scriptRefs = [...new Set(
       Array.from(prompt.matchAll(/<<<(?:image|media)_(\d+)>>>/g), (m: RegExpMatchArray) => Number(m[1]))
     )]
-    if (dbSnaps?.length) {
+    // Explicit MAGI-2.5 lists use compact input indices, independent of timeline slots.
+    if (dbSnaps?.length && !(isMagi25 && Array.isArray(videoUrls))) {
       for (const ref of scriptRefs) {
         const snap = dbSnaps[ref - 1]
         const meta = snap?.video_meta as Record<string, unknown> | null
@@ -180,7 +185,7 @@ export async function POST(req: NextRequest) {
       }
     }
     const acceptedReferenceDuration = videoCapability.maxReferenceVideoDuration + (videoCapability.referenceVideoDurationTolerance ?? 0)
-    if (!(selectedVideoModel === 'muse-video-2' && videoOperation === 'extend') && referenceVideoDuration != null && referenceVideoDuration > acceptedReferenceDuration) {
+    if (!isMagi25 && !(selectedVideoModel === 'muse-video-2' && videoOperation === 'extend') && referenceVideoDuration != null && referenceVideoDuration > acceptedReferenceDuration) {
       return NextResponse.json({ error: `Reference video duration too long (${referenceVideoDuration.toFixed(1).replace(/\.0$/, '')}s). Maximum ${videoCapability.maxReferenceVideoDuration}s with small metadata tolerance.` }, { status: 400 })
     }
     const effectiveDuration = resolveVideoOutputDuration({
@@ -214,8 +219,8 @@ export async function POST(req: NextRequest) {
 
     const videoSec = effectiveDuration === -1 ? referenceVideoDuration ?? 10 : effectiveDuration || 10
     const { filteredImages } = filterAndRemapImages(prompt, inputImageUrls, videoCapability.maxImageReferences ?? 7)
-    // Seedance 2.6 quotes once the reservation adapter measures all sources.
-    let billingQuote = isSeed26 ? undefined : await quoteVideo({
+    // MAGI-2.5 and Seedance 2.6 quote once the reservation adapter measures all sources.
+    let billingQuote = isSeed26 || isMagi25 ? undefined : await quoteVideo({
       draftTaskId, imageWorkflow,
       model: selectedVideoModel,
       resolution: videoRoute.resolution,
@@ -328,7 +333,9 @@ export async function POST(req: NextRequest) {
         .filter(ref => !videoRefIndices.has(ref))
         .map(ref => originalImageUrlsByIndex[ref - 1])
         .filter((u): u is string => !!u && u.startsWith('http') && !u.endsWith('.mp4'))
-      const sourceImages = kling45 && scriptRefs.length ? filteredImages : (kling45 || isMuseOrSeed26) && !scriptRefs.length ? inputImageUrls.filter(url => url.startsWith('https://')) : referencedImageUrls
+      const useAllImages = (kling45 || isMuseOrSeed26 || isMagi25) && !scriptRefs.length ||
+        (isMagi25 && imageWorkflow === 'image-to-video')
+      const sourceImages = kling45 && scriptRefs.length ? filteredImages : useAllImages ? inputImageUrls.filter(url => url.startsWith('https://')) : referencedImageUrls
       const sourceUrls = [...sourceImages, ...originalVideoUrls].filter(Boolean)
       const providerCostUsd = skillResult.provider === 'grok-subscription' ? undefined : billingQuote?.supplierCostUsd
 
@@ -356,7 +363,7 @@ export async function POST(req: NextRequest) {
         provider: skillResult.provider,
         operation: videoOperation || 'generate',
         ...(kling45 ? { imageWorkflow, draftTaskId } : {}),
-        ...(isSeed26 ? { generateAudio: generateAudio ?? true, imageWorkflow } : {}),
+        ...(isSeed26 || isMagi25 ? { generateAudio: generateAudio ?? true, imageWorkflow } : {}),
         contentFilter: seedanceContentFilter(actualVideoModel, contentFilter),
         createdAt: new Date().toISOString(),
         creditsCharged: reservedCredits,

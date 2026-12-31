@@ -239,3 +239,15 @@ describe('read-only Agent price awareness', () => {
     expect((await queryModelPrices({ requests: [] })).policy).toContain('keep existing defaults');
   });
 });
+
+it('quotes MAGI-2.5 video inputs separately and never invents missing seconds', async () => {
+  const mixed = request({ model: 'magi-2.5', image_count: 2, video_reference_count: 2, audio_reference_count: 1 })
+  expect(await estimateModelPrice(mixed)).toMatchObject({ status: 'needs_inputs', missing: ['reference_video_seconds'] })
+  expect(await estimateModelPrice({ ...mixed, reference_video_seconds: 4.8 })).toMatchObject({
+    status: 'estimated', credits: 128, billingBasis: [{ outputQuantity: 5, billableReferenceVideoSeconds: 4.8 }],
+  })
+  for (const reference_video_seconds of [3.99, 30.01])
+    expect(await estimateModelPrice({ ...mixed, reference_video_seconds })).toMatchObject({ status: 'unsupported' })
+  expect(await estimateModelPrice(request({ model: 'magi-2.5', image_count: 2, image_workflow: 'image-to-video' })))
+    .toMatchObject({ status: 'estimated', credits: 80 })
+})

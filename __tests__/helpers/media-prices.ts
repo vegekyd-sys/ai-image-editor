@@ -66,6 +66,11 @@ export function seededMediaPrices(): MediaPrice[] {
   const [id, kind, model_id, resolution, operation, output_usd_per_second] = JSON.parse(`[${magi.slice(1, -1).replaceAll("'", '"')}]`)
   const magi2 = { id, kind, model_id, resolution, operation, output_usd_per_second, input_usd_per_second: 0, input_usd_per_image: 0,
     free_image_references: 0, markup: 2, unfiltered_multiplier: 1, is_active: true, updated_at: '2026-11-25T17:00:00Z' } satisfies MediaPrice
+  const magi25Values = readFileSync('supabase/migrations/20261231104000_magi25_pricing.sql', 'utf8')
+    .split('VALUES')[1].split('ON CONFLICT')[0].trim()
+  const [priceId, , model, , , outputRate, inputRate, freeImages] = JSON.parse(`[${magi25Values.slice(1, -1).replaceAll("'", '"')}]`)
+  const magi25 = { ...magi2, id: priceId, model_id: model, output_usd_per_second: outputRate,
+    input_usd_per_second: inputRate, free_image_references: freeImages, updated_at: '2026-12-31T10:40:00Z' }
   const happyWanSql = readFileSync('supabase/migrations/20261207184030_happywan_standard_pricing.sql', 'utf8')
   const happyWan = [...happyWanSql.matchAll(/\('(\d+p)', ([\d.]+)\)/g)].flatMap(([, resolution, rate]) =>
     [...happyWanSql.matchAll(/\('(generate|edit|extend)'\)/g)].map(([, operation]): MediaPrice => ({
@@ -97,7 +102,7 @@ export function seededMediaPrices(): MediaPrice[] {
       output_usd_per_second: Number(output), input_usd_per_second: Number(input), input_usd_per_image: 0,
       free_image_references: 7, markup: 2, unfiltered_multiplier: 1, is_active: true, updated_at: '2026-12-21T08:00:00Z',
     }))
-  return [...redberry, ...seed26, ...existing, ...additions, ...kling4, magi2, ...happyWan, ...upscale, ...suno, ...flash, ...native4k, { ...upscale[0], id: 'video:bytedance-video-upscale:720p:generate', resolution: '720p', output_usd_per_second: .0072 }, { ...existing.find(p => p.id === 'video:seedance-2.5:480p:generate')!, id: 'video:seedance-2.5-eco:480p:generate', model_id: 'seedance-2.5-eco' }]
+  return [...redberry, ...seed26, ...existing, ...additions, ...kling4, magi2, magi25, ...happyWan, ...upscale, ...suno, ...flash, ...native4k, { ...upscale[0], id: 'video:bytedance-video-upscale:720p:generate', resolution: '720p', output_usd_per_second: .0072 }, { ...existing.find(p => p.id === 'video:seedance-2.5:480p:generate')!, id: 'video:seedance-2.5-eco:480p:generate', model_id: 'seedance-2.5-eco' }]
 }
 
 export function seededTokenRates(): TokenRate[] {

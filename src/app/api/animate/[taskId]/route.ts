@@ -94,7 +94,11 @@ export async function GET(
       result = await getMuleRouterVideoTask(taskId)
     } else if (isEvolink) {
       const { getEvolinkTask } = await import('@/lib/evolink')
-      result = await getEvolinkTask(taskId)
+      const receipt = await getEvolinkTask(taskId)
+      result = receipt
+      const userId = publicOwnerUserId ?? ('auth' in authResult ? authResult.auth.userId : undefined)
+      if (userId && receipt.model?.startsWith('magi-2.5-'))
+        await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(userId, taskId, receipt.status)
     } else if (isSeedance) {
       const { getSeedanceTask } = await import('@/lib/seedance')
       result = await getSeedanceTask(taskId)

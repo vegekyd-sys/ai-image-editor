@@ -1627,6 +1627,24 @@ try {
   {
     const requestId = '2ec9ff1b-106c-486a-bb3e-d9c4e732f562';
     const referenceImage = 'https://cdn.example/robot.jpg';
+    const magi25 = ['video', 'create', '--video-model', 'magi-2.5', '--script', 'Paper theatre'];
+    await expectSuccess([...magi25, '--image', referenceImage, '--image', referenceImage, '--image-workflow', 'image-to-video', '--no-generated-audio']);
+    const frames = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params.arguments;
+    assert.equal(frames.imageWorkflow, 'image-to-video');
+    assert.equal(frames.generateAudio, false);
+    assert.equal(frames.images.length, 2);
+    await expectSuccess([...magi25, '--request-id', requestId, '--video', 'https://cdn.example/a.mp4', '--video', 'https://cdn.example/b.mp4', '--audio', 'https://cdn.example/a.wav', '--max-credits', '140']);
+    const mixed = requests.filter(req => req.pathname === '/api/mcp').at(-1).body.params;
+    assert.equal(mixed.name, 'makaron_create_video');
+    assert.equal(mixed.arguments.videoModel, 'magi-2.5');
+    assert.equal(mixed.arguments.maxCredits, 140);
+    assert.equal(mixed.arguments.billingRequestId, requestId);
+    assert.equal(mixed.arguments.videoUrls.length, 2);
+    assert.equal(mixed.arguments.audioUrls.length, 1);
+    const before = requests.length;
+    for (const args of [['--image-workflow','image-to-video'], ['--image-workflow','reference-to-video'], ['--video-operation','extend'], ['--video-operation','edit'], ['--duration','3']])
+      await expectFailure([...magi25, ...args]);
+    assert.equal(requests.length, before);
     const text = await expectSuccess(['video', 'create', '--video-model', 'magi-2',
       '--script', 'A paper robot turns toward the camera.', '--duration', '4',
       '--aspect', 'auto', '--seed', '42', '--no-generated-audio', '--request-id', requestId]);

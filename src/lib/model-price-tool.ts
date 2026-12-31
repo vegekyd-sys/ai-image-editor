@@ -14,7 +14,7 @@ const quantity = z.number().finite().nonnegative();
 export const modelPriceRequestSchema = z.object({
   kind: z.enum(['image', 'video', 'audio']),
   model: z.string().min(1).describe(SEEDANCE_SELECTION + ' Exact model from capabilities. For an unselected video generation use auto with the target duration. Use seedance-2.5-native for native; seedance-2.5 retains the product Eco route.'),
-  image_workflow: z.enum(['reference-to-video', 'image-to-video']).optional().describe('Kling 4.5: specify reference-to-video for 1–9 ordered images; otherwise 1–2 images are boundary frames.'),
+  image_workflow: z.enum(['reference-to-video', 'image-to-video']).optional().describe('MAGI-2.5: image-to-video locks 1–2 frames alone. Kling 4.5: specify reference-to-video for 1–9 ordered images; otherwise 1–2 images are boundary frames.'),
   draft_task_id: z.string().regex(kling45TaskPattern).optional().describe('For a Kling 4.5 conversion always include the original Makaron draft task ID to quote its channel. Use 1080p and original duration.'),
   resolution: z.string().optional().describe('Output resolution. Always pass the requested size here, e.g. "2K" for images or "720p" for videos. Omit only to quote the model default.'),
   operation: z.enum(['generate', 'edit', 'extend']).optional(),
@@ -108,6 +108,9 @@ export async function estimateModelPrice(request: ModelPriceRequest): Promise<Es
       if (model === 'seedance-2.6-flash' && r.content_filter === false)
         return unresolved(r, 'unsupported', 'Seedance 2.6 Flash does not support Mature Mode.');
       const pricing = capability.pricing;
+      if (model === 'magi-2.5' && (r.content_filter === false || r.reference_audio_seconds != null &&
+          (r.reference_audio_seconds > 30 || r.reference_audio_seconds < 2 * r.audio_reference_count)))
+        return unresolved(r, 'unsupported', 'Invalid MAGI-2.5 audio duration or filter setting.')
       if (r.options && Object.keys(r.options).length) return unresolved(r, 'unsupported', 'This model does not accept extra quote options. Pass output size in the resolution field.');
       const resolution = r.resolution === 'auto' ? undefined : r.resolution?.toLowerCase() as VideoResolution | undefined;
       const route = resolveVideoGenerationRoute({ model, resolution });
@@ -239,6 +242,7 @@ export async function queryModelPrices(input: z.infer<typeof modelPriceInputSche
     image: listImageModelCapabilities().map(c => ({ model: c.id, resolutions: c.resolutions, maxInputImages: c.maxInputImages,
       pricing: getImageModelRegistration(c.id).pricing.kind, acceptsExtraQuoteOptions: Boolean(getImageModelRegistration(c.id).quoteOptions) })),
     video: listVideoModelCapabilities().map(c => ({ model: c.pricing?.publicModel ?? c.id, resolutions: c.supportedResolutions, minSeconds: c.minOutputDuration, maxSeconds: c.maxOutputDuration,
+      ...(c.id === 'magi-2.5' ? { imageWorkflows: { 'image-to-video': [1, 2], 'reference-to-video': [0, c.maxImageReferences] }, maxVideoReferences: 10, maxAudioReferences: 10 } : {}),
       ...(c.id === 'kling-4.5' ? { imageWorkflows: { 'image-to-video': [1, 2], 'reference-to-video': [1, c.maxImageReferences] } } : {}),
       ...(c.pricing?.requiresSourceFps ? { requiresSourceFps: true } : {}),
       ...(c.pricing?.requiredVideoInputs ? { requiredVideoInputs: c.pricing.requiredVideoInputs } : {}),

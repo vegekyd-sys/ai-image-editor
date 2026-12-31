@@ -77,7 +77,7 @@ function dedupeLegacyVideos<T extends { videoUrl?: string; taskId?: string }>(it
   return result;
 }
 
-async function pollVideoProvider(taskId: string, userId?: string): Promise<{ taskId: string; status: string; videoUrl?: string; error?: string } & Partial<import('@/lib/skills/get-video-status').GetVideoStatusResult>> {
+async function pollVideoProvider(taskId: string, userId?: string, expectedModel?: string): Promise<{ taskId: string; status: string; videoUrl?: string; error?: string } & Partial<import('@/lib/skills/get-video-status').GetVideoStatusResult>> {
   const isEvolink = taskId.startsWith('task-unified-');
   const isMuleRouter = taskId.startsWith('mr-wan30-');
   const isSeedance = taskId.startsWith('cgt-');
@@ -109,7 +109,7 @@ async function pollVideoProvider(taskId: string, userId?: string): Promise<{ tas
     return getMuleRouterVideoTask(taskId);
   } else if (isEvolink) {
     const { getEvolinkTask } = await import('@/lib/evolink');
-    return getEvolinkTask(taskId);
+    return getEvolinkTask(taskId, expectedModel);
   } else if (isSeedance) {
     const { getSeedanceTask } = await import('@/lib/seedance');
     return getSeedanceTask(taskId);
@@ -637,8 +637,8 @@ export async function GET(
               // Actively poll provider API
               try {
                 const taskId = videoMeta.taskId as string;
-                const pollResult = await pollVideoProvider(taskId, ownerUserId);
-                if ((redberryTaskModel(videoMeta.taskId) || happyWanTaskProvider(videoMeta.taskId)) && (pollResult.status === 'completed' || pollResult.status === 'failed')) {
+                const pollResult = await pollVideoProvider(taskId, ownerUserId, videoMeta.model === 'magi-2.5' ? videoMeta.providerModel ?? 'magi-2.5-' : undefined);
+                if ((videoMeta.model === 'magi-2.5' || redberryTaskModel(videoMeta.taskId) || happyWanTaskProvider(videoMeta.taskId)) && (pollResult.status === 'completed' || pollResult.status === 'failed')) {
                   await (await import('@/lib/billing/mcp-video')).settleMcpVideoStatus(run.user_id, videoMeta.taskId, pollResult.status);
                 }
                 if (pollResult.status === 'completed' && pollResult.videoUrl) {
