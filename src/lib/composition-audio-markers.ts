@@ -68,6 +68,44 @@ function isCreateElement(node: Node, path: NodePath): boolean {
   return init?.node ? isCreateElement(init.node, init.path) : false
 }
 
+/** Structural evidence for automatic repair only. Video, unused props, comments
+ * and locally shadowed components do not establish an authored soundtrack. */
+export function hasExplicitCompositionAudio(code: string): boolean {
+  const tree = parse(code, { sourceType: 'unambiguous', plugins: ['jsx', 'typescript'], allowReturnOutsideFunction: true })
+  let found = false
+  function check(path: NodePath, props: Map<string, Node | null | undefined>) {
+    const src = props.get('src')
+    const muted = props.get('muted')
+    const volume = props.get('volume')
+    if (!src || src.type === 'NullLiteral' || (src.type === 'StringLiteral' && !src.value)) return
+    if (muted === null || (muted?.type === 'BooleanLiteral' && muted.value)) return
+    if (volume?.type === 'NumericLiteral' && volume.value === 0) return
+    found = true
+    path.stop()
+  }
+  traverse(tree, {
+    JSXOpeningElement(path) {
+      if (!isAudio(path.node.name, path)) return
+      const props = new Map<string, Node | null | undefined>()
+      for (const attr of path.node.attributes) {
+        if (attr.type !== 'JSXAttribute') continue
+        props.set(nameOf(attr.name) ?? '', attr.value?.type === 'JSXExpressionContainer' ? attr.value.expression : attr.value)
+      }
+      check(path, props)
+    },
+    CallExpression(path) {
+      const [component, options] = path.node.arguments
+      if (options?.type !== 'ObjectExpression' || !isCreateElement(path.node.callee, path) || !isAudio(component, path)) return
+      const props = new Map<string, Node>()
+      for (const prop of options.properties) {
+        if (prop.type === 'ObjectProperty' && !prop.computed) props.set(nameOf(prop.key) ?? '', prop.value)
+      }
+      check(path, props)
+    },
+  })
+  return found
+}
+
 function memberName(node: MemberExpression): string | undefined {
   return node.computed && node.property.type !== 'StringLiteral' ? undefined : nameOf(node.property)
 }

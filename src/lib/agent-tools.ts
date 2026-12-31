@@ -4056,7 +4056,7 @@ The same Agent Run and design_path resolve to the same Snapshot ID, so a retry o
           if (rawDesign.__makaronScaffold === true) {
             return { success: false, error: 'Structural composition scaffolds cannot be published. Finish the numbered composition workspace first.' };
           }
-          const harnessError = validateDesign(design);
+          const harnessError = ctx.exportState?.validateRepairAudio?.(design.code) ?? validateDesign(design);
           if (harnessError) {
             return { success: false, error: `Editable composition cannot be published: ${harnessError}` };
           }
@@ -5742,7 +5742,7 @@ function createRunCodeTool(
             const promiseError = studioCompositionPromiseError(await getStudioRunCheckpoint(ctx), patched);
             if (promiseError) return { type: 'text' as const, content: promiseError };
 
-            const harnessError = validateDesign(patched);
+            const harnessError = ctx.exportState?.validateRepairAudio?.(patched.code) ?? validateDesign(patched);
             if (harnessError) return { type: 'text' as const, content: harnessError };
             const aspectError = await validateCompositionMediaAspect(ctx, patched,
               target_aspect_ratio ?? `${patched.width}:${patched.height}`, video_layout ?? patched.videoLayout);
@@ -5830,7 +5830,7 @@ function createRunCodeTool(
               editables: result.editables,
               animation,
             };
-            const harnessError = validateDesign(normalizedComposition);
+            const harnessError = ctx.exportState?.validateRepairAudio?.(normalizedComposition.code) ?? validateDesign(normalizedComposition);
             if (harnessError) {
               return { type: 'text' as const, content: harnessError };
             }
