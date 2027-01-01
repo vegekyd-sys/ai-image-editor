@@ -1,6 +1,7 @@
 export interface AgentSnapshotIndexRow {
   id?: string | null;
   image_url?: string | null;
+  design_path?: string | null;
   type?: string | null;
   video_meta?: Record<string, unknown> | null;
 }
